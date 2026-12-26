@@ -21,8 +21,10 @@ Decisiones (ADR 0053):
   nativa y ``translation_report`` lo declara.  Sin ``seed_filters``.
 - **Sin citas**: ``references_id``/``references_doi`` quedan ``None`` y
   ``cited_by_id`` vacío.
-- ``language`` queda ``None``: ``bibjson.journal.language`` es el idioma de la
-  **revista** (lista), no del artículo; asignarlo sería inventar el dato.
+- ``language``: DOAJ no informa el idioma del artículo salvo, a veces,
+  ``bibjson.language``; se usa ese y, si falta, el de la revista
+  (``bibjson.journal.language``, lista; primer elemento) como mejor aproximación
+  disponible (#361).  Se normaliza a ISO 639-1 minúscula; vacío → ``None``.
 
 ``seed`` reintenta con backoff ante 429/5xx y, agotados los reintentos, mapea a
 ``NetworkError`` con subcode ``RATE_LIMITED``/``UPSTREAM_TIMEOUT`` (ADR 0045).
@@ -40,6 +42,7 @@ import pyarrow as pa
 
 from bib2graph.constants import Col, CurationStatus, Provider
 from bib2graph.corpus import Corpus, EquationRef, _rows_with_ids
+from bib2graph.preprocessors.normalize import normalize_language
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent, SourceKind
 from bib2graph.service.errors import DataError, NetworkError
 from bib2graph.sources.base import SeedResult
@@ -69,6 +72,20 @@ def _doi_of(bibjson: dict[str, Any]) -> str | None:
     for ident in bibjson.get("identifier") or []:
         if str(ident.get("type") or "").lower() == "doi":
             return _normalize_doi(ident.get("id"))
+    return None
+
+
+def _language_of(bibjson: dict[str, Any], journal: dict[str, Any]) -> str | None:
+    """Idioma ISO 639-1 (minúscula): ``bibjson.language`` o, si no, el de la revista.
+
+    Tolera string o lista (toma el primer valor no vacío); vacío/ausente → ``None``.
+    """
+    for raw in (bibjson.get("language"), journal.get("language")):
+        values = [raw] if isinstance(raw, str) else list(raw or [])
+        for value in values:
+            lang = normalize_language(value if isinstance(value, str) else None)
+            if lang:
+                return lang
     return None
 
 
@@ -157,7 +174,7 @@ def _article_to_row(
         Col.YEAR: _year_of(bib),
         Col.ABSTRACT: bib.get("abstract"),
         Col.SOURCE: journal.get("title"),
-        Col.LANGUAGE: None,
+        Col.LANGUAGE: _language_of(bib, journal),
         Col.PUBLISHER: journal.get("publisher"),
         Col.RESEARCH_AREAS: areas or None,
         Col.IS_SEED: is_seed,
