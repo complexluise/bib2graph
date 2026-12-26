@@ -29,6 +29,9 @@ if TYPE_CHECKING:
 # ``chaining:<algo>`` no se inventa (defensivo: preserva el evento tal cual).
 _FORWARD_KIND = "chaining_forward"
 _BACKWARD_KIND = "chaining_backward"
+_SEED_KIND = "seed_equation"
+_SEED_PREFIX = "eq-"
+_CURATION_ACTIONS = frozenset({"accepted", "rejected"})
 _SOURCE_KIND_FOR_PREFIX: dict[str, str] = {
     "chaining:forward": _FORWARD_KIND,
     "chaining:backward": _BACKWARD_KIND,
@@ -49,7 +52,10 @@ def migrate_provenance_event(
        (``chaining:forward`` o ``chaining:backward``), sea solo el prefijo o
        con un ID pegado (``chaining:forward:W12345``) → ``source_kind`` se
        deriva del prefijo y ``equation_id`` pasa a ``None``.
-    3. Cualquier otro caso (``eq-…``, ``load``, ``fetched_by_id``,
+    3. ``equation_id`` con prefijo ``eq-`` (seed pre-D2, acción no de
+       curación) → ``source_kind="seed_equation"``; ``equation_id`` se
+       preserva (es la FK a la ecuación).
+    4. Cualquier otro caso (``load``, ``fetched_by_id``,
        ``chaining:<otro>``, ``None``, evento de curación con ``action``
        ``accepted``/``rejected``) → se preserva el evento tal cual (incluido
        ``source_kind=None``). El parser no inventa ``source_kind`` para
@@ -94,6 +100,16 @@ def migrate_provenance_event(
             data["equation_id"] = None
             return data
 
-    # Cualquier otro caso (incluido `chaining:<otro>` defensivo, seeds
-    # `eq-…`, `load`, `fetched_by_id`, curación) se preserva tal cual.
+    # Seeds pre-D2: ``eq-<timestamp>`` (openalex/doaj/semanticscholar) →
+    # seed_equation, preservando equation_id (es la FK real a la ecuación).
+    # Los eventos de curación no son seeds aunque arrastren un equation_id.
+    if (
+        equation_id.startswith(_SEED_PREFIX)
+        and data.get("action") not in _CURATION_ACTIONS
+    ):
+        data["source_kind"] = _SEED_KIND
+        return data
+
+    # Cualquier otro caso (incluido `chaining:<otro>` defensivo, `load`,
+    # `fetched_by_id`, curación) se preserva tal cual.
     return data
