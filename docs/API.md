@@ -1154,7 +1154,9 @@ desambigua el origen semántico del evento** sin sobrecargar `equation_id`:
 contener el prefijo `chaining:`** en escritura nueva: el campo pasa a ser FK pura a `equations.equation_id`
 o `null`. Corpus viejos con `equation_id="chaining:…"` se migran **on-read** vía
 `parse_provenance_migrated` (`bib2graph.schemas`, #320): el prefijo se traduce a `source_kind` y se
-confirma `chaining_hop`; el `equation_id` queda `null` en la vista migrada. La serialización que sale al
+confirma `chaining_hop`; el `equation_id` queda `null` en la vista migrada. Los seeds pre-D2 con
+`equation_id="eq-…"` (acción no de curación) derivan `source_kind="seed_equation"` y **conservan** el
+`equation_id` (#327). La serialización que sale al
 parquet/Feather sigue siendo el JSON canónico del evento (Pydantic v2, orden determinista).
 
 **`id` estable y determinista** (ADR [0013](decisiones/0013-identidad-hash-merge-corpus.md), D1;
@@ -1523,7 +1525,8 @@ def load_equations(self) -> list[dict[str, object]]: ...
 (§1.1) aditivo al lado de `chaining_hop`, que **no se toca** (constraint del consumidor programático,
 §1.7). Escritura nueva: `equation_id=null` + `source_kind="chaining_forward"`/`"chaining_backward"`
 para citantes; `equation_id="eq-…"` + `source_kind="seed_equation"` para semillas. **Corpus pre-D2 con
-`equation_id="chaining:…"` se migran on-read** vía `parse_provenance_migrated` (sin reescribir stores;
+`equation_id="chaining:…"` se migran on-read** vía `parse_provenance_migrated` (y los seeds `eq-…` derivan
+`source_kind="seed_equation"`, #327; sin reescribir stores;
 el parser se mantiene en runtime, no es breaking). `corpus_hash` intacto (R2 excluye `provenance`).
 
 ### 1.6 Metadata del schema Arrow — `equation_hash` (ADR 0050 D3, v1) — contrato con el consumidor programático
