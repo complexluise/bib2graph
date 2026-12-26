@@ -32,7 +32,7 @@ from typing import Any
 import httpx
 import pyarrow as pa
 
-from bib2graph.constants import Col, CurationStatus
+from bib2graph.constants import Col, CurationStatus, Provider
 from bib2graph.corpus import Corpus, EquationRef, _rows_with_ids
 from bib2graph.foraging.base import CallBudget
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent
@@ -273,12 +273,22 @@ def _normalize_doi(raw: str | None) -> str | None:
     """
     if not raw:
         return None
-    doi = raw
-    for prefix in ("https://doi.org/", "http://doi.org/"):
+    # Los DOI cargados a mano (editores de DOAJ, .bib) traen espacios y
+    # prefijos variados: se limpian todos, sin distinguir mayúsculas.
+    doi = raw.strip().lower()
+    for prefix in (
+        "https://doi.org/",
+        "http://doi.org/",
+        "https://dx.doi.org/",
+        "http://dx.doi.org/",
+        "doi.org/",
+        "dx.doi.org/",
+        "doi:",
+    ):
         if doi.startswith(prefix):
-            doi = doi[len(prefix) :]
+            doi = doi[len(prefix) :].strip()
             break
-    return doi.lower() or None
+    return doi or None
 
 
 def _oa_id_short(url: str | None) -> str | None:
@@ -406,6 +416,8 @@ def _work_to_row(
 
     return {
         # id se calcula en Corpus.add_paper (D1', ADR 0036)
+        # ADR 0053 D2.1: la Source sella su carril en cada fila que produce.
+        Col.PROVIDER: Provider.OPENALEX.value,
         Col.SOURCE_ID: openalex_id,
         Col.DOI: doi,
         Col.TITLE: work.get("title") or work.get("display_name") or "",
@@ -1190,6 +1202,34 @@ class OpenAlexSource:
             call_budget=call_budget,
         )
         return attribution
+
+    def work_to_row(
+        self,
+        work: dict[str, Any],
+        *,
+        equation_id: str | None,
+        fetched_at: str,
+        is_seed: bool = True,
+        action: str = "fetched",
+        chaining_hop: int | None = None,
+        source_tag: str = "openalex",
+        source_kind: str | None = None,
+    ) -> dict[str, Any]:
+        """Mapea un work de OpenAlex a la fila canónica (ADR 0053 D1.5).
+
+        Contrato duck-typed que consume el ``Forager`` (en vez de importar
+        ``_work_to_row``).  Envuelve ``_work_to_row``.
+        """
+        return _work_to_row(
+            work,
+            equation_id=equation_id,
+            fetched_at=fetched_at,
+            is_seed=is_seed,
+            action=action,
+            chaining_hop=chaining_hop,
+            source_tag=source_tag,
+            source_kind=source_kind,
+        )
 
     def fetch_citing_batch_with_works(
         self,

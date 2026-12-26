@@ -18,7 +18,9 @@ Flujo:
 Idempotente: re-ejecutar sobre el mismo corpus produce el mismo resultado
 (los papers que ya tienen source_id no se tocan).
 
-NO puebla ``external_ids`` (diferido, #120): solo ``source_id``.
+Puebla ``source_id`` y, tras persistir, registra ``external_ids`` con
+``engine='openalex'`` (la resolución DOI→id solo existe en OpenAlex; ADR 0053
+Corte 2, cierra #120).
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from bib2graph.constants import Col
+from bib2graph.constants import DEFAULT_PROVIDER, Col, Provider
 from bib2graph.service.errors import NetworkError, StoreError
 
 # Helper de normalización DOI (espeja el de openalex.py, función pura)
@@ -44,7 +46,7 @@ def _normalize_doi(raw: str | None) -> str | None:
     return doi.lower() or None
 
 
-def _open_writable(path: Path) -> Any:
+def _open_writable(path: Path, provider: Provider | str = DEFAULT_PROVIDER) -> Any:
     """Abre el store para escritura; falla accionable si está bloqueado.
 
     Args:
@@ -60,7 +62,7 @@ def _open_writable(path: Path) -> Any:
     from bib2graph.stores.duckdb import DuckDBStore
 
     try:
-        return DuckDBStore(path)
+        return DuckDBStore(path, provider, provider)
     except StoreLockedError as exc:
         raise StoreError(str(exc)) from exc
     except OSError as exc:
@@ -104,6 +106,7 @@ def _resolve_dois_on_store(
     """
     import httpx
     import pyarrow as pa
+    import pyarrow.compute as pc
 
     from bib2graph.corpus import Corpus
     from bib2graph.schemas import CORPUS_SCHEMA
@@ -157,6 +160,7 @@ def _resolve_dois_on_store(
         }
 
     resolved_count = 0
+    resolved_ids: list[str] = []
     for row in rows:
         if row.get(Col.SOURCE_ID) is not None:
             continue  # ya tiene source_id; no tocar
@@ -166,6 +170,7 @@ def _resolve_dois_on_store(
         doi_norm = _normalize_doi(doi)
         if doi_norm and doi_norm in doi_to_source_id:
             row[Col.SOURCE_ID] = doi_to_source_id[doi_norm]
+            resolved_ids.append(row[Col.ID])
             resolved_count += 1
 
     updated_table = pa.Table.from_pylist(rows, schema=CORPUS_SCHEMA)
@@ -173,6 +178,20 @@ def _resolve_dois_on_store(
     backend_close = getattr(updated_corpus._backend, "close", None)
     try:
         store.persist_replace(updated_corpus)
+        # Solo las filas recién resueltas (resolve_dois es API pública y no pasa
+        # por el guard de proveedor): el resto no se asume de OpenAlex.
+        if resolved_ids:
+            store.register_external_ids(
+                Corpus.from_arrow(
+                    updated_table.filter(
+                        pc.is_in(  # type: ignore[attr-defined]
+                            updated_table[Col.ID],
+                            value_set=pa.array(resolved_ids, type=pa.string()),
+                        )
+                    )
+                ),
+                Provider.OPENALEX,
+            )
     finally:
         # Cerrar el backend en memoria del corpus actualizado (InMemoryBackend
         # no tiene close(), DuckDBBackend sí; este backend es distinto del
@@ -193,6 +212,7 @@ def resolve_dois(
     *,
     email: str | None = None,
     transport: Any = None,
+    provider: Provider | str = DEFAULT_PROVIDER,
 ) -> dict[str, Any]:
     """Resuelve DOIs pendientes a source_id de OpenAlex y persiste.
 
@@ -226,9 +246,16 @@ def resolve_dois(
     Raises:
         NetworkError: Si falla la conexión a OpenAlex.
         StoreError: Si el store está bloqueado.
+        DependencyError: Si ``provider`` no declara ``resolve_doi`` (exit 3).
     """
+    from bib2graph.sources.registry import Capability, require
+
+    # Rechazar ANTES de abrir el store: abrir un store v1 con un proveedor sin la
+    # capacidad lo migraría (irreversible) a un carril equivocado (#348).
+    require(Provider(provider), Capability.RESOLVE_DOI)
+
     path = Path(store_path)
-    store = _open_writable(path)
+    store = _open_writable(path, provider)
     try:
         return _resolve_dois_on_store(store, email=email, transport=transport)
     finally:

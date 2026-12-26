@@ -23,12 +23,13 @@ class Col(StrEnum):
 
         table.column(Col.REFERENCES_ID)
         row[Col.CURATION_STATUS]
-        f"SELECT * FROM corpus WHERE {Col.CURATION_STATUS} = 'accepted'"
+        f"SELECT * FROM corpus_lane WHERE {Col.CURATION_STATUS} = 'accepted'"
         # (para SQL, usar Col.X.value)
     """
 
     # Identificadores
     ID = "id"
+    PROVIDER = "provider"
     SOURCE_ID = "source_id"
     DOI = "doi"
 
@@ -89,6 +90,23 @@ class NetworkKind(StrEnum):
     AUTHOR_COLLAB = "author_collab"
     INSTITUTION_COLLAB = "institution_collab"
     KEYWORD_COOCCURRENCE = "keyword_cooccurrence"
+
+
+class Provider(StrEnum):
+    """Proveedor (motor de extracción) de una investigación (ADR 0053 D1).
+
+    Un token por proveedor en todo el sistema: el valor del CLI (``--source``)
+    es el valor persistido (``workspace.json.source``, ``equations.engine``,
+    ``ProvenanceEvent.source``).  ``doaj`` (#252) es solo sembrador: sin grafo
+    de citas (ver ``sources.registry.PROVIDERS``).
+    """
+
+    OPENALEX = "openalex"
+    S2 = "s2"
+    DOAJ = "doaj"
+
+
+DEFAULT_PROVIDER = Provider.OPENALEX
 
 
 def doi_to_url(doi: str | None) -> str | None:

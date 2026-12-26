@@ -32,7 +32,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
+
+from bib2graph.constants import DEFAULT_PROVIDER, Provider
 
 WORKSPACE_MANIFEST_FILE = "workspace.json"
 WORKSPACE_SCHEMA_VERSION = "1"
@@ -57,12 +59,25 @@ class WorkspaceManifest(BaseModel):
         created_at: Timestamp ISO-8601 UTC de creación (frontera, no entra a hashes).
         bib2graph_version: Versión del paquete al momento de la creación.
         schema_version: Versión del schema del manifest (``"1"`` por ahora).
+        source: Proveedor por defecto de la investigación (ADR 0053 D1;
+            ``openalex`` | ``s2`` | ``doaj``).  Campo aditivo con default: un
+            ``workspace.json`` sin él se lee como ``openalex`` (sin migración;
+            ``schema_version`` no cambia).
     """
 
     name: str
     created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
     bib2graph_version: str = Field(default_factory=_lib_version)
     schema_version: str = WORKSPACE_SCHEMA_VERSION
+    source: Provider = DEFAULT_PROVIDER
+
+
+class WorkspaceManifestError(Exception):
+    """El ``workspace.json`` existe pero su contenido no es válido.
+
+    Mensaje accionable (p. ej. ``source`` con un proveedor desconocido: lista
+    los válidos).
+    """
 
 
 class WorkspaceNotFoundError(Exception):
@@ -156,8 +171,19 @@ class Workspace:
         """
         return self._source
 
+    @property
+    def provider(self) -> Provider:
+        """Proveedor por defecto de la investigación (``workspace.json.source``).
+
+        No reutilizar ``Workspace.source`` (origen de resolución del workspace):
+        ADR 0053 D1.7.  Un workspace sin manifest cae al default (``openalex``).
+        """
+        return self._manifest.source if self._manifest else DEFAULT_PROVIDER
+
     @classmethod
-    def init(cls, path: Path, name: str) -> Workspace:
+    def init(
+        cls, path: Path, name: str, *, source: Provider = DEFAULT_PROVIDER
+    ) -> Workspace:
         """Scaffolds una carpeta como workspace nuevo.
 
         Crea el directorio ``path`` (si no existe), escribe ``workspace.json``,
@@ -167,6 +193,8 @@ class Workspace:
         Args:
             path: Ruta de la carpeta a inicializar como workspace.
             name: Nombre legible de la investigación.
+            source: Proveedor por defecto de la investigación (se escribe como
+                ``"source"`` en ``workspace.json``).
 
         Returns:
             Workspace recién creado.
@@ -187,15 +215,15 @@ class Workspace:
         for d in _DIRS:
             (root / d).mkdir(exist_ok=True)
 
-        manifest = WorkspaceManifest(name=name)
+        manifest = WorkspaceManifest(name=name, source=source)
         manifest_path.write_text(
-            json.dumps(manifest.model_dump(), ensure_ascii=False, indent=2),
+            json.dumps(manifest.model_dump(mode="json"), ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
 
         # Inicializar library.duckdb vía DuckDBStore (carga perezosa de duckdb)
         library_path = root / LIBRARY_FILENAME
-        _init_library(library_path)
+        _init_library(library_path, source)
 
         return cls(
             root=root,
@@ -304,6 +332,21 @@ class Workspace:
             return None
         return hash_file.read_text(encoding="utf-8").strip()
 
+    def read_networks_provider(self) -> Provider:
+        """Carril (proveedor) con el que se construyó la cache ``networks/``.
+
+        Lee ``networks/.provider`` (sellado por ``build``, ADR 0053 D2.3/R5).
+        Una cache anterior a #253 no lo tiene: se construyó bajo el guard de un
+        único proveedor por investigación, o sea con ``workspace.json.source``.
+
+        Returns:
+            El carril sellado, o ``self.provider`` si no hay sello.
+
+        Raises:
+            ValueError: Si el sello contiene un proveedor desconocido.
+        """
+        return read_sealed_provider(self.networks_dir) or self.provider
+
     def is_networks_cache_stale(self, live_corpus_hash: str) -> bool:
         """Verifica si la cache de redes está desactualizada respecto al corpus vivo.
 
@@ -393,11 +436,25 @@ class Workspace:
             "snapshots_dir": str(self.snapshots_dir),
             "exports_dir": str(self.exports_dir),
             "source": self._source,
-            "manifest": self._manifest.model_dump() if self._manifest else None,
+            "manifest": (
+                self._manifest.model_dump(mode="json") if self._manifest else None
+            ),
         }
 
 
 # Helpers internos
+def read_sealed_provider(networks_dir: Path) -> Provider | None:
+    """Lee ``<networks_dir>/.provider``; ``None`` si no existe (ADR 0053 R5).
+
+    Raises:
+        ValueError: Si el archivo contiene un proveedor desconocido.
+    """
+    seal = networks_dir / ".provider"
+    if not seal.exists():
+        return None
+    return Provider(seal.read_text(encoding="utf-8").strip())
+
+
 def _walk_up(start: Path) -> Path | None:
     """Camina hacia arriba desde ``start`` buscando un directorio con workspace.json.
 
@@ -428,18 +485,36 @@ def _read_manifest(path: Path) -> WorkspaceManifest:
         WorkspaceManifest validado con Pydantic.
     """
     raw = json.loads(path.read_text(encoding="utf-8"))
-    return WorkspaceManifest.model_validate(raw)
+    try:
+        return WorkspaceManifest.model_validate(raw)
+    except ValidationError as exc:
+        valid = ", ".join(p.value for p in Provider)
+        if any(err["loc"] == ("source",) for err in exc.errors()):
+            raise WorkspaceManifestError(
+                f"workspace.json ('{path}') tiene un 'source' inválido: "
+                f"{raw.get('source')!r}. Proveedores válidos: {valid}. "
+                "Corregí el campo 'source' del archivo."
+            ) from exc
+        raise WorkspaceManifestError(
+            f"workspace.json ('{path}') es inválido: {exc}"
+        ) from exc
 
 
-def _init_library(library_path: Path) -> None:
+def _init_library(library_path: Path, provider: Provider = DEFAULT_PROVIDER) -> None:
     """Inicializa la biblioteca viva en ``library_path`` vía DuckDBStore.
 
     Importación perezosa de duckdb: solo se importa cuando se llama esta función.
     El núcleo (workspace.py en sí) no importa duckdb al nivel de módulo.
 
+    Si ``library_path`` es un store v1 (``b2g init .`` adopta un ``.duckdb``
+    legacy), esta apertura lo migra a v2 etiquetando sus filas con ``provider``
+    (= ``workspace.json.source``; ADR 0053 D2.4).
+
     Args:
         library_path: Ruta donde crear el archivo ``library.duckdb``.
+        provider: Carril del workspace; también es el carril legacy de la
+            migración.
     """
     from bib2graph.stores.duckdb import DuckDBStore
 
-    DuckDBStore(library_path)
+    DuckDBStore(library_path, provider, provider).close()

@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bib2graph.constants import DEFAULT_PROVIDER, Provider
 from bib2graph.preprocessors.pipeline import normalize_and_dedup
 from bib2graph.service.errors import DataError
 from bib2graph.service.store import open_store as _open_store
@@ -80,7 +81,7 @@ def _restore_equations_from_sibling_manifest(
             continue
         store.backend.persist_equation(
             str(eq["equation_id"]),
-            engine=str(eq.get("engine") or "openalex"),
+            engine=str(eq.get("engine") or store.backend.provider.value),
             raw_query=str(raw_query),
             params_json=json.dumps(params, ensure_ascii=False),
             created_at=eq.get("created_at"),
@@ -91,6 +92,8 @@ def run_snapshot(
     store_path: str | Path,
     *,
     out_dir: str | Path,
+    provider: Provider = DEFAULT_PROVIDER,
+    legacy_provider: Provider | None = None,
 ) -> dict[str, Any]:
     """Exporta una foto sellada del corpus actual.
 
@@ -100,6 +103,10 @@ def run_snapshot(
     Args:
         store_path: Ruta al archivo ``.duckdb``.
         out_dir: Directorio destino del snapshot.
+        provider: Carril que se fotografía (ADR 0053 D2.3): el parquet lleva un
+            solo proveedor.
+        legacy_provider: Carril con el que se etiqueta un store v1 si abrirlo
+            lo migra (``workspace.json.source``; D2.4).  ``None`` = ``provider``.
 
     Returns:
         Dict con ``snapshot_dir``, ``corpus_hash``, ``total_papers``,
@@ -110,7 +117,7 @@ def run_snapshot(
     """
     from bib2graph.service.maturity import compute_maturity
 
-    store = _open_store(Path(store_path))
+    store = _open_store(Path(store_path), provider, legacy_provider or provider)
     corpus = store.load()
     snap = corpus.snapshot(Path(out_dir))
     maturity = compute_maturity(corpus, scope="all", empty_network_kinds=[])
@@ -128,6 +135,7 @@ def run_restore(
     corpus_path: str | Path,
     *,
     decided_at: datetime | None = None,
+    provider: Provider = DEFAULT_PROVIDER,
 ) -> dict[str, Any]:
     """Carga un corpus curado desde un parquet y lo persiste en el store sin red.
 
@@ -167,19 +175,25 @@ def run_restore(
         store_path: Ruta al archivo ``.duckdb``.
         corpus_path: Ruta al archivo ``.parquet`` con el corpus curado.
         decided_at: Timestamp inyectado por el llamador (R2/ADR 0017).
+        provider: Carril de la investigación (``workspace.json.source``).  El
+            carril destino NO sale de acá sino del parquet (ADR 0053 D2.3):
+            una columna ``provider`` con un solo valor; un parquet v1 (sin la
+            columna) se lee como ``openalex``.  ``provider`` solo sirve de
+            carril legacy si abrir el store migra un v1, y de carril cuando el
+            parquet está vacío (no declara ninguno).
 
     Returns:
-        Dict con ``papers_loaded``, ``total_papers``, ``state``, ``round``.
+        Dict con ``papers_loaded``, ``total_papers``, ``state``, ``round`` y
+        ``provider`` (token del carril del parquet donde se restauró).
 
     Raises:
-        DataError: Si el parquet no existe o no tiene el schema canónico.
+        DataError: Si el parquet no existe, no tiene el schema canónico o trae
+            más de un proveedor.
         StoreError: Si el store está bloqueado.
     """
-    import pyarrow.parquet as pq
-
-    from bib2graph.corpus import Corpus
+    from bib2graph.constants import Col
+    from bib2graph.corpus import Corpus, read_corpus_parquet
     from bib2graph.cycle import CycleState, apply_transition
-    from bib2graph.schemas import CORPUS_SCHEMA
 
     resolved = Path(corpus_path)
     if not resolved.exists():
@@ -188,11 +202,26 @@ def run_restore(
         )
 
     try:
-        table = pq.read_table(str(resolved), schema=CORPUS_SCHEMA)  # type: ignore[no-untyped-call]
+        # Compat snapshot v1 (ADR 0053 D2.3): completa provider si falta.
+        table = read_corpus_parquet(resolved)
     except Exception as exc:
         raise DataError(
             f"No se pudo leer el parquet '{resolved}': {exc}. "
             "Verificá que el archivo tenga el schema canónico de bib2graph."
+        ) from exc
+
+    # ADR 0053 D2.3: el carril destino es el que declara el parquet.
+    lanes = {str(v) for v in table.column(Col.PROVIDER.value).unique().to_pylist()}
+    if len(lanes) > 1:
+        raise DataError(
+            f"El parquet '{resolved}' trae más de un proveedor "
+            f"({', '.join(sorted(lanes))}); un snapshot fotografía un solo carril."
+        )
+    try:
+        lane = Provider(next(iter(lanes))) if lanes else provider
+    except ValueError as exc:
+        raise DataError(
+            f"El parquet '{resolved}' declara un proveedor desconocido: {exc}."
         ) from exc
 
     try:
@@ -202,7 +231,7 @@ def run_restore(
             f"El parquet '{resolved}' no cumple el schema canónico: {exc}."
         ) from exc
 
-    store = _open_store(Path(store_path))
+    store = _open_store(Path(store_path), lane, provider)
     merged_backend_close = None
     try:
         existing = store.load()
@@ -237,6 +266,10 @@ def run_restore(
         store.backend.set_loop_state(new_state, cycle_round=new_round)
 
         _restore_equations_from_sibling_manifest(store, resolved)
+        # ADR 0053 Corte 2: source_id → external_ids[engine].
+        # Idempotente y al final: si algo falla antes, la próxima ingesta lo rellena.
+        # El engine es el carril del backend atado al store = el del parquet.
+        store.register_external_ids(merged_deduped)
     finally:
         # Ver run_seed_from_bib: cierra explícitamente las conexiones DuckDB
         # para evitar segfault en Linux ante llamadas consecutivas al mismo archivo.
@@ -249,4 +282,5 @@ def run_restore(
         "total_papers": total_papers,
         "state": str(new_state),
         "round": new_round,
+        "provider": lane.value,
     }

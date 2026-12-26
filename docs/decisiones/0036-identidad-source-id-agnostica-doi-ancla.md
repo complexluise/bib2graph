@@ -189,3 +189,36 @@ el contrato.)
 > (renombrar la columna a `source_id`, sin tabla nueva ni join), a costa de no poder guardar dos IDs de
 > motor a la vez — aceptable **solo si** el cruce cross-motor no es objetivo del primer hito. **(A) se
 > desaconseja**: reintroduce el acoplamiento que el ADR remueve.
+---
+
+> **Nota append-only — multi-proveedor (2026-11-21, ADR [0053](0053-multiproveedor-seleccion-coexistencia-identidad.md)).**
+> El D-CLI de este ADR se realiza como `--source` + `workspace.json.source` (0053 D1). D1' **se
+> mantiene** (un DOI = un `id`), pero ese `id` puede tener **un registro por proveedor** en carriles
+> separados, con PK `(id, provider)` (0053 D2). La clave `tt` pasa a normalización fuerte con match
+> exacto (0053 D3). El texto de arriba queda como historia.
+
+> **Nota append-only — población de `external_ids` (2026-11-21, ADR [0053](0053-multiproveedor-seleccion-coexistencia-identidad.md) Corte 2, #255/#120).**
+> Lo que el AS-BUILT de arriba difería ("la **población** de `external_ids`") está hecho: la tabla se
+> llena desde el `source_id` de cada fila después de cada persistencia de ingesta, con `engine` = token
+> `Provider` (`openalex` | `s2`). Lo hace `DuckDBStore.register_external_ids` (ver
+> [0042](0042-semantic-scholar-segundo-motor.md) enmienda "D4 realizado" y `docs/API.md` §4.1). Con
+> esto y el `--source` de 0053 D1, el follow-up #120 queda cerrado. La opción (C) de D-schema no
+> cambia; todavía no hay consumidor que **lea** la tabla para cruzar motores (llega con los carriles,
+> #253).
+
+> **Nota append-only — un registro por proveedor, as-built (2026-11-22, ADR [0053](0053-multiproveedor-seleccion-coexistencia-identidad.md) Corte 3a, #253).**
+> Lo que la primera nota de 0053 anunciaba ya está en el store: la tabla `corpus` tiene PK
+> `(id, provider)` y un mismo `id` canónico (D1', sin cambios) puede tener un registro por carril.
+> `_compute_id` no cambió y la precedencia `doi > src > tt` sigue igual, así que un paper sin DOI sigue
+> teniendo un `id` distinto en cada proveedor (0053 R3). `external_ids` queda por `engine` = carril:
+> `register_external_ids` toma el engine del store y limpia huérfanos solo de su carril.
+
+> **Nota append-only — clave `tt` normalizada, as-built (2026-11-22, ADR [0053](0053-multiproveedor-seleccion-coexistencia-identidad.md) Corte 4, #254).**
+> La rama `tt` de `_compute_id` deja `title.lower().strip()` y pasa a hashear
+> `f"{_title_key(title)}|{year}"`: casefold → NFKD → casefold → sin `Mn`/`Cf` → puntuación `P*` a
+> espacio → espacios colapsados, con match exacto y sin fuzzy. Si la clave queda vacía, usa la clave
+> vieja. La precedencia D1' (`doi > src > tt`) y los
+> digests `doi:`/`src:` no cambian. Como cambian los ids `tt:` existentes, `SCHEMA_VERSION` y
+> `store_meta.schema_version` pasan a `"3"`, con una migración v2→v3 del store y compat al leer
+> snapshots `< "3"` (`docs/API.md` §1.1 y §4.0). Un paper sin DOI pero con `source_id` sigue en `src:`,
+> con un id distinto por proveedor (0053 R3, pregunta abierta en #254).

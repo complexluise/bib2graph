@@ -23,11 +23,16 @@ import os
 import re
 from collections.abc import Callable
 from datetime import date, timedelta
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 import click
 
+from bib2graph.constants import DEFAULT_PROVIDER, Provider
+from bib2graph.sources.registry import PROVIDERS
+
 F = TypeVar("F", bound=Callable[..., Any])
+
+ProviderOrigin = Literal["flag", "workspace", "default", "snapshot"]
 
 
 def _env_truthy(name: str) -> bool:
@@ -89,6 +94,70 @@ def json_option(func: F) -> F:
         default=False,
         help="Salida JSON estructurada (también activado por B2G_JSON=1).",
     )(func)
+
+
+def source_option(func: F) -> F:
+    """Decorador que agrega ``--source`` / ``source`` a un subcomando Click.
+
+    Mismo patrón que ``json_option`` (ADR 0053 D1.2).  ``click.Choice`` se
+    deriva de ``PROVIDERS`` (solo proveedores con ``Source`` implementada,
+    regla de ADR 0036).  Default ``None``: la precedencia la resuelve
+    ``resolve_provider`` (``--source`` > ``workspace.json.source`` > openalex).
+    El parámetro inyectado en la firma del comando es ``source: str | None``.
+    """
+    return click.option(
+        "--source",
+        "source",
+        type=click.Choice([p.value for p in PROVIDERS]),
+        default=None,
+        help=(
+            "Proveedor (motor de extracción) para esta invocación. Pisa "
+            "workspace.json.source; default de la investigación: openalex. "
+            "En 'init', fija el proveedor por defecto de la investigación."
+        ),
+    )(func)
+
+
+def resolve_provider(flag: str | None, ws: Any) -> tuple[Provider, ProviderOrigin]:
+    """Resuelve el proveedor activo y de dónde salió (ADR 0053 D1.2).
+
+    Precedencia: ``--source`` > ``workspace.json.source`` > ``openalex``.
+
+    Args:
+        flag: Valor de ``--source`` (``None`` si no se pasó).
+        ws: ``Workspace`` resuelto (usa ``ws.provider`` y, para distinguir
+            ``"workspace"`` de ``"default"``, si el manifest declara ``source``).
+
+    Returns:
+        ``(provider, origin)`` con ``origin`` en ``flag|workspace|default``.
+    """
+    if flag is not None:
+        return Provider(flag), "flag"
+    manifest = ws.manifest
+    if manifest is not None and "source" in manifest.model_fields_set:
+        return Provider(ws.provider), "workspace"
+    return DEFAULT_PROVIDER, "default"
+
+
+def provider_echo(provider: Provider, origin: ProviderOrigin) -> dict[str, str]:
+    """Bloque ``data.provider`` del envelope (aditivo, ADR 0053 D1.7)."""
+    return {"name": provider.value, "origin": origin}
+
+
+def reject_email_for(provider: Provider, email: str | None) -> None:
+    """``--email`` solo aplica a OpenAlex (polite pool); no se ignora en silencio."""
+    from bib2graph.service.errors import UsageError
+
+    if email is not None and provider is not Provider.OPENALEX:
+        creds = (
+            "las credenciales de S2 van en la variable de entorno S2_API_KEY"
+            if provider is Provider.S2
+            else "la búsqueda de DOAJ no requiere credenciales"
+        )
+        raise UsageError(
+            f"--email es del polite pool de OpenAlex y no aplica al proveedor "
+            f"'{provider.value}'. Quitá --email ({creds})."
+        )
 
 
 _RELATIVE_RE = re.compile(r"^(\d+)(d|m|y)$", re.IGNORECASE)

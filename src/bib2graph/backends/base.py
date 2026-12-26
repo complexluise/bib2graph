@@ -26,6 +26,17 @@ if TYPE_CHECKING:
     pass
 
 
+class ProviderMismatchError(ValueError):
+    """Se intentó mezclar o escribir filas de carriles (proveedores) distintos.
+
+    ADR 0053 D2.1: un ``Corpus`` en memoria es siempre mono-proveedor y un
+    backend de store está atado a un carril.  Fusionar dos corpora de
+    proveedores distintos, o escribir en un carril filas selladas con otro
+    ``provider`` (típicamente una ``Source`` que olvidó sellar su token),
+    falla fuerte en vez de mezclar registros de proveedores distintos.
+    """
+
+
 @runtime_checkable
 class TabularBackend(Protocol):
     """Contrato de almacenamiento tabular para el ``Corpus``.
@@ -187,8 +198,19 @@ class TabularBackend(Protocol):
         Args:
             paper_id: ID interno del paper en el corpus.
             engine: Nombre del motor / fuente del ID (p. ej. ``'openalex'``,
-                ``'semanticscholar'``, ``'doi'``).
+                ``'s2'``, ``'doi'``).
             id: El ID externo correspondiente a ese motor.
+        """
+        ...
+
+    def add_external_ids_bulk(self, table: pa.Table) -> None:
+        """Registra muchos IDs externos de una vez y limpia huérfanos.
+
+        Idempotente por ``(paper_id, engine)``.  Borra además las entradas cuyo
+        ``paper_id`` ya no existe en el corpus del backend.
+
+        Args:
+            table: Tabla Arrow con columnas ``paper_id``, ``engine`` e ``id``.
         """
         ...
 

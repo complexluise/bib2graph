@@ -46,7 +46,14 @@ import click
 from bib2graph.cli._enrich import enrich_corpus
 from bib2graph.cli._envelope import build_envelope, emit, emit_human
 from bib2graph.cli._errors import DataError, DependencyError, handle_errors
-from bib2graph.cli._options import json_mode, json_option
+from bib2graph.cli._options import (
+    json_mode,
+    json_option,
+    provider_echo,
+    reject_email_for,
+    resolve_provider,
+    source_option,
+)
 from bib2graph.cli._scope import map_scope as _map_scope
 from bib2graph.cli._store import (
     open_store,
@@ -54,6 +61,8 @@ from bib2graph.cli._store import (
     workspace_echo,
     workspace_walkup_warning,
 )
+from bib2graph.constants import DEFAULT_PROVIDER, Provider
+from bib2graph.sources.registry import Capability, has, make_source
 
 if TYPE_CHECKING:
     from bib2graph.corpus import Corpus
@@ -292,6 +301,8 @@ def run_build(
     transport: Any = None,
     max_citing: int | None = None,
     thesaurus_path: str | Path | None = None,
+    provider: Provider = DEFAULT_PROVIDER,
+    workspace_provider: Provider | None = None,
 ) -> dict[str, Any]:
     """Computa redes bibliométricas y escribe artefactos a disco.
 
@@ -303,7 +314,8 @@ def run_build(
 
     En AMBOS modos:
     - ``corpus_scope`` pre-filtra el corpus antes de construir redes.
-    - Se transiciona a BUILT y se sella ``networks/.corpus_hash`` con el hash
+    - Se transiciona a BUILT y se sella ``networks/.corpus_hash`` (y
+      ``networks/.provider``, el carril; ADR 0053 D2.3) con el hash
       del corpus **filtrado** (D1 — ADR 0038).
     - Se diagnostican redes vacías usando ``predict_build_preview`` como fuente
       única (ADR 0037 §(e) — no-divergencia con ``status``).
@@ -333,6 +345,11 @@ def run_build(
         transport: Transport inyectable para tests (``httpx.MockTransport``).
         max_citing: Tope de citantes por seed en la pasada cited_by.
             ``None`` = sin tope.
+        provider: Proveedor de la pasada cited_by (ADR 0053 D1).  Si no
+            declara ``enrich_cited_by`` la pasada se omite con warning.
+        workspace_provider: Proveedor de la investigación (``workspace.json.source``):
+            es el carril legacy con el que se etiqueta un store v1 si abrirlo
+            dispara la migración (ADR 0053 D2.4); ``None`` = ``provider``.
 
     Returns:
         Dict con ``networks_built``, ``artifacts_dir``, ``corpus_hash``,
@@ -350,7 +367,7 @@ def run_build(
     from bib2graph.cycle import apply_transition
     from bib2graph.networks.facade import Networks, predict_build_preview
 
-    store = open_store(store_path)
+    store = open_store(store_path, provider, workspace_provider or provider)
     thesaurus_stats: dict[str, Any] | None = None
     try:
         corpus_full = store.load()
@@ -379,7 +396,6 @@ def run_build(
         # (→ 4 redes en vez de 5, sin error).  Persiste el corpus enriquecido para
         # que la co-citación quede disponible en runs posteriores (idempotente).
         from bib2graph.constants import Col, CurationStatus
-        from bib2graph.sources.openalex import OpenAlexSource
 
         _rows = corpus_full.to_arrow().to_pylist()
         _has_accepted_seeds = any(
@@ -388,14 +404,25 @@ def run_build(
             for row in _rows
         )
         enrich_metrics: dict[str, Any] = {}
+        # Pasadas omitidas por capacidad faltante del proveedor (ADR 0053 D1.4):
+        # se reportan como warnings, nunca en silencio.
+        enrich_warnings: list[str] = []
         if _has_accepted_seeds:
-            _source = OpenAlexSource(email=email, transport=transport)
+            _source = make_source(provider, email=email, transport=transport)
             corpus_full, enrich_metrics = enrich_corpus(
-                corpus_full, _source, max_citing=max_citing, pass_name="cited_by"
+                corpus_full,
+                _source,
+                max_citing=max_citing,
+                pass_name="cited_by",
+                provider=provider,
+                warnings=enrich_warnings,
             )
             store.persist_replace(corpus_full)
             # #141: persistir EnricherRef (cited_by) para que manifest.enrichers sobreviva.
             store.backend.persist_enricher_refs(corpus_full.manifest.enrichers)
+            # ADR 0053 Corte 2: source_id → external_ids[engine].
+            # Idempotente y al final: si algo falla antes, la próxima ingesta lo rellena.
+            store.register_external_ids(corpus_full)
 
         # #287 fricción #5: si hay semillas pero ninguna aceptada y cited_by_id
         # está vacío, la red de cocitación saldrá vacía y el gate (accepted,
@@ -405,7 +432,12 @@ def run_build(
         _has_seeds = any(row.get(Col.IS_SEED) for row in _rows)
         _any_cited_by = any(row.get(Col.CITED_BY_ID) for row in _rows)
         cocitation_hint: str | None = None
-        if _has_seeds and not _has_accepted_seeds and not _any_cited_by:
+        if (
+            _has_seeds
+            and not _has_accepted_seeds
+            and not _any_cited_by
+            and has(provider, Capability.FORWARD)
+        ):
             cocitation_hint = (
                 "Red de cocitación vacía: no hay semillas aceptadas, así que la "
                 "pasada cited_by se saltó. Poblá la cocitación SIN aceptar en masa "
@@ -419,6 +451,20 @@ def run_build(
         corpus = corpus_full.scoped(corpus_scope)
 
         build_warnings: list[str] = []
+        if not has(provider, Capability.BACKWARD) and not has(
+            provider, Capability.FORWARD
+        ):
+            # Proveedor solo sembrador (p. ej. DOAJ): no hay datos de citas, así
+            # que las redes de citas salen vacías. Un solo aviso: cubre también
+            # la pasada cited_by omitida (no se repite como warning aparte).
+            build_warnings.append(
+                f"El proveedor '{provider.value}' no expone citas: las redes de "
+                "acoplamiento bibliográfico y co-citación quedan vacías u omitidas. Las "
+                "redes de coautoría y co-ocurrencia de keywords se construyen "
+                "con los datos que el proveedor sí trae."
+            )
+        else:
+            build_warnings.extend(enrich_warnings)
         if cocitation_hint is not None:
             build_warnings.append(cocitation_hint)
         if len(corpus) == 0:
@@ -430,6 +476,7 @@ def run_build(
             build_warnings.append(msg)
             artifacts_dir.mkdir(parents=True, exist_ok=True)
             (artifacts_dir / ".corpus_hash").write_text("", encoding="utf-8")
+            (artifacts_dir / ".provider").write_text(provider.value, encoding="utf-8")
             store.backend.set_loop_state(new_state, cycle_round=new_round)
             _scope_display_empty = (
                 scope_cli_token if scope_cli_token is not None else corpus_scope
@@ -456,7 +503,17 @@ def run_build(
             }
 
         # Diagnóstico pre-build (ADR 0037 §(e), fuente única con status-time).
-        preview_by_kind = {str(e["kind"]): e for e in predict_build_preview(corpus)}
+        _can_cite = has(provider, Capability.FORWARD) or has(
+            provider, Capability.BACKWARD
+        )
+        preview_by_kind = {
+            str(e["kind"]): e
+            for e in predict_build_preview(
+                corpus,
+                can_resolve=has(provider, Capability.RESOLVE_DOI),
+                has_citations=_can_cite,
+            )
+        }
 
         if spec_path is not None:
             artifacts = _build_from_spec_file(corpus, spec_path)
@@ -524,6 +581,8 @@ def run_build(
         hash_file = artifacts_dir / ".corpus_hash"
         artifacts_dir.mkdir(parents=True, exist_ok=True)
         hash_file.write_text(corpus_hash, encoding="utf-8")
+        # ADR 0053 D2.3/R5: la cache es de UN carril; status/export lo comparan.
+        (artifacts_dir / ".provider").write_text(provider.value, encoding="utf-8")
 
         store.backend.set_loop_state(new_state, cycle_round=new_round)
 
@@ -637,6 +696,7 @@ def run_build(
         "Absorbe la capacidad del verbo retirado b2g thesaurus (#164)."
     ),
 )
+@source_option
 @json_option
 @click.pass_context
 @handle_errors("build")
@@ -649,6 +709,7 @@ def build_cmd(
     max_citing: int | None,
     email: str | None,
     thesaurus_path: str | None,
+    source: str | None,
     json_output: bool,
 ) -> None:
     """Computa redes bibliométricas y escribe artefactos.
@@ -663,6 +724,10 @@ def build_cmd(
     effective_out_dir: str | Path | None = out_dir
     if effective_out_dir is None:
         effective_out_dir = ws.networks_dir
+
+    # ADR 0053 D1.2: --source > workspace.json.source > openalex.
+    provider, origin = resolve_provider(source, ws)
+    reject_email_for(provider, email)
 
     internal_scope = _map_scope(scope)
     cli_token = scope
@@ -685,10 +750,13 @@ def build_cmd(
         email=email,
         max_citing=max_citing,
         thesaurus_path=thesaurus_path,
+        provider=provider,
+        workspace_provider=ws.provider,
     )
 
     # ADR 0045 (#259): eco de workspace + warning accionable en walk-up.
     data["workspace"] = workspace_echo(ws)
+    data["provider"] = provider_echo(provider, origin)
 
     # Canal único de warnings: viven en el top-level del envelope, NO duplicados en
     # data (mismo criterio que export.py). run_build conserva data["warnings"] para

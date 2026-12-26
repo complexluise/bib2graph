@@ -216,6 +216,7 @@ def test_apply_curation_to_rows_evento_no_lleva_source_kind() -> None:
             "language": None,
             "publisher": None,
             "research_areas": None,
+            "provider": "openalex",
             "is_seed": True,
             "curation_status": CurationStatus.CANDIDATE.value,
             "provenance": None,
@@ -322,8 +323,8 @@ def test_migrate_provenance_event_chaining_forward_only_prefix() -> None:
 
 
 @pytest.mark.unit
-def test_migrate_provenance_event_seed_equation_no_tocado() -> None:
-    """Evento pre-D2 con equation_id=eq-… no se toca (FK pura, no carga)."""
+def test_migrate_provenance_event_seed_pre_d2_deriva_seed_equation() -> None:
+    """Evento pre-D2 con equation_id=eq-… deriva seed_equation y preserva equation_id."""
     pre_d2 = {
         "action": "fetched",
         "equation_id": "eq-20260101T000000",
@@ -334,11 +335,8 @@ def test_migrate_provenance_event_seed_equation_no_tocado() -> None:
         "decided_at": None,
     }
     migrated = migrate_provenance_event(pre_d2)
-    # El parser no añade source_kind cuando el evento NO es chaining: se
-    # devuelve tal cual.  Los consumidores que necesiten el campo deben
-    # usar ``.get("source_kind")`` y tolerar ausencia (el default del modelo
-    # es None).
-    assert "source_kind" not in migrated or migrated["source_kind"] is None
+    # #327: seed pre-D2 → seed_equation, equation_id preservado.
+    assert migrated["source_kind"] == "seed_equation"
     assert migrated["equation_id"] == "eq-20260101T000000"
 
 
@@ -490,6 +488,7 @@ def _make_hash_row(
         "language": None,
         "publisher": None,
         "research_areas": None,
+        "provider": "openalex",
         "is_seed": True,
         "curation_status": curation_status,
         "provenance": provenance,
@@ -714,6 +713,7 @@ def test_apply_curation_migra_chaining_forward_en_provenance() -> None:
         "language": None,
         "publisher": None,
         "research_areas": None,
+        "provider": "openalex",
         "is_seed": False,
         "curation_status": CurationStatus.CANDIDATE.value,
         "provenance": provenance_pre_d2,
@@ -831,3 +831,17 @@ def test_migrate_provenance_event_no_matchea_prefijo_extendido() -> None:
     migrated = migrate_provenance_event(pre_d2)
     assert "source_kind" not in migrated or migrated.get("source_kind") is None
     assert migrated["equation_id"] == "chaining:forwardish"
+
+
+@pytest.mark.unit
+def test_migrate_provenance_event_seed_idempotente_y_curacion_intacta() -> None:
+    """Doble migración del seed es estable; curación con eq- no se marca seed."""
+    seed = {"action": "fetched", "equation_id": "eq-20260617T170427"}
+    once = migrate_provenance_event(seed)
+    assert once["source_kind"] == "seed_equation"
+    assert once["equation_id"] == "eq-20260617T170427"
+    assert migrate_provenance_event(once) == once
+    cur = migrate_provenance_event(
+        {"action": "accepted", "equation_id": "eq-20260617T170427"}
+    )
+    assert cur.get("source_kind") is None

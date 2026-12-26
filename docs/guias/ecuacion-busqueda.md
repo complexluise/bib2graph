@@ -20,6 +20,32 @@ Esta guía es una receta para llegar a una ecuación acotada, testeada, sin ruid
     tier gratis se agota y aparecen errores `429`. Cómo hacerlo:
     [Quickstart → conseguí tu API key](../getting-started/quickstart.md#antes-de-empezar-consegui-tu-api-key-de-openalex).
 
+!!! note "Esta guía asume OpenAlex (el proveedor por defecto)"
+    Si tu investigación usa Semantic Scholar (`b2g init <nombre> --source s2`), la ecuación se manda
+    **tal cual, sin traducción**, con la sintaxis de búsqueda de S2. Ahí no aplican `--exclude`,
+    `--min-year`/`--max-year` ni `--native`: si los pasás, el comando falla con un error que lo
+    explica, no los ignora. `b2g seed --preview --source s2 --equation "…"` muestra la query exacta
+    sin gastar red. Para sembrar en S2 necesitás `S2_API_KEY` en el entorno. También podés sembrar
+    S2 **junto** a OpenAlex en la misma investigación (`b2g seed --source s2 …`): cada proveedor
+    tiene su carril. Ver [Comparar proveedores](leer-redes.md#comparar-proveedores). Detalle en
+    [Contratos detallados](../API.md).
+
+!!! note "DOAJ: otra sintaxis, y los filtros WoS no aplican"
+    DOAJ (`--source doaj`) indexa revistas de acceso abierto y es fuerte en español y portugués.
+    No pide key. Su búsqueda usa sintaxis **Elasticsearch/Lucene**, no la de WoS que enseña esta
+    guía: los campos se nombran (`bibjson.title:"pensamiento complejo"`) y los operadores van en
+    mayúscula (`AND`, `OR`, `NOT`). bib2graph manda la ecuación **tal cual,
+    sin traducir**. Por eso no aplican `--exclude`, `--min-year`/`--max-year` ni `--native`
+    (fallan con un error que lo explica). Las exclusiones se escriben dentro de la query con `NOT`.
+    Si la sintaxis es inválida, DOAJ la rechaza y `b2g seed` termina con exit 2. `--preview` muestra
+    la query pero no la valida.
+
+    DOAJ **solo siembra**: no tiene citas, así que `b2g chain --source doaj` falla. Los carriles no
+    se mezclan: lo que sembraste en DOAJ no se forrajea desde `openalex`. Si querés el grafo de
+    citas, sembrá la misma pregunta también en `openalex` o `s2`. Muchos artículos de DOAJ no traen
+    DOI, y esos no se cruzan con los de otro proveedor. Ver
+    [Comparar proveedores](leer-redes.md#comparar-proveedores).
+
 ---
 
 ## Antes de empezar: afina tu pregunta
@@ -166,7 +192,7 @@ AND (method OR approach OR framework)
 ```bash
 b2g init test-ecuacion
 cd test-ecuacion
-b2g seed "tu_ecuacion_aqui" --max-results 50
+b2g seed --equation "tu_ecuacion_aqui" --max-results 50
 b2g read list | head -20
 ```
 
@@ -278,7 +304,7 @@ Propón una ecuación de búsqueda en OpenAlex/bib2graph:
 3. Con exclusiones si hay ruido conocido
 
 Luego, dame el comando exacto para testear:
-b2g seed "[tu_ecuacion]" --max-results 50
+b2g seed --equation "[tu_ecuacion]" --max-results 50
 ```
 
 El agente genera, tú testeas. Esto es más rápido que hacerlo solo.
