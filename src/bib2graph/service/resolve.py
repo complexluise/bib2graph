@@ -246,7 +246,14 @@ def resolve_dois(
     Raises:
         NetworkError: Si falla la conexión a OpenAlex.
         StoreError: Si el store está bloqueado.
+        DependencyError: Si ``provider`` no declara ``resolve_doi`` (exit 3).
     """
+    from bib2graph.sources.registry import Capability, require
+
+    # Rechazar ANTES de abrir el store: abrir un store v1 con un proveedor sin la
+    # capacidad lo migraría (irreversible) a un carril equivocado (#348).
+    require(Provider(provider), Capability.RESOLVE_DOI)
+
     path = Path(store_path)
     store = _open_writable(path, provider)
     try:
