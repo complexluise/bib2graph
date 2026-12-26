@@ -59,6 +59,7 @@ class OpenAlexEnricher:
         source: OpenAlexSource,
         *,
         max_citing_per_paper: int | None = None,
+        provider_name: str = "openalex",
     ) -> None:
         """Inicializa el enricher con un source ya configurado.
 
@@ -68,7 +69,12 @@ class OpenAlexEnricher:
                 ``source.fetch_dois_for`` y ``source.fetch_citing_batch``.
             max_citing_per_paper: Tope de citantes a registrar en
                 ``cited_by_id`` por paper objetivo.  ``None`` = sin tope.
+            provider_name: Nombre del proveedor activo (``openalex``, ``s2``);
+                prefija el ``EnricherRef`` de la pasada cited_by
+                (``<provider_name>_cited_by``) para atribuir bien la
+                procedencia en el manifest (#344).
         """
+        self._provider_name = provider_name
         self._source = source
         self._max_citing_per_paper = max_citing_per_paper
 
@@ -325,7 +331,7 @@ class OpenAlexEnricher:
         Returns:
             Nuevo ``Corpus`` con el Manifest actualizado.
         """
-        name = "openalex_cited_by"
+        name = f"{self._provider_name}_cited_by"
         params = {
             "resolved": str(resolved),
             "total": str(total),

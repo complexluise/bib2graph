@@ -84,7 +84,9 @@ def enrich_corpus(
             "Usá 'refs_doi', 'cited_by' o 'both'."
         )
 
-    enricher = OpenAlexEnricher(source, max_citing_per_paper=max_citing)
+    enricher = OpenAlexEnricher(
+        source, max_citing_per_paper=max_citing, provider_name=provider.value
+    )
 
     run_refs = pass_name in ("refs_doi", "both")
     run_cited_by = pass_name in ("cited_by", "both")
@@ -115,7 +117,7 @@ def _extract_metrics(corpus: Corpus) -> dict[str, Any]:
     """Extrae métricas de enriquecimiento del Manifest del corpus.
 
     Recorre ``corpus.manifest.enrichers`` buscando las entradas de las
-    pasadas 1 (``openalex_references_doi``) y 2 (``openalex_cited_by``).
+    pasadas 1 (``openalex_references_doi``) y 2 (``<provider>_cited_by``).
     Devuelve un dict con solo las claves presentes.
 
     Args:
@@ -135,7 +137,9 @@ def _extract_metrics(corpus: Corpus) -> dict[str, Any]:
         metrics["refs_resolved"] = int(doi_entry.params.get("resolved", 0))
         metrics["refs_total_unique"] = int(doi_entry.params.get("total_unique_refs", 0))
 
-    cb_entry = next((e for e in enricher_refs if e.name == "openalex_cited_by"), None)
+    # ``<provider>_cited_by`` (#344); los manifests viejos traen
+    # ``openalex_cited_by`` y siguen coincidiendo con el sufijo.
+    cb_entry = next((e for e in enricher_refs if e.name.endswith("_cited_by")), None)
     if cb_entry is not None:
         metrics["citing_new"] = int(cb_entry.params.get("resolved", 0))
         metrics["citing_targets"] = int(cb_entry.params.get("total", 0))
