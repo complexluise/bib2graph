@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import click
+import duckdb
 import pyarrow.feather as feather
 import pyarrow.parquet as pq
 import pytest
@@ -399,3 +400,24 @@ def test_code_for_provider_mismatch_es_exit_2() -> None:
     from bib2graph.service.errors import code_for
 
     assert code_for(ProviderMismatchError("otro carril")) == 2
+
+
+def test_resolve_dois_provider_sin_capacidad_no_migra_store_v1(tmp_path: Path) -> None:
+    """#348: `resolve_dois(provider="s2")` falla ANTES de abrir/migrar el store."""
+    from bib2graph.service.errors import DependencyError
+    from bib2graph.service.resolve import resolve_dois
+
+    path = tmp_path / "v1.duckdb"
+    _make_v1_store(path)
+    before = path.read_bytes()
+
+    with pytest.raises(DependencyError, match="resolve_doi"):
+        resolve_dois(path, provider="s2")
+
+    assert path.read_bytes() == before
+    con = duckdb.connect(str(path))
+    try:
+        cols = {r[0] for r in con.execute("DESCRIBE corpus").fetchall()}
+    finally:
+        con.close()
+    assert "provider" not in cols  # sigue siendo esquema v1
