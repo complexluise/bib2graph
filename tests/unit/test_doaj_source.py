@@ -658,3 +658,33 @@ class TestDoajConsejos:
 
         assert data["cocitation"] == []
         assert data.get("fix_command") is None
+
+
+class TestDoajLanguage:
+    """#361: ``language`` desde ``bibjson.journal.language``/``bibjson.language``."""
+
+    @staticmethod
+    def _lang(bibjson: dict[str, Any]) -> str | None:
+        article = {"id": "abc", "bibjson": {"title": "t", **bibjson}}
+        row = _article_to_row(article, equation_id=None, fetched_at="2026-01-01")
+        return row[Col.LANGUAGE]  # type: ignore[no-any-return]
+
+    def test_journal_language_lista_un_idioma(self) -> None:
+        assert self._lang({"journal": {"language": ["EN"]}}) == "en"
+
+    def test_journal_language_toma_el_primero(self) -> None:
+        assert self._lang({"journal": {"language": ["EN", "ES"]}}) == "en"
+
+    def test_bibjson_language_string_tiene_prioridad(self) -> None:
+        assert self._lang({"language": "es", "journal": {"language": ["EN"]}}) == "es"
+
+    @pytest.mark.parametrize(
+        "bib", [{}, {"journal": {}}, {"journal": {"language": []}}]
+    )
+    def test_ausente_o_vacio_es_none(self, bib: dict[str, Any]) -> None:
+        assert self._lang(bib) is None
+
+    def test_fixture_es_trae_idioma(self) -> None:
+        result = DoajSource(transport=_transport()).seed("educación x")
+        langs = {r[Col.LANGUAGE] for r in _rows(result.corpus)}
+        assert "es" in langs
