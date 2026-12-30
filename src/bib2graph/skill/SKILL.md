@@ -31,6 +31,27 @@ Dos cosas que no se negocian en cómo asistís:
 El eje teórico (el ciclo humano de exploración bibliográfica y dónde asiste la
 herramienta) está en `reference/ciclo.md`.
 
+## Paso 0 — Asegurá la última versión (antes de trabajar)
+
+Antes de la entrevista, verificá que `b2g` sea la última publicada; las versiones
+nuevas corrigen bugs y suman comandos que esta skill enseña.
+
+1. Versión instalada: `b2g --version` (anotala como `<v_antes>`).
+2. Última en PyPI, multiplataforma (sin `curl`/`jq`):
+   `uv run python -c "import json,urllib.request as u;print(json.load(u.urlopen('https://pypi.org/pypi/bib2graph/json',timeout=10))['info']['version'])"`
+3. Si PyPI es más nueva: `uv tool upgrade bib2graph`, re-verificá con
+   `b2g --version` y **avisá al usuario del salto** ("actualicé bib2graph
+   `<v_antes>` → `<v_ahora>`").
+4. **Version-lock skill==cli:** esta skill viaja dentro del wheel y solo coincide
+   con el CLI de su misma versión. Tras actualizar, **reinstalá la skill** con
+   `b2g skill add --force` (y reiniciá la sesión del agente para que la recargue);
+   la copia que estás leyendo puede ser de la versión vieja.
+5. **Sin red** (sandbox, falla el paso 2 o 3): no abortes. Seguí con la instalada y
+   avisá: "sin red; uso bib2graph `<v_antes>`, puede no ser la última".
+
+Registrá la versión efectivamente usada (`b2g --version`) en el resumen/bitácora
+final y en el bloque de feedback.
+
 ## La entrevista (híbrida: núcleo fijo + ramas)
 
 Preguntá SIEMPRE estas tres antes de proponer nada:
@@ -136,7 +157,8 @@ Si necesitás algo defendible o más preciso, puedo ayudarte a profundizar.
 ## Retroalimentación (cerrá el lazo — hacelo fácil)
 
 Dar feedback es muy importante: es lo que mejora la skill con uso real. Al
-terminar (one-shot o profundización), preguntá:
+terminar (one-shot o profundización), dejá constancia de la versión usada
+(`b2g --version`) en tu resumen final y preguntá:
 
 > ¿Querés ayudar a mejorar bib2graph contando cómo te fue? (sí / no)
 
