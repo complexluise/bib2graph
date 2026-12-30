@@ -19,7 +19,12 @@ from typing import TYPE_CHECKING, Any
 import networkx as nx
 import pyarrow as pa
 
-from bib2graph.constants import Col, NetworkKind
+from bib2graph.constants import (
+    COCITATION_FIX_COMMAND,
+    COCITATION_HINT,
+    Col,
+    NetworkKind,
+)
 from bib2graph.networks.analyzer import (
     assortativity,
     community_composition,
@@ -595,7 +600,9 @@ def predict_build_preview(
             "kind": str(NetworkKind.COCITATION),
             "would_be_empty": coc_empty,
             "reason": coc_reason,
-            "fix_command": "b2g build" if coc_empty and has_citations else None,
+            "fix_command": (
+                COCITATION_FIX_COMMAND if coc_empty and has_citations else None
+            ),
         }
     )
 
@@ -650,10 +657,8 @@ class Networks:
             kinds.append(NetworkKind.COCITATION)
         else:
             logger.info(
-                "Networks.quick: cited_by_id vacío — co-citación omitida. "
-                "Ejecutá 'b2g enrich' para poblar cited_by_id de las semillas "
-                "aceptadas, o usá Networks.build(corpus, NetworkSpec(kind='cocitation')) "
-                "para proyectar con los citantes disponibles."
+                "Networks.quick: cited_by_id vacío — co-citación omitida. %s",
+                COCITATION_HINT,
             )
 
         specs = [NetworkSpec(kind=k, min_weight=min_weight) for k in kinds]

@@ -67,7 +67,8 @@ en `bib2graph.cycle`), `transitions_available`, `curation_available` (`accept`/`
 disponibles, curación transversal), `round` (contador de ronda con `reseed`), conteos por
 `curation_status`, `workspace: {root, source}` (el bloque hoy es **universal** en los comandos del
 ciclo, ADR 0045 #259 — ver §Envelope), `networks_cache_stale: bool` (+ `warnings` accionable
-cuando la cache de `networks/` quedó obsoleta — avisa, NO regenera), `referenced_not_fetched` (nº de
+cuando la cache de `networks/` quedó obsoleta — avisa, NO regenera; solo se evalúa si el carril
+consultado con `--source` es el sellado en la cache, #357), `referenced_not_fetched` (nº de
 IDs que el backward chaining observó sin materializar; §4/§5) y **`equations`** (lista de las
 ecuaciones registradas en el store, leída de `backend.load_equations()`; QA 0.14.0 #2, ADR 0050 D1):
 cada entrada es `{equation_id, raw_query, engine, created_at}`; **siempre presente** (`[]` si no hay
@@ -83,7 +84,8 @@ intacto. **`validate`** chequea la consistencia del workspace (read-only).
 `DuckDBBackend.lane_counts()`; `{}` si está vacío; no es una vista unificada). En modo humano se
 imprime "Papers por proveedor: …". La **staleness** de `networks/` se evalúa contra el carril
 **sellado** en `networks/.provider` (no contra el pedido, para no dar falsos *stale*), y el warning
-nombra ese carril y sugiere `b2g build --source <carril>`. Una cache sin `.provider` (anterior a #253)
+nombra ese carril y sugiere `b2g build --source <carril>`. Si `--source` consulta **otro** carril que el
+sellado, no se evalúa ni se avisa (`networks_cache_stale=false`, #357). Una cache sin `.provider` (anterior a #253)
 se asume del carril de `workspace.json.source`; un `.provider` con un valor desconocido → `DataError`
 exit 2. `validate` valida el schema y la consistencia **del carril activo**.
 
@@ -509,7 +511,8 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   cocitation: [{source, source_title, target, target_title, weight}], reason?, fix_command?, maturity}`.
   `central` = top N nodos de `--kind` por `degree_centrality`; `cocitation` = **SIEMPRE** la red
   cocitation, top N aristas por `weight`. **Honest-empty (exit 0, no error):** cocitación vacía (sin
-  `cited_by_id`) → bloque `[]` + `reason`/`fix_command` (de `predict_build_preview`). `--kind` inválido →
+  `cited_by_id`) → bloque `[]` + `reason`/`fix_command` (de `predict_build_preview`; el `fix_command` es
+  `b2g chain forward`, el mismo que sugieren `status`, `build` y `chain --preview`, #357). `--kind` inválido →
   exit 1; `n <= 0` o red que falla genuinamente → `DataError` exit 2.
 
 **`skill add [--provider claude-code|opencode] [--user|--project] [--force]`** (comando meta, ADR
