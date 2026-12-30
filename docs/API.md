@@ -84,7 +84,8 @@ intacto. **`validate`** chequea la consistencia del workspace (read-only).
 `DuckDBBackend.lane_counts()`; `{}` si está vacío; no es una vista unificada). En modo humano se
 imprime "Papers por proveedor: …". La **staleness** de `networks/` se evalúa contra el carril
 **sellado** en `networks/.provider` (no contra el pedido, para no dar falsos *stale*), y el warning
-nombra ese carril y sugiere `b2g build --source <carril>`. Una cache sin `.provider` (anterior a #253)
+nombra ese carril y sugiere `b2g build --source <carril>`. Si `--source` consulta **otro** carril que el
+sellado, no se evalúa ni se avisa (`networks_cache_stale=false`, #357). Una cache sin `.provider` (anterior a #253)
 se asume del carril de `workspace.json.source`; un `.provider` con un valor desconocido → `DataError`
 exit 2. `validate` valida el schema y la consistencia **del carril activo**.
 
