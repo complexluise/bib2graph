@@ -88,7 +88,8 @@ _MSG_RATE_LIMIT_429 = (
     " petición al polite pool, que tiene un límite más generoso. En el CLI:"
     " b2g seed --email tu@email.com … En código:"
     " OpenAlexSource(email='tu@email.com'). Opcional: una api_key mejora el"
-    " límite aún más (variable de entorno OPENALEX_API_KEY). Ver ADR 0012."
+    " límite aún más (variable de entorno OPENALEX_API_KEY, recomendada si la"
+    " cuota gratis se agota). Ver ADR 0012."
     " Si el límite persiste, esperá el reset de cuota (evitá reintentos en"
     " loop) o reducí el alcance del forrajeo (--top/--ids acotan cuántos"
     " papers se piden; ver #309)."
@@ -117,6 +118,16 @@ def _build_rate_limit_message(retry_after: str | None) -> str:
             " (esperá ese tiempo antes de volver a consultar)."
         )
     return _MSG_RATE_LIMIT_429
+
+
+def _raise_auth_error(exc: httpx.HTTPStatusError) -> None:
+    """Traduce un 401/403 a ``NetworkError`` tipado (#356); otros status: no-op."""
+    from bib2graph.service.errors import auth_status_message, subcode_for_status
+
+    status = exc.response.status_code
+    msg = auth_status_message(status)
+    if msg is not None:
+        raise NetworkError(msg, subcode=subcode_for_status(status)) from exc
 
 
 # Mensaje accionable para 504 (ADR 0045 #258): no es reintentable sin cambiar
@@ -708,6 +719,7 @@ class OpenAlexSource:
                     wait = _RETRY_BACKOFF_BASE * (2**attempt)
                     time.sleep(wait)
                 else:
+                    _raise_auth_error(exc)
                     raise  # error no retryable: propagar inmediatamente
         # Se agotaron los reintentos
         assert last_exc is not None
@@ -1002,6 +1014,7 @@ class OpenAlexSource:
                     wait = _RETRY_BACKOFF_BASE * (2**attempt)
                     time.sleep(wait)
                 else:
+                    _raise_auth_error(exc)
                     raise
         assert last_exc is not None
         # #306: mismo tratamiento que _fetch_all_with_retry/_fetch_page_with_retry.
@@ -1364,6 +1377,7 @@ class OpenAlexSource:
                     wait = _RETRY_BACKOFF_BASE * (2**attempt)
                     time.sleep(wait)
                 else:
+                    _raise_auth_error(exc)
                     raise
         assert last_exc is not None
         # #306: traducir 429/504 agotados a NetworkError accionable con

@@ -66,6 +66,9 @@ class NetworkError(B2GError):
       con backoff).
     - ``UPSTREAM_TIMEOUT``: el upstream devolvió 504 o hizo timeout (no
       reintentable sin cambiar la petición).
+    - ``AUTH_OR_QUOTA``: el upstream devolvió 401 (OpenAlex responde 401 cuando
+      la cuota gratis sin ``OPENALEX_API_KEY`` se agota o la key es inválida).
+    - ``FORBIDDEN``: el upstream devolvió 403 (allowlist/proxy/firewall; ver #266).
 
     ``subcode=None`` (default) para errores de red sin status HTTP tipado
     (p. ej. ``httpx.ConnectError`` sin respuesta).
@@ -82,6 +85,23 @@ class NetworkError(B2GError):
 #: Valores válidos de ``NetworkError.subcode`` (ADR 0045 #258).
 RATE_LIMITED = "RATE_LIMITED"
 UPSTREAM_TIMEOUT = "UPSTREAM_TIMEOUT"
+AUTH_OR_QUOTA = "AUTH_OR_QUOTA"
+FORBIDDEN = "FORBIDDEN"
+
+MSG_AUTH_OR_QUOTA_401 = (
+    "OpenAlex respondió 401 (Unauthorized). Sin OPENALEX_API_KEY la cuota"
+    " gratis se agota y OpenAlex responde 401 (no solo 429); también ocurre"
+    " con una key inválida. No es un problema de conexión. Remedio:"
+    " configurá OPENALEX_API_KEY (variable de entorno o api_key=...) con una"
+    " key válida, o esperá el reset de cuota. Evitá reintentar en loop."
+)
+
+MSG_FORBIDDEN_403 = (
+    "OpenAlex respondió 403 (Forbidden). No es un fallo de"
+    " conectividad: revisá la allowlist de dominios, el proxy o el firewall del"
+    " entorno (debe permitir api.openalex.org) y, si usás OPENALEX_API_KEY,"
+    " que sea válida."
+)
 
 
 def subcode_for_status(status_code: int) -> str | None:
@@ -98,6 +118,19 @@ def subcode_for_status(status_code: int) -> str | None:
         return RATE_LIMITED
     if status_code == 504:
         return UPSTREAM_TIMEOUT
+    if status_code == 401:
+        return AUTH_OR_QUOTA
+    if status_code == 403:
+        return FORBIDDEN
+    return None
+
+
+def auth_status_message(status_code: int) -> str | None:
+    """Mensaje accionable para 401/403 de OpenAlex; ``None`` para otros status."""
+    if status_code == 401:
+        return MSG_AUTH_OR_QUOTA_401
+    if status_code == 403:
+        return MSG_FORBIDDEN_403
     return None
 
 
