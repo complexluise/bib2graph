@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import csv as _csv
 import json
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -70,6 +71,13 @@ if TYPE_CHECKING:
 
 
 # Helper compartido: carga de specs YAML + construcción de artefactos
+_MSG_CITED_BY_NO_API_KEY = (
+    "La pasada cited_by usa la red (OpenAlex) y OPENALEX_API_KEY no está"
+    " configurada: la cuota gratis puede agotarse y OpenAlex responderá 401/429."
+    " Configurá OPENALEX_API_KEY para evitarlo."
+)
+
+
 def _build_from_spec_file(
     corpus: Corpus,
     spec_path: str | Path,
@@ -395,7 +403,7 @@ def run_build(
         # (ADR 0038 §enrich).  Solo si hay seeds aceptadas; si no, no-op graceful
         # (→ 4 redes en vez de 5, sin error).  Persiste el corpus enriquecido para
         # que la co-citación quede disponible en runs posteriores (idempotente).
-        from bib2graph.constants import Col, CurationStatus
+        from bib2graph.constants import COCITATION_HINT, Col, CurationStatus
 
         _rows = corpus_full.to_arrow().to_pylist()
         _has_accepted_seeds = any(
@@ -407,6 +415,14 @@ def run_build(
         # Pasadas omitidas por capacidad faltante del proveedor (ADR 0053 D1.4):
         # se reportan como warnings, nunca en silencio.
         enrich_warnings: list[str] = []
+        if (
+            _has_accepted_seeds
+            and provider == Provider.OPENALEX
+            and not os.environ.get("OPENALEX_API_KEY")
+        ):
+            # #356: la pasada cited_by consume muchas llamadas; sin API key la
+            # cuota gratis se agota y OpenAlex responde 401/429.
+            enrich_warnings.append(_MSG_CITED_BY_NO_API_KEY)
         if _has_accepted_seeds:
             _source = make_source(provider, email=email, transport=transport)
             corpus_full, enrich_metrics = enrich_corpus(
@@ -438,12 +454,7 @@ def run_build(
             and not _any_cited_by
             and has(provider, Capability.FORWARD)
         ):
-            cocitation_hint = (
-                "Red de cocitación vacía: no hay semillas aceptadas, así que la "
-                "pasada cited_by se saltó. Poblá la cocitación SIN aceptar en masa "
-                "con `b2g chain forward` (puebla cited_by_id, ADR 0048); o aceptá "
-                "semillas con `b2g curate accept` si querés la pasada de build."
-            )
+            cocitation_hint = "Red de cocitación vacía: " + COCITATION_HINT
 
         # Filtrar el corpus según el scope ANTES de construir redes (#56).
         # El corpus filtrado también es el que se pasa a _write_artifacts para que
