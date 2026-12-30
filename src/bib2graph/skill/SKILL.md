@@ -79,7 +79,7 @@ b2g chain --depth N --direction backward   # y/o forward
 b2g curate filter --year-gte 2015 --language en --min-citations 5
 b2g curate reject --ids ...                # decisión HUMANA
 b2g curate accept --ids ...                # decisión HUMANA
-b2g build --scope accepted
+b2g build --scope accepted   # default: 'active' (todo menos rechazados); 'all' los incluye
 b2g read top / read show
 #   ↳ el humano lee, muta la ecuación, vuelve a seed   ⟲
 b2g snapshot create                        # congela el set reproducible (PRISMA)

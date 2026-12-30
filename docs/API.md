@@ -420,7 +420,7 @@ degradado, kind no-paper) van en el **`warnings` top-level del envelope, NO en `
 `networks/.provider`** (el carril del build, ADR 0053 D2.3/R5; en `--out-dir` si se pasa). Flags:
 
 - **`--scope [active|all|accepted|seeds]`** (**default `active`** desde 0.16.0, ADR
-  [0056](decisiones/0056-build-excluye-rechazados-scope-active.md), #360; en implementación — BREAKING
+  [0056](decisiones/0056-build-excluye-rechazados-scope-active.md), #360 — BREAKING
   de comportamiento): filtra el corpus por curación **antes** de proyectar (`Corpus.scoped`, §1.2).
   `active` = todo el carril **menos los `rejected`**; `all` = todo, **incluidos** los rechazados (el
   comportamiento anterior, explícito); `accepted` = `is_seed` + aceptados **menos los `rejected`** (ADR
@@ -527,7 +527,7 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   **default `bibliographic_coupling`** porque es robusto en el one-shot frío: no necesita
   `chain --forward`), **`--scope [active|all|accepted|seeds]`** (default `active`, el mismo que
   `build`: las redes recomputadas excluyen a los rechazados; 0.16.0, ADR
-  [0056](decisiones/0056-build-excluye-rechazados-scope-active.md) D4, en implementación). `data = {kind, top, central: [{id, title, degree_centrality, community?}],
+  [0056](decisiones/0056-build-excluye-rechazados-scope-active.md) D4). `data = {kind, top, central: [{id, title, degree_centrality, community?}],
   cocitation: [{source, source_title, target, target_title, weight}], reason?, fix_command?, maturity}`.
   `central` = top N nodos de `--kind` por `degree_centrality`; `cocitation` = **SIEMPRE** la red
   cocitation, top N aristas por `weight`. **Honest-empty (exit 0, no error):** cocitación vacía (sin

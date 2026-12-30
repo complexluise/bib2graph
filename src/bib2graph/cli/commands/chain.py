@@ -38,6 +38,7 @@ from bib2graph.cli._options import (
     resolve_provider,
     source_option,
 )
+from bib2graph.cli._scope import map_scope
 from bib2graph.cli._store import (
     open_store,
     resolve_workspace,
@@ -50,10 +51,8 @@ from bib2graph.sources.registry import Capability, make_source, require
 if TYPE_CHECKING:
     from bib2graph.corpus import Corpus
 
-# Mapea el vocab de --scope (CLI) al vocab interno de corpus.scoped() —
-# mismo patrón que build.py._map_scope (#309, reusa Corpus.scoped, ADR
-# consistente con el resto del CLI: --scope usa 'seeds', scoped() 'seeds_only').
-_SCOPE_TO_INTERNAL = {"all": "all", "accepted": "accepted", "seeds": "seeds_only"}
+
+_VALID_SCOPES = ("active", "all", "accepted", "seeds")
 
 
 def _resolve_origin_ids(
@@ -118,9 +117,11 @@ def _resolve_origin_ids(
         return _top_n_seed_ids(corpus, top)
 
     assert scope is not None  # flags_used == 1 y ni ids ni top: debe ser scope
-    internal_scope = _SCOPE_TO_INTERNAL.get(scope)
-    if internal_scope is None:
-        raise UsageError(f"--scope '{scope}' no reconocido. Usá: all, accepted, seeds.")
+    if scope not in _VALID_SCOPES:
+        raise UsageError(
+            f"--scope '{scope}' no reconocido. Usá: active, all, accepted, seeds."
+        )
+    internal_scope = map_scope(scope)
     scoped_corpus = corpus.scoped(internal_scope)
     scoped_rows = scoped_corpus.to_arrow().to_pylist()
     result: set[str] = set()
@@ -648,10 +649,11 @@ def _run_chain_preview(
 @click.option(
     "--scope",
     "scope",
-    type=click.Choice(["all", "accepted", "seeds"]),
+    type=click.Choice(["active", "all", "accepted", "seeds"]),
     default=None,
     help=(
-        "Forrajea desde este subconjunto del corpus (reusa Corpus.scoped). "
+        "Forrajea desde este subconjunto del corpus (reusa Corpus.scoped; "
+        "'active' = todo menos rechazados). "
         "Mutuamente excluyente con --ids/--top."
     ),
 )

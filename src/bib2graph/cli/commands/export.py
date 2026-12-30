@@ -587,12 +587,13 @@ def run_export(
 @click.option(
     "--scope",
     "scope",
-    type=click.Choice(["all", "accepted", "seeds"]),
+    type=click.Choice(["active", "all", "accepted", "seeds"]),
     default=None,
     help=(
         "Filtra el corpus antes de exportar. Solo aplica a --format arrow|bibtex "
         "(ADR 0050 D4); se IGNORA con --format graphml|csv (esas redes ya vienen "
         "scopeadas por 'b2g build --scope'). 'all' = corpus completo (default); "
+        "'active' = todo menos rechazados; "
         "'accepted' = semillas + aceptados; 'seeds' = solo semillas."
     ),
 )
