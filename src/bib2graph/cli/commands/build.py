@@ -395,7 +395,7 @@ def run_build(
         # (ADR 0038 §enrich).  Solo si hay seeds aceptadas; si no, no-op graceful
         # (→ 4 redes en vez de 5, sin error).  Persiste el corpus enriquecido para
         # que la co-citación quede disponible en runs posteriores (idempotente).
-        from bib2graph.constants import Col, CurationStatus
+        from bib2graph.constants import COCITATION_HINT, Col, CurationStatus
 
         _rows = corpus_full.to_arrow().to_pylist()
         _has_accepted_seeds = any(
@@ -438,12 +438,7 @@ def run_build(
             and not _any_cited_by
             and has(provider, Capability.FORWARD)
         ):
-            cocitation_hint = (
-                "Red de cocitación vacía: no hay semillas aceptadas, así que la "
-                "pasada cited_by se saltó. Poblá la cocitación SIN aceptar en masa "
-                "con `b2g chain forward` (puebla cited_by_id, ADR 0048); o aceptá "
-                "semillas con `b2g curate accept` si querés la pasada de build."
-            )
+            cocitation_hint = "Red de cocitación vacía: " + COCITATION_HINT
 
         # Filtrar el corpus según el scope ANTES de construir redes (#56).
         # El corpus filtrado también es el que se pasa a _write_artifacts para que
