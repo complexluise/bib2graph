@@ -936,3 +936,14 @@ casillas).
      Unificar en `_compute_id` cambia ids `doi:`, así que necesita una migración.
    - `service/reads.py:894` (`read top`) sigue llamando a `predict_build_preview(corpus)` sin las
      capacidades. En el carril `doaj`, el bloque de co-citación vacía todavía sugiere `b2g build`.
+
+## Nota append-only (2026-12-30) — R3 se resuelve por equivalencias (ADR 0055) y el DOI pasa a canónico (ADR 0054)
+
+1. **R3 cerrado por [0055](0055-equivalencias-papers-sin-doi-entre-carriles.md)** (decisión del PO en
+   #351): la curación de papers sin DOI viaja entre carriles por una tabla derivada
+   `paper_equivalences` (título normalizado + año + primer autor, exactos y únicos por carril), **sin
+   cambiar ids ni re-anclar a `tt:`**. D2.2 pasa a sincronizar por clase de equivalencia; una
+   equivalencia nueva no pisa decisiones humanas.
+2. **La cadena de migraciones de D2.4/D3 suma v3→v4** ([0054](0054-normalizador-unico-doi-migracion-v4.md),
+   #353): DOI canónico único (`constants.normalize_doi`), ids `doi:` recalculados,
+   `SCHEMA_VERSION = "4"`. Cierra el seguimiento #353 del punto 9 de la enmienda del Corte 5.

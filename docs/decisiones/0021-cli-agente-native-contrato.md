@@ -445,3 +445,8 @@ Implementado y verificado en #283 (commit de código + esta enmienda, 2 commits 
 > `--json` en el argv crudo (`_argv_requests_json`, hasta el separador `--`) además de `B2G_JSON`.
 > El contrato del envelope no cambia; solo llega a más casos.
 
+
+> **Nota append-only (2026-12-30) — vocabulario de `--scope` (ADR [0056](0056-build-excluye-rechazados-scope-active.md), #360).**
+> `--scope` suma el valor `active` (todo menos los `rejected`), default de `build` y `read top` desde
+> 0.16.0; `chain` y `export` lo aceptan sin cambiar su default. `data.scope`/`maturity.scope` pueden
+> valer `"active"` (valor nuevo, aditivo para `schema="1"`).

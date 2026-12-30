@@ -222,3 +222,10 @@ el contrato.)
 > `store_meta.schema_version` pasan a `"3"`, con una migración v2→v3 del store y compat al leer
 > snapshots `< "3"` (`docs/API.md` §1.1 y §4.0). Un paper sin DOI pero con `source_id` sigue en `src:`,
 > con un id distinto por proveedor (0053 R3, pregunta abierta en #254).
+
+> **Nota append-only — DOI canónico único (2026-12-30, ADR [0054](0054-normalizador-unico-doi-migracion-v4.md), #353).**
+> El "DOI normalizado" de D1' pasa a ser `bib2graph.constants.normalize_doi`, la única regla del
+> paquete: minúsculas, sin prefijo de resolvedor (`https?://(dx.|www.)?doi.org/`, `doi.org/`, `doi:`) y
+> `None` si el valor no empieza con `10.` o no tiene `/`. `_compute_id` la aplica al entrar, así que un
+> valor que no es DOI cuenta como ausente. Cambian los ids `doi:` escritos con prefijos no canónicos:
+> migración del store v3→v4 (`SCHEMA_VERSION = "4"`). La precedencia `doi > src > tt` no cambia.

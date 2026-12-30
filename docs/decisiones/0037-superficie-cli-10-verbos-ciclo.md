@@ -284,3 +284,8 @@ de verbos planos; ahora es por-verbo. **Invariante:** envelope `schema="1"`, exi
 FSM **no cambian**; D2 solo fija *qué verbo del grupo* dispara la transición ya existente. La lógica es
 fuente única en `service/curate.py` (`filter_corpus` con `decided_at` inyectado, neutralidad de
 servicio ADR 0017). Contrato AS-BUILT en [`../API.md`](../API.md) §`curate`.
+
+> **Nota append-only (2026-12-30) — `build --scope` (ADR [0056](0056-build-excluye-rechazados-scope-active.md), #360).**
+> La fila de `build` en §(a) pasa a `--scope active|all|accepted|seeds` con default `active` (todo
+> menos los rechazados), y el ejemplo de `maturity` de §(f) a `scope:"active"`. El one-shot sin curar
+> sigue igual (sin rechazados, `active` = `all`).
