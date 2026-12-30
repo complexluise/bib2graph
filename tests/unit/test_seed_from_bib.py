@@ -242,7 +242,15 @@ def test_run_seed_from_bib_devuelve_claves_esperadas(tmp_path: Path) -> None:
 
     data = run_seed_from_bib(store_path, bib_file)
 
-    assert set(data.keys()) == {"papers_added", "total_papers", "round", "reseeded"}
+    assert set(data.keys()) == {
+        "papers_added",
+        "papers_fetched",
+        "papers_existing",
+        "untitled",
+        "total_papers",
+        "round",
+        "reseeded",
+    }
     # No deben estar las claves de OpenAlex
     assert "executed_query" not in data
     assert "translation_report" not in data
