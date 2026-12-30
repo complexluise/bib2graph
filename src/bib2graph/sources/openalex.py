@@ -32,7 +32,7 @@ from typing import Any
 import httpx
 import pyarrow as pa
 
-from bib2graph.constants import Col, CurationStatus, Provider
+from bib2graph.constants import Col, CurationStatus, Provider, normalize_doi
 from bib2graph.corpus import Corpus, EquationRef, _rows_with_ids
 from bib2graph.foraging.base import CallBudget
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent
@@ -262,35 +262,6 @@ def _reconstruct_abstract(inv_index: dict[str, list[int]] | None) -> str | None:
     return " ".join(out).strip() or None
 
 
-def _normalize_doi(raw: str | None) -> str | None:
-    """Quita el prefijo URL del DOI y lo devuelve en minúsculas.
-
-    Args:
-        raw: DOI crudo (puede ser URL completa o None).
-
-    Returns:
-        DOI normalizado o ``None``.
-    """
-    if not raw:
-        return None
-    # Los DOI cargados a mano (editores de DOAJ, .bib) traen espacios y
-    # prefijos variados: se limpian todos, sin distinguir mayúsculas.
-    doi = raw.strip().lower()
-    for prefix in (
-        "https://doi.org/",
-        "http://doi.org/",
-        "https://dx.doi.org/",
-        "http://dx.doi.org/",
-        "doi.org/",
-        "dx.doi.org/",
-        "doi:",
-    ):
-        if doi.startswith(prefix):
-            doi = doi[len(prefix) :].strip()
-            break
-    return doi or None
-
-
 def _oa_id_short(url: str | None) -> str | None:
     """Extrae el ID corto de OpenAlex de una URL (p. ej. ``W12345``).
 
@@ -350,7 +321,7 @@ def _work_to_row(
         Dict con todas las columnas del schema canónico.
     """
     openalex_id = _oa_id_short(work.get("id"))
-    doi = _normalize_doi(work.get("doi"))
+    doi = normalize_doi(work.get("doi"))
 
     authorships: list[dict[str, Any]] = work.get("authorships") or []
     authors_raw: list[str] = []
@@ -825,7 +796,7 @@ class OpenAlexSource:
                 raw_doi = work.get("doi")
                 if raw_id and raw_doi:
                     short_id = _oa_id_short(raw_id)
-                    doi = _normalize_doi(raw_doi)
+                    doi = normalize_doi(raw_doi)
                     if short_id and doi:
                         resultado[short_id] = doi
 
@@ -843,7 +814,7 @@ class OpenAlexSource:
         dois→source_id.  Mismo patrón de batching/select/retry/polite-pool.
 
         Normaliza los DOIs de entrada (minúsculas, sin prefijo URL) con
-        ``_normalize_doi`` antes de armar el filtro.  El dict resultado usa
+        ``normalize_doi`` antes de armar el filtro.  El dict resultado usa
         también el DOI normalizado como clave.
 
         DOIs no encontrados en OpenAlex simplemente no aparecen en el
@@ -859,7 +830,7 @@ class OpenAlexSource:
         if not dois:
             return {}
 
-        normalized_dois = [_normalize_doi(d) for d in dois]
+        normalized_dois = [normalize_doi(d) for d in dois]
         valid_dois = [d for d in normalized_dois if d]
 
         if not valid_dois:
@@ -881,7 +852,7 @@ class OpenAlexSource:
                 raw_doi = work.get("doi")
                 if raw_id and raw_doi:
                     short_id = _oa_id_short(raw_id)
-                    doi_norm = _normalize_doi(raw_doi)
+                    doi_norm = normalize_doi(raw_doi)
                     if short_id and doi_norm:
                         resultado[doi_norm] = short_id
 

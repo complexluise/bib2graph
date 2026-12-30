@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from bib2graph.constants import Col
+from bib2graph.constants import Col, normalize_doi
 
 
 def resolve_ident_to_row(
@@ -31,9 +31,12 @@ def resolve_ident_to_row(
     for row in rows:
         if str(row.get(Col.ID)) == ident:
             return row
+    ident_doi = normalize_doi(ident)
     for row in rows:
         doi = row.get(Col.DOI)
-        if doi is not None and str(doi) == ident:
+        if doi is not None and (
+            str(doi) == ident or (ident_doi is not None and str(doi) == ident_doi)
+        ):
             return row
     for row in rows:
         source_id = row.get(Col.SOURCE_ID)

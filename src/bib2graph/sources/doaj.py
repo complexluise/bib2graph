@@ -40,13 +40,12 @@ from urllib.parse import quote
 import httpx
 import pyarrow as pa
 
-from bib2graph.constants import Col, CurationStatus, Provider
+from bib2graph.constants import Col, CurationStatus, Provider, normalize_doi
 from bib2graph.corpus import Corpus, EquationRef, _rows_with_ids
 from bib2graph.preprocessors.normalize import normalize_language
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent, SourceKind
 from bib2graph.service.errors import DataError, NetworkError
 from bib2graph.sources.base import SeedResult
-from bib2graph.sources.openalex import _normalize_doi
 
 _BASE_URL = "https://doaj.org/api/v4"
 
@@ -71,7 +70,7 @@ def _doi_of(bibjson: dict[str, Any]) -> str | None:
     """DOI del artículo: ``identifier`` con ``type == "doi"`` (no los ISSN)."""
     for ident in bibjson.get("identifier") or []:
         if str(ident.get("type") or "").lower() == "doi":
-            return _normalize_doi(ident.get("id"))
+            return normalize_doi(ident.get("id"))
     return None
 
 

@@ -150,3 +150,9 @@ orden interno de las columnas de lista, y robusta ante cualquier `PYTHONHASHSEED
 - **`schema_version` no participa del hash ni de la identidad** y, en este hito, no tiene lógica
   de rechazo por incompatibilidad (ver `registro-ia.md`, Hito 1, D6); queda para un hito
   posterior cuando haya migraciones sobre el store vivo.
+
+---
+
+**Nota append-only (2026-12-30, [ADR 0054](0054-normalizador-unico-doi-migracion-v4.md) §Enmienda):** en el
+merge D3, `is_seed` pasa de "gana el entrante no-nulo" a **OR** (una vez semilla, siempre semilla), en
+ambos backends. El resto de los escalares conserva la regla original.

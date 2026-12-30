@@ -198,3 +198,25 @@ def test_reject_ids_no_resueltos_error_lista_y_menciona_formas(tmp_path: Path) -
     msg = str(exc_info.value.message)
     assert "fantasma" in msg
     assert "source_id" in msg  # el mensaje explica que acepta las 3 formas
+
+
+@pytest.mark.parametrize(
+    "ident",
+    ["https://doi.org/10.1234/X", "doi:10.1234/x", "  10.1234/x ", "10.1234/x"],
+)
+def test_read_show_resuelve_doi_con_prefijo(ident: str) -> None:
+    """ADR 0054 D1: ``--id`` con DOI sucio resuelve igual que el canónico."""
+    rows = [_row(id="doi:abc123", doi="10.1234/x")]
+    assert resolve_ident_to_id(rows, ident) == "doi:abc123"
+
+
+def test_curate_accept_doi_con_prefijo(tmp_path: Path) -> None:
+    from bib2graph.service.curate import accept_papers
+
+    store_path = tmp_path / "test.duckdb"
+    _seed_store(store_path, [_row(id="doi:abc123", doi="10.1234/x")])
+    result = accept_papers(
+        store_path, ["https://doi.org/10.1234/X"], decided_at=datetime.now(UTC)
+    )
+    assert result["ids"] == ["doi:abc123"]
+    assert _status_by_id(store_path) == {"doi:abc123": "accepted"}

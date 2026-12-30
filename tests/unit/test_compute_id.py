@@ -188,3 +188,28 @@ class TestTitleKeyRobustez:
     def test_puntuacion_distinta_no_se_funde(self) -> None:
         assert _tt("...") != _tt("???")
         assert _tt("---") != _tt("—")
+
+
+class TestDoiCanonicoADR0054:
+    """ADR 0054: ``_compute_id`` normaliza el DOI al entrar."""
+
+    @pytest.mark.parametrize(
+        "dirty",
+        [
+            "https://dx.doi.org/10.1/X",
+            "http://www.doi.org/10.1/x",
+            "doi:10.1/x",
+            "DOI: 10.1/X",
+            "  10.1/x  ",
+            "doi:https://doi.org/10.1/x",
+        ],
+    )
+    def test_variantes_sucias_mismo_id(self, dirty: str) -> None:
+        assert _compute_id(dirty, None, "T", 2020) == _compute_id(
+            "10.1/x", None, "T", 2020
+        )
+
+    @pytest.mark.parametrize("junk", ["n/a", "-", "10.1234", "s/d"])
+    def test_doi_basura_equivale_a_sin_doi(self, junk: str) -> None:
+        assert _compute_id(junk, "W1", "T", 2020) == _compute_id(None, "W1", "T", 2020)
+        assert _compute_id(junk, None, "T", 2020) == _compute_id(None, None, "T", 2020)

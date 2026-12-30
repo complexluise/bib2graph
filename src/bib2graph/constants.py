@@ -109,6 +109,51 @@ class Provider(StrEnum):
 DEFAULT_PROVIDER = Provider.OPENALEX
 
 
+_DOI_PREFIXES = (
+    "https://doi.org/",
+    "http://doi.org/",
+    "https://dx.doi.org/",
+    "http://dx.doi.org/",
+    "https://www.doi.org/",
+    "http://www.doi.org/",
+    "doi.org/",
+    "dx.doi.org/",
+    "doi:",
+)
+
+
+def normalize_doi(raw: str | None) -> str | None:
+    """DOI canónico: minúsculas, sin prefijo URL/``doi:``, o ``None`` si no es un DOI.
+
+    Fuente única de la regla (ADR 0054 D1): la usan ``_compute_id``, todas las
+    ``Source`` y ``service/resolve``.  Se recortan espacios, se pasa a minúsculas
+    y se quitan los prefijos de ``_DOI_PREFIXES`` (repetidos, p. ej.
+    ``doi:https://doi.org/10.1/x``).  Validación mínima: debe empezar con ``10.`` y
+    tener un ``/``; lo demás (``n/a``, ``-``, ``10.1234``) devuelve ``None``.  No
+    decodifica ``%xx`` ni recorta puntuación final.  Idempotente.
+
+    Args:
+        raw: DOI crudo (URL, con prefijo, con espacios) o ``None``.
+
+    Returns:
+        DOI canónico (``"10.1/x"``) o ``None``.
+    """
+    if not raw:
+        return None
+    s = raw.strip().lower()
+    stripped = True
+    while stripped:
+        stripped = False
+        for p in _DOI_PREFIXES:
+            if s.startswith(p):
+                s = s[len(p) :].strip()
+                stripped = True
+                break
+    if not s.startswith("10.") or "/" not in s:
+        return None
+    return s
+
+
 def doi_to_url(doi: str | None) -> str | None:
     """Deriva la URL canónica ``https://doi.org/<doi>`` a partir de un DOI.
 
