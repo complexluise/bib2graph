@@ -45,7 +45,7 @@ from bib2graph.cli._store import (
     workspace_echo,
     workspace_walkup_warning,
 )
-from bib2graph.constants import DEFAULT_PROVIDER, Col, Provider
+from bib2graph.constants import COCITATION_HINT, DEFAULT_PROVIDER, Col, Provider
 from bib2graph.sources.registry import Capability, make_source, require
 
 if TYPE_CHECKING:
@@ -546,10 +546,7 @@ def _run_chain_preview(
     if growth.forward_requires_fetch:
         warnings.append(
             "El crecimiento forward no puede estimarse sin red: el corpus no tiene "
-            "``cited_by_id`` poblado.  Ejecutá ``b2g build`` primero para obtener "
-            "una estimación local (puebla cited_by_id de las semillas aceptadas), "
-            "o ejecutá ``b2g chain`` sin ``--preview`` para traer los citantes "
-            "directamente."
+            "``cited_by_id`` poblado. " + COCITATION_HINT
         )
 
     return {

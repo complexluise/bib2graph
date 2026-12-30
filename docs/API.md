@@ -69,7 +69,8 @@ disponibles, curación transversal), `round` (contador de ronda con `reseed`), c
 ciclo, ADR 0045 #259 — ver §Envelope), `networks_cache_stale: bool` (+ `warnings` accionable
 cuando la cache de `networks/` quedó obsoleta: compara contra el hash del carril sellado **filtrado por
 el scope sellado** en `networks/.scope`, o `all` si la cache no lo tiene; 0.16.0, ADR
-[0056](decisiones/0056-build-excluye-rechazados-scope-active.md) — avisa, NO regenera; desde 0.16.0 también avisa de los
+[0056](decisiones/0056-build-excluye-rechazados-scope-active.md); solo se evalúa si el carril consultado
+con `--source` es el sellado en la cache, #357 — avisa, NO regenera; desde 0.16.0 también avisa de los
 papers en los que la migración v3→v4 juntó decisiones humanas en conflicto, hasta que se re-deciden,
 ADR [0054](decisiones/0054-normalizador-unico-doi-migracion-v4.md), §4.0), `referenced_not_fetched` (nº de
 IDs que el backward chaining observó sin materializar; §4/§5) y **`equations`** (lista de las
@@ -87,9 +88,12 @@ intacto. **`validate`** chequea la consistencia del workspace (read-only).
 `DuckDBBackend.lane_counts()`; `{}` si está vacío; no es una vista unificada). En modo humano se
 imprime "Papers por proveedor: …". La **staleness** de `networks/` se evalúa contra el carril
 **sellado** en `networks/.provider` (no contra el pedido, para no dar falsos *stale*), y el warning
-nombra ese carril y sugiere `b2g build --source <carril>`. Una cache sin `.provider` (anterior a #253)
+nombra ese carril y sugiere `b2g build --source <carril>`. Si `--source` consulta **otro** carril que el
+sellado, no se evalúa ni se avisa (`networks_cache_stale=false`, #357). Una cache sin `.provider` (anterior a #253)
 se asume del carril de `workspace.json.source`; un `.provider` con un valor desconocido → `DataError`
-exit 2. `validate` valida el schema y la consistencia **del carril activo**.
+exit 2. `validate` valida el schema y la consistencia **del carril activo**. Las inconsistencias de
+papers `rejected` (título vacío, id nulo) son **advertencias** en `data.warnings`, no errores: exit 0 si
+no hay otros problemas (#337).
 
 **`status` con un proveedor sin citas** (sin `forward` ni `backward`; hoy `doaj`, ADR 0053 Corte 5). La
 FSM (`cycle.py`) no cambia; `status` ajusta lo que ofrece según el carril activo. `chain` **sale de
@@ -124,7 +128,11 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
   `equation:`, modelo `EquationSpec`, §2; paridad 1:1 flag ⇄ campo).
 - **`--from-bib <archivo.bib>`** — siembra desde BibTeX local **sin red** (`BibtexSource.load`);
   `is_seed=True`/`candidate`, transiciona a `SEEDED` (o reseed → ronda++). `data = {papers_added,
-  total_papers, round, reseeded}` (sin `executed_query`/`translation_report`). Falta `bibtexparser`
+  papers_fetched, papers_existing, untitled, total_papers, round, reseeded}` (sin
+  `executed_query`/`translation_report`). **Conteos (todas las formas de `seed`, #359):** `papers_added`
+  = papers **nuevos netos** en el carril (antes informaba lo traído); `papers_fetched` = lo que trajo el
+  proveedor; `papers_existing` = traídos que ya estaban; `untitled` = registros ingestados con título
+  vacío (además, `warning`). Falta `bibtexparser`
   (`[bibtex]`) → `DependencyError` exit 3; archivo inexistente / `.bib` mal formado → `DataError` exit 2.
   - **`--resolve`** (solo con `--from-bib`): tras cargar, encadena la resolución DOI→`source_id`
     (`service/resolve.py::resolve_dois`) reusando el store abierto; suma `data["resolve"]`.
@@ -531,7 +539,8 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   cocitation: [{source, source_title, target, target_title, weight}], reason?, fix_command?, maturity}`.
   `central` = top N nodos de `--kind` por `degree_centrality`; `cocitation` = **SIEMPRE** la red
   cocitation, top N aristas por `weight`. **Honest-empty (exit 0, no error):** cocitación vacía (sin
-  `cited_by_id`) → bloque `[]` + `reason`/`fix_command` (de `predict_build_preview`). `--kind` inválido →
+  `cited_by_id`) → bloque `[]` + `reason`/`fix_command` (de `predict_build_preview`; el `fix_command` es
+  `b2g chain forward`, el mismo que sugieren `status`, `build` y `chain --preview`, #357). `--kind` inválido →
   exit 1; `n <= 0` o red que falla genuinamente → `DataError` exit 2.
 
 **`skill add [--provider claude-code|opencode] [--user|--project] [--force]`** (comando meta, ADR
@@ -723,7 +732,10 @@ capability)` antes de abrir el store o la red (ADR 0053 D1.4); el `hasattr` de `
 **`error.subcode` — desambiguación de red (ADR [0045](decisiones/0045-cerrar-tres-grietas-agent-native.md) #258).**
 El objeto `error` puede llevar un campo **opcional** `subcode`, poblado **solo** para
 `code="NETWORK_ERROR"` (exit 4). Valores: **`RATE_LIMITED`** (HTTP 429, transitorio → reintentar con
-backoff) y **`UPSTREAM_TIMEOUT`** (HTTP 504 o timeout → no reintentable sin cambiar la petición). Cuando
+backoff), **`UPSTREAM_TIMEOUT`** (HTTP 504 o timeout → no reintentable sin cambiar la petición),
+**`AUTH_OR_QUOTA`** (HTTP 401: sin `OPENALEX_API_KEY` la cuota gratis se agota y OpenAlex responde 401;
+el mensaje pide configurar la key — #356) y **`FORBIDDEN`** (HTTP 403: dominio bloqueado por
+allowlist/proxy/firewall; el mensaje lo dice en vez de "conexión a internet" — #356, #266). Cuando
 no aplica, el campo **no aparece** (no se emite `subcode: null`). Es **aditivo**: `code` sigue
 `NETWORK_ERROR` y `exit_code` sigue 4, sin cambios en el mapeo. El source lo puebla al agotar reintentos
 (`sources/openalex.py` en 429/504); si una `httpx.HTTPStatusError`/`httpx.TimeoutException` cruda llega a

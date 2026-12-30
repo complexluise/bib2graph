@@ -393,7 +393,7 @@ def test_get_top_cocitacion_vacia_es_honest_empty(tmp_path: Path) -> None:
     assert result["fix_command"] is not None
     # El fix_command debe apuntar a build (pasada cited_by automática, ADR 0038
     # §enrich; el verbo suelto 'enrich' fue retirado en 0.12.0, #207).
-    assert "build" in str(result["fix_command"]).lower()
+    assert result["fix_command"] == "b2g chain forward"
 
 
 @pytest.mark.unit
