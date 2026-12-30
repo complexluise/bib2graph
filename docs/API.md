@@ -59,7 +59,7 @@ comandos de nivel superior, ni uno más):
 **no se registran** (invocarlos da el error estándar de Click `No such command`). Su lógica vive en las
 formas canónicas del ciclo (ver tabla en §Formas canónicas de los verbos retirados). También se
 retiraron el **entry-point legado `bib2graph`** (queda solo `b2g`), el flag **`build --corpus-scope`**
-(queda `build --scope`, default `all`) y el módulo `cli/_deprecation.py`. **`thesaurus` nunca fue
+(queda `build --scope`, hoy con default `active`) y el módulo `cli/_deprecation.py`. **`thesaurus` nunca fue
 alias: se retiró por completo** (su capacidad es `build --thesaurus`, #164).
 
 **`status`** expone el ciclo: estado actual del FSM (`SEEDED/FORAGED/FILTERED/BUILT/MONITORED`, dominio
@@ -67,7 +67,9 @@ en `bib2graph.cycle`), `transitions_available`, `curation_available` (`accept`/`
 disponibles, curación transversal), `round` (contador de ronda con `reseed`), conteos por
 `curation_status`, `workspace: {root, source}` (el bloque hoy es **universal** en los comandos del
 ciclo, ADR 0045 #259 — ver §Envelope), `networks_cache_stale: bool` (+ `warnings` accionable
-cuando la cache de `networks/` quedó obsoleta — avisa, NO regenera; desde 0.16.0 también avisa de los
+cuando la cache de `networks/` quedó obsoleta: compara contra el hash del carril sellado **filtrado por
+el scope sellado** en `networks/.scope`, o `all` si la cache no lo tiene; 0.16.0, ADR
+[0056](decisiones/0056-build-excluye-rechazados-scope-active.md) — avisa, NO regenera; desde 0.16.0 también avisa de los
 papers en los que la migración v3→v4 juntó decisiones humanas en conflicto, hasta que se re-deciden,
 ADR [0054](decisiones/0054-normalizador-unico-doi-migracion-v4.md), §4.0), `referenced_not_fetched` (nº de
 IDs que el backward chaining observó sin materializar; §4/§5) y **`equations`** (lista de las
@@ -209,8 +211,10 @@ loop_state, round, enrichment, budget_used, budget_stopped, workspace, provider}
   default seguro/acotado (`--exhaustive` como opt-in) es la [Discussion #310](https://github.com/complexluise/bib2graph/discussions/310).
   - **Unidad escopada** (de qué papers-origen se forrajea), **mutuamente excluyentes** entre sí:
     **`--ids`** (repetible; IDs explícitos de papers-origen, valida contra el corpus), **`--top N`**
-    (las N semillas más "centrales"), **`--scope [all|accepted|seeds]`** (reusa `Corpus.scoped`, vocab
-    CLI `seeds`→`seeds_only`). Combinar dos → `UsageError` exit 1.
+    (las N semillas más "centrales"), **`--scope [active|all|accepted|seeds]`** (reusa `Corpus.scoped`,
+    vocab CLI `seeds`→`seeds_only`; `active` desde 0.16.0, ADR
+    [0056](decisiones/0056-build-excluye-rechazados-scope-active.md), sin cambiar el comportamiento sin
+    flags: todas las semillas, incluidas las rechazadas). Combinar dos → `UsageError` exit 1.
   - **`--top N` usa el nº de `references_id` como PROXY de centralidad** (**degradación documentada**):
     ordena las semillas por `len(references_id)` desc (desempate `id` asc), no por la centralidad real
     del acoplamiento bibliográfico sobre el grafo construido. Es puro y no requiere un `build` previo ni
@@ -370,8 +374,11 @@ transiciona** la FSM. A diferencia de `graphml`/`csv` (que serializan **redes de
   el corpus **scopeado por `--scope`**, **sin** filtrar por "metadata suficiente" (las entradas
   incompletas se emiten con los campos que haya, no se descartan).
 
-**`--scope [all|accepted|seeds]`** (default `all`; `Choice`): filtra el corpus **antes** de serializar,
-reusando `Corpus.scoped(scope)` (vocab CLI `seeds`→`seeds_only`; §1.2). **`accepted` EXCLUYE a los
+**`--scope [active|all|accepted|seeds]`** (default `all`; `Choice`): filtra el corpus **antes** de serializar,
+reusando `Corpus.scoped(scope)` (vocab CLI `seeds`→`seeds_only`; §1.2). El default sigue en `all`
+aunque `build` use `active`: el export serializa el corpus con su `curation_status`, y un consumidor
+PRISMA necesita ver a los rechazados (`active` desde 0.16.0, ADR
+[0056](decisiones/0056-build-excluye-rechazados-scope-active.md) D4). **`accepted` EXCLUYE a los
 `rejected`** aunque sean semillas (ADR [0051](decisiones/0051-scope-accepted-excluye-rejected.md), #307):
 un paper rechazado por `curate reject`/`filter` NO sale en `--scope accepted` —coincide con
 `.exclude(curation_status='rejected')` sobre el Arrow. **Solo aplica a los formatos de
@@ -412,11 +419,16 @@ degradado, kind no-paper) van en el **`warnings` top-level del envelope, NO en `
 **Ambos transicionan a `BUILT` y sellan `networks/.corpus_hash`** (decisión D1) **y
 `networks/.provider`** (el carril del build, ADR 0053 D2.3/R5; en `--out-dir` si se pasa). Flags:
 
-- **`--scope [all|accepted|seeds]`** (default `all`): filtra el corpus por curación **antes** de
-  proyectar (`Corpus.scoped`, §1.2). `accepted` = `is_seed` + aceptados **menos los `rejected`** (ADR
+- **`--scope [active|all|accepted|seeds]`** (**default `active`** desde 0.16.0, ADR
+  [0056](decisiones/0056-build-excluye-rechazados-scope-active.md), #360; en implementación — BREAKING
+  de comportamiento): filtra el corpus por curación **antes** de proyectar (`Corpus.scoped`, §1.2).
+  `active` = todo el carril **menos los `rejected`**; `all` = todo, **incluidos** los rechazados (el
+  comportamiento anterior, explícito); `accepted` = `is_seed` + aceptados **menos los `rejected`** (ADR
   [0051](decisiones/0051-scope-accepted-excluye-rejected.md), #307: rechazar una semilla la saca de
   `accepted`); `seeds` = solo semillas (incluye rechazadas). El
-  `.corpus_hash` se sella con el corpus **filtrado**; `clusters.csv`/`decorate` reflejan ese subset.
+  `.corpus_hash` se sella con el corpus **filtrado** y el scope en **`networks/.scope`** (token
+  interno), para que `status` compare contra el mismo subconjunto; `clusters.csv`/`decorate` reflejan
+  ese subset. En un corpus sin rechazados, `active` y `all` dan el mismo hash.
   Scope con **0 papers** → **exit 0** + `warning` (no error). **No confundir con `NetworkSpec.scope`**
   (§10, por-red sobre `is_seed`). Es la **única** forma: el flag `--corpus-scope` (y su vocab interno
   `seeds_only`) se retiró en 0.12.0 (#207, BREAKING).
@@ -513,7 +525,9 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
 - **`read top`** — la **salida de investigación**: dos bloques sobre redes recomputadas en lectura (**no
   requiere `build`**). **`--top N`/`-n`** (default 10), **`--kind`** (`Choice` sobre los 5 `NetworkKind`,
   **default `bibliographic_coupling`** porque es robusto en el one-shot frío: no necesita
-  `chain --forward`). `data = {kind, top, central: [{id, title, degree_centrality, community?}],
+  `chain --forward`), **`--scope [active|all|accepted|seeds]`** (default `active`, el mismo que
+  `build`: las redes recomputadas excluyen a los rechazados; 0.16.0, ADR
+  [0056](decisiones/0056-build-excluye-rechazados-scope-active.md) D4, en implementación). `data = {kind, top, central: [{id, title, degree_centrality, community?}],
   cocitation: [{source, source_title, target, target_title, weight}], reason?, fix_command?, maturity}`.
   `central` = top N nodos de `--kind` por `degree_centrality`; `cocitation` = **SIEMPRE** la red
   cocitation, top N aristas por `weight`. **Honest-empty (exit 0, no error):** cocitación vacía (sin
@@ -794,7 +808,7 @@ construcción), para que ni un agente que optimiza por `exit 0` ni un humano apu
 con un resultado terminado. **`schema="1"` intacto.**
 
 ```json
-"maturity": {"curated": false, "scope": "all", "saturated": false, "empty_networks": []}
+"maturity": {"curated": false, "scope": "active", "saturated": false, "empty_networks": []}
 ```
 
 **Forma estable: SIEMPRE 4 claves** (orden y tipos fijos):
@@ -802,7 +816,7 @@ con un resultado terminado. **`schema="1"` intacto.**
 | clave | tipo | regla de derivación |
 |---|---|---|
 | `curated` | `bool` | `true` si el corpus **completo** (pre-scope) tiene ≥1 paper con `curation_status` ∈ {`accepted`, `rejected`}. Independiente del scope y del FSM. |
-| `scope` | `str` \| `null` | el **token CLI** (`all`/`accepted`/`seeds`, no el vocab interno `seeds_only`). En `snapshot create` y `read top` es `"all"`. |
+| `scope` | `str` \| `null` | el **token CLI** (`active`/`all`/`accepted`/`seeds`, no el vocab interno `seeds_only`). En `build` y `read top` es el `--scope` usado (default `"active"` desde 0.16.0, ADR [0056](decisiones/0056-build-excluye-rechazados-scope-active.md)); en `snapshot create` es `"all"`. |
 | `saturated` | `bool` | **`false` constante** en one-shot (no sobre-afirmar; gancho futuro: convergencia de `referenced_refs_count()`). |
 | `empty_networks` | `list[str]` | **solo los tokens `kind`** de las redes vacías (`reason`/`fix_command` no se duplican: viven en `data["empty_networks"]`). |
 
@@ -990,7 +1004,7 @@ def corpus_stats(ws: Workspace, *, group_by="status") -> dict[str, Any]:
     {group_by, total, groups: [{key, count}]}. Raises DataError si group_by inválido;
     StoreError si el store falla. (Detrás de `read stats`.)"""
 
-def get_top(ws: Workspace, *, n=10, kind="bibliographic_coupling") -> dict[str, Any]:
+def get_top(ws: Workspace, *, n=10, kind="bibliographic_coupling", scope="active") -> dict[str, Any]:
     """Salida de investigación (#157): nodos centrales + pares de co-citación con título,
     sobre redes recomputadas (NO requiere `build`; mismo camino que get_network). Devuelve:
     {kind, top, central: [{id, title, degree_centrality, community?}],
@@ -1001,7 +1015,8 @@ def get_top(ws: Workspace, *, n=10, kind="bibliographic_coupling") -> dict[str, 
     cocitation, top n aristas por weight desc.
     Honest-empty: co-citación vacía (sin cited_by_id) → bloque [] + reason/fix_command
     (de predict_build_preview), NO error. `maturity` (aditivo, #160, ver Apéndice `maturity`):
-    SIEMPRE presente, scope="all", empty_networks=["cocitation"] si la co-citación quedó vacía.
+    SIEMPRE presente, scope = el `scope` pedido (default "active", ADR 0056),
+    empty_networks=["cocitation"] si la co-citación quedó vacía.
     Raises DataError si kind inválido, n <= 0, o la red
     falla genuinamente; StoreError si el store falla. (Detrás de `read top`.)"""
 
@@ -1272,7 +1287,9 @@ class Corpus:
 
     def scoped(self, scope: str) -> "Corpus":
         """Vista PURA por estado de curación: devuelve un Corpus NUEVO con el subconjunto de filas
-        (no muta el original). Valores: `'all'` = corpus completo; `'accepted'` =
+        (no muta el original). Valores: `'all'` = corpus completo; `'active'` =
+        `curation_status != 'rejected'` (todo menos los rechazados; default de `build`/`read top`,
+        ADR 0056); `'accepted'` =
         `(is_seed == True OR curation_status == 'accepted') AND curation_status != 'rejected'`
         (ADR 0051, #307: una semilla RECHAZADA queda EXCLUIDA de `accepted` aunque sea semilla —
         rechazar refleja la curación PRISMA); `'seeds_only'` = `is_seed == True` (**NO** excluye

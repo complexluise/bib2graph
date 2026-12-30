@@ -294,3 +294,8 @@ materializa el corte.
 `skill` + `schema`** (meta). Invariantes intactos: envelope `schema="1"`, exit codes 0–5 y la forma del
 FSM no cambian. AS-BUILT del contrato en [`../API.md`](../API.md) §Convenciones del CLI y §Formas
 canónicas de los verbos retirados.
+
+> **Nota append-only (2026-12-30) — default de `build --scope` (ADR [0056](0056-build-excluye-rechazados-scope-active.md), #360).**
+> P2 queda reemplazado: el default de `build --scope` pasa a **`active`** (todo menos los `rejected`)
+> en 0.16.0; `all` sigue disponible como inclusión explícita. El one-shot sin curar no cambia (sin
+> rechazados, `active` = `all`).

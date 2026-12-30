@@ -89,7 +89,8 @@
   dependencia del núcleo (import perezoso). **516 tests verdes**. Ver `docs/API.md` §10.
   **Absorbido por `b2g build --spec` (#159, ADR 0037 (a) / 0038):** `build` ahora carga el mismo YAML
   (helper compartido `_build_from_spec_file`) y **sí** transiciona a `BUILT` + sella `.corpus_hash`
-  (decisión D1); `build` suma `--scope all|accepted|seeds` (default `all`) y `--min-weight` (solo modo
+  (decisión D1); `build` suma `--scope all|accepted|seeds` (default `all`; desde 0.16.0 suma `active` =
+  todo menos los rechazados, que pasa a ser el default, ADR 0056) y `--min-weight` (solo modo
   quick). `networks` y `--corpus-scope` quedan como **alias en deprecación** (cierran 0.11.0).
 - **GUI local — ⛔ FUERA de la librería** (ADR [0040](docs/decisiones/0040-retiro-gui-local.md),
   [#190](https://github.com/complexluise/bib2graph/issues/190)): el core es **CLI/agente-native**. No
