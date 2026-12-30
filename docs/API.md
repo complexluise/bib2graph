@@ -85,7 +85,9 @@ imprime "Papers por proveedor: …". La **staleness** de `networks/` se evalúa 
 **sellado** en `networks/.provider` (no contra el pedido, para no dar falsos *stale*), y el warning
 nombra ese carril y sugiere `b2g build --source <carril>`. Una cache sin `.provider` (anterior a #253)
 se asume del carril de `workspace.json.source`; un `.provider` con un valor desconocido → `DataError`
-exit 2. `validate` valida el schema y la consistencia **del carril activo**.
+exit 2. `validate` valida el schema y la consistencia **del carril activo**. Las inconsistencias de
+papers `rejected` (título vacío, id nulo) son **advertencias** en `data.warnings`, no errores: exit 0 si
+no hay otros problemas (#337).
 
 **`status` con un proveedor sin citas** (sin `forward` ni `backward`; hoy `doaj`, ADR 0053 Corte 5). La
 FSM (`cycle.py`) no cambia; `status` ajusta lo que ofrece según el carril activo. `chain` **sale de
@@ -120,7 +122,11 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
   `equation:`, modelo `EquationSpec`, §2; paridad 1:1 flag ⇄ campo).
 - **`--from-bib <archivo.bib>`** — siembra desde BibTeX local **sin red** (`BibtexSource.load`);
   `is_seed=True`/`candidate`, transiciona a `SEEDED` (o reseed → ronda++). `data = {papers_added,
-  total_papers, round, reseeded}` (sin `executed_query`/`translation_report`). Falta `bibtexparser`
+  papers_fetched, papers_existing, untitled, total_papers, round, reseeded}` (sin
+  `executed_query`/`translation_report`). **Conteos (todas las formas de `seed`, #359):** `papers_added`
+  = papers **nuevos netos** en el carril (antes informaba lo traído); `papers_fetched` = lo que trajo el
+  proveedor; `papers_existing` = traídos que ya estaban; `untitled` = registros ingestados con título
+  vacío (además, `warning`). Falta `bibtexparser`
   (`[bibtex]`) → `DependencyError` exit 3; archivo inexistente / `.bib` mal formado → `DataError` exit 2.
   - **`--resolve`** (solo con `--from-bib`): tras cargar, encadena la resolución DOI→`source_id`
     (`service/resolve.py::resolve_dois`) reusando el store abierto; suma `data["resolve"]`.
