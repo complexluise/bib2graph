@@ -710,7 +710,10 @@ capability)` antes de abrir el store o la red (ADR 0053 D1.4); el `hasattr` de `
 **`error.subcode` — desambiguación de red (ADR [0045](decisiones/0045-cerrar-tres-grietas-agent-native.md) #258).**
 El objeto `error` puede llevar un campo **opcional** `subcode`, poblado **solo** para
 `code="NETWORK_ERROR"` (exit 4). Valores: **`RATE_LIMITED`** (HTTP 429, transitorio → reintentar con
-backoff) y **`UPSTREAM_TIMEOUT`** (HTTP 504 o timeout → no reintentable sin cambiar la petición). Cuando
+backoff), **`UPSTREAM_TIMEOUT`** (HTTP 504 o timeout → no reintentable sin cambiar la petición),
+**`AUTH_OR_QUOTA`** (HTTP 401: sin `OPENALEX_API_KEY` la cuota gratis se agota y OpenAlex responde 401;
+el mensaje pide configurar la key — #356) y **`FORBIDDEN`** (HTTP 403: dominio bloqueado por
+allowlist/proxy/firewall; el mensaje lo dice en vez de "conexión a internet" — #356, #266). Cuando
 no aplica, el campo **no aparece** (no se emite `subcode: null`). Es **aditivo**: `code` sigue
 `NETWORK_ERROR` y `exit_code` sigue 4, sin cambios en el mapeo. El source lo puebla al agotar reintentos
 (`sources/openalex.py` en 429/504); si una `httpx.HTTPStatusError`/`httpx.TimeoutException` cruda llega a

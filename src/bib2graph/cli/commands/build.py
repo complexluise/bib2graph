@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import csv as _csv
 import json
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -70,6 +71,13 @@ if TYPE_CHECKING:
 
 
 # Helper compartido: carga de specs YAML + construcción de artefactos
+_MSG_CITED_BY_NO_API_KEY = (
+    "La pasada cited_by usa la red (OpenAlex) y OPENALEX_API_KEY no está"
+    " configurada: la cuota gratis puede agotarse y OpenAlex responderá 401/429."
+    " Configurá OPENALEX_API_KEY para evitarlo."
+)
+
+
 def _build_from_spec_file(
     corpus: Corpus,
     spec_path: str | Path,
@@ -407,6 +415,14 @@ def run_build(
         # Pasadas omitidas por capacidad faltante del proveedor (ADR 0053 D1.4):
         # se reportan como warnings, nunca en silencio.
         enrich_warnings: list[str] = []
+        if (
+            _has_accepted_seeds
+            and provider == Provider.OPENALEX
+            and not os.environ.get("OPENALEX_API_KEY")
+        ):
+            # #356: la pasada cited_by consume muchas llamadas; sin API key la
+            # cuota gratis se agota y OpenAlex responde 401/429.
+            enrich_warnings.append(_MSG_CITED_BY_NO_API_KEY)
         if _has_accepted_seeds:
             _source = make_source(provider, email=email, transport=transport)
             corpus_full, enrich_metrics = enrich_corpus(
