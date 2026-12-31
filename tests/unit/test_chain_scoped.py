@@ -482,8 +482,9 @@ class TestChainBudget:
         result = run_chain(store_path, direction="forward", transport=transport)
 
         assert result["budget_stopped"] is False
-        # N2: budget_used incluye las requests de la pasada refs→DOI.
-        assert result["budget_used"] == result["enrichment"].get("refs_requests", 0)
+        # N2/F5: budget_used = forrajeo + pasada refs→DOI, también sin --budget.
+        assert result["budget_used"] == len(calls)
+        assert result["budget_used"] > result["enrichment"].get("refs_requests", 0)
 
     def test_budget_agotado_ante_429_no_reintenta_y_reporta_parcial(
         self, tmp_path: Path

@@ -172,7 +172,20 @@ class OpenAlexEnricher:
         if not all_ref_ids:
             return self._with_refs_doi_ref(corpus, resolved=0, total=0)
 
-        pending = sorted(all_ref_ids - known.keys())
+        # F1 (e2e 0.16): los lotes se arman recorriendo las FILAS en orden
+        # estable (id de paper) y sus refs, no ordenando las refs globalmente:
+        # así cada lote completa filas enteras en lo posible y, si el budget
+        # corta, las filas ya completas se persisten (corridas sucesivas con
+        # budget chico siempre avanzan).  Límite conocido: una fila con más refs
+        # que lo cubrible por el budget de UNA corrida no se completa (no hay
+        # dónde persistir un mapeo parcial sin cambiar el esquema).
+        pending: list[str] = []
+        queued: set[str] = set()
+        for row in sorted(rows, key=lambda r: str(r.get(Col.ID) or "")):
+            for rid in row.get(Col.REFERENCES_ID) or []:
+                if rid not in known and rid not in queued:
+                    queued.add(rid)
+                    pending.append(rid)
         fetched: dict[str, str | None] = {}
         requests = 0
         budget = self._call_budget

@@ -142,6 +142,19 @@ def subcode_for_status(status_code: int) -> str | None:
     return None
 
 
+def is_auth_or_quota_failure(exc: BaseException) -> bool:
+    """``True`` si ``exc`` es un 401/403/429 (auth/cuota), no un fallo de red.
+
+    Sirve para que los warnings de degradación (chain/build) no digan "falló
+    por red" cuando la causa es la key o la cuota (F2, e2e 0.16).
+    """
+    if isinstance(exc, NetworkError):
+        return exc.subcode in (AUTH_OR_QUOTA, FORBIDDEN, RATE_LIMITED)
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    return status in (401, 403, 429)
+
+
 OPENALEX_HOST = "api.openalex.org"
 S2_HOST = "api.semanticscholar.org"
 DOAJ_HOST = "doaj.org"
