@@ -285,7 +285,9 @@ def status_cmd(
         if sealed_lane == provider:
             _store = open_store_readonly(store_path, sealed_lane, ws.provider)
             try:
-                live_hash = compute_corpus_hash(_store.load().to_arrow())
+                live_hash = compute_corpus_hash(
+                    _store.load().scoped(ws.read_networks_scope()).to_arrow()
+                )
             finally:
                 _store.close()
             stale = ws.is_networks_cache_stale(live_hash)

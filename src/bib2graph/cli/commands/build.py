@@ -11,7 +11,7 @@ Modos de operación (ADR 0038, #159):
     ``b2g networks``, pero con transición de FSM y sellado de hash (D1).
 
 En AMBOS modos:
-  - ``--scope`` pre-filtra el corpus (``all`` / ``accepted`` / ``seeds``).
+  - ``--scope`` pre-filtra el corpus (``active`` / ``all`` / ``accepted`` / ``seeds``).
   - ``--min-weight`` filtra aristas con peso < N (default 1 = sin filtro).
   - Se transiciona a BUILT y se sella ``networks/.corpus_hash``.
   - Se diagnostican redes vacías en build-time, reusando ``predict_build_preview``
@@ -301,7 +301,7 @@ def run_build(
     store_path: str | Path,
     *,
     out_dir: str | Path | None = None,
-    corpus_scope: str = "all",
+    corpus_scope: str = "active",
     spec_path: str | Path | None = None,
     min_weight: int = 1,
     scope_cli_token: str | None = None,
@@ -488,6 +488,7 @@ def run_build(
             artifacts_dir.mkdir(parents=True, exist_ok=True)
             (artifacts_dir / ".corpus_hash").write_text("", encoding="utf-8")
             (artifacts_dir / ".provider").write_text(provider.value, encoding="utf-8")
+            (artifacts_dir / ".scope").write_text(corpus_scope, encoding="utf-8")
             store.backend.set_loop_state(new_state, cycle_round=new_round)
             _scope_display_empty = (
                 scope_cli_token if scope_cli_token is not None else corpus_scope
@@ -594,6 +595,8 @@ def run_build(
         hash_file.write_text(corpus_hash, encoding="utf-8")
         # ADR 0053 D2.3/R5: la cache es de UN carril; status/export lo comparan.
         (artifacts_dir / ".provider").write_text(provider.value, encoding="utf-8")
+        # ADR 0056 D2: sellar el scope; status compara contra ese subconjunto.
+        (artifacts_dir / ".scope").write_text(corpus_scope, encoding="utf-8")
 
         store.backend.set_loop_state(new_state, cycle_round=new_round)
 
@@ -646,14 +649,17 @@ def run_build(
 @click.option(
     "--scope",
     "scope",
-    type=click.Choice(["all", "accepted", "seeds"]),
-    default="all",
+    type=click.Choice(["active", "all", "accepted", "seeds"]),
+    default="active",
     show_default=True,
     help=(
         "Filtra el corpus antes de construir las redes. "
-        "'all' = corpus completo (default); "
-        "'accepted' = semillas (is_seed=True) + papers aceptados; "
-        "'seeds' = solo semillas (is_seed=True). "
+        "'active' (default) = todo el carril menos los rechazados. "
+        "'all' = todo el carril, incluidos los rechazados. "
+        "'accepted' = semillas + aceptados, sin los rechazados (una semilla "
+        "rechazada queda fuera). "
+        "'seeds' = solo las semillas, incluidas las rechazadas (la cohorte de "
+        "partida). "
         "Si el scope deja 0 papers, termina con exit 0 y un warning accionable."
     ),
 )
