@@ -102,7 +102,7 @@ wheels = [
 
 [[package]]
 name = "bib2graph"
-version = "0.15.2"
+version = "0.15.3"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
@@ -146,7 +146,7 @@ docs = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bibtexparser", marker = "extra == 'bibtex'", specifier = ">=1.4.4" },
+    { name = "bibtexparser", marker = "extra == 'bibtex'", specifier = ">=1.4.4,<2" },
     { name = "click", specifier = ">=8.1" },
     { name = "duckdb", specifier = ">=0.10,<2" },
     { name = "httpx", specifier = ">=0.27" },
