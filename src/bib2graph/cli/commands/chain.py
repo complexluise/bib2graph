@@ -590,7 +590,7 @@ def _run_chain_preview(
     if growth.forward_requires_fetch:
         warnings.append(
             "El crecimiento forward no puede estimarse sin red: el corpus no tiene "
-            "``cited_by_id`` poblado. " + COCITATION_HINT
+            "`cited_by_id` poblado. " + COCITATION_HINT
         )
 
     return {
@@ -682,8 +682,8 @@ def _run_chain_preview(
     type=int,
     default=None,
     help=(
-        "Forrajea desde las N semillas más 'centrales' (criterio: nº de "
-        "referencias, ver docstring de _top_n_seed_ids). "
+        "Forrajea desde las N semillas con más referencias (desempate por "
+        "id). "
         "Mutuamente excluyente con --ids/--scope."
     ),
 )
