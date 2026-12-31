@@ -347,6 +347,20 @@ class Workspace:
         """
         return read_sealed_provider(self.networks_dir) or self.provider
 
+    def read_networks_scope(self) -> str:
+        """Scope (vocab interno) con el que ``build`` sembró ``networks/``.
+
+        Lee ``networks/.scope`` (ADR 0056 D2).  Una cache anterior a 0.16.0 no
+        lo tiene: se construyó con el default de entonces, ``all``.
+
+        Returns:
+            Token interno (``active``/``all``/``accepted``/``seeds_only``).
+        """
+        seal = self.networks_dir / ".scope"
+        if not seal.exists():
+            return "all"
+        return seal.read_text(encoding="utf-8").strip() or "all"
+
     def is_networks_cache_stale(self, live_corpus_hash: str) -> bool:
         """Verifica si la cache de redes está desactualizada respecto al corpus vivo.
 

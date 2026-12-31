@@ -99,7 +99,13 @@ _ENVELOPE_JSON_SCHEMA: dict[str, Any] = {
                 },
                 "subcode": {
                     "type": ["string", "null"],
-                    "enum": ["RATE_LIMITED", "UPSTREAM_TIMEOUT", None],
+                    "enum": [
+                        "RATE_LIMITED",
+                        "UPSTREAM_TIMEOUT",
+                        "AUTH_OR_QUOTA",
+                        "FORBIDDEN",
+                        None,
+                    ],
                     "description": (
                         "Aditivo y opcional (ADR 0045 #258); solo presente "
                         "para code='NETWORK_ERROR'."

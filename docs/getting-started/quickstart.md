@@ -38,7 +38,7 @@ versión mínima para verlo funcionar de punta a punta.
 bib2graph siembra el corpus desde [OpenAlex](https://openalex.org). Funciona **sin
 credenciales** (el *polite pool*), pero para cualquier trabajo real conviene una **API key
 gratuita**: desde 2026 OpenAlex usa un modelo de créditos, y sin key el tier gratis
-(~100 créditos/día) se agota rápido y empezás a ver errores `429` (rate limit) en pleno
+(~100 créditos/día) se agota rápido y empezás a ver errores `429` o `401` (rate limit) en pleno
 forrajeo. La key sube el límite y evita esos cortes.
 
 **1. Conseguí la key (gratis).** Pedila en [openalex.org/pricing](https://openalex.org/pricing)
@@ -63,7 +63,7 @@ a los comandos que pegan a OpenAlex (`seed`, `chain`, `build`): mueve tus petici
 pool* de OpenAlex, con un límite más sano. No es un secreto (es un identificador de cortesía).
 
 !!! tip "¿Sin key?"
-    Podés hacer el Quickstart sin key para probar. Si ves un error `429 (Too Many Requests)`,
+    Podés hacer el Quickstart sin key para probar. Si ves un error `429 (Too Many Requests)` o `401 (Unauthorized)`,
     es la señal de que necesitás configurar `OPENALEX_API_KEY` (y/o `--email`).
 
 ## Desde el CLI

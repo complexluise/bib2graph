@@ -715,3 +715,19 @@ def test_skill_providers_no_requiere_workspace(
     with runner.isolated_filesystem(temp_dir=tmp_path):
         result = runner.invoke(b2g, ["skill", "providers"], catch_exceptions=False)
     assert result.exit_code == 0
+
+
+@pytest.mark.unit
+def test_skill_md_paso_ultima_version_y_version_lock() -> None:
+    """SKILL.md exige actualizar a la última versión y respeta skill==cli (#335)."""
+    import importlib.resources as _res
+
+    text = (_res.files("bib2graph") / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    for needle in (
+        "b2g --version",
+        "pypi.org/pypi/bib2graph/json",
+        "uv tool upgrade bib2graph",
+        "b2g skill add --force",
+        "Sin red",
+    ):
+        assert needle in text, f"SKILL.md no menciona {needle!r}"

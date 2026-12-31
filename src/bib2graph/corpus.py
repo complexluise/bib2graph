@@ -584,12 +584,14 @@ class Corpus:
           AND ``curation_status != 'rejected'`` (issue #307): un paper rechazado
           queda excluido de ``accepted`` aunque sea semilla — la curación PRISMA
           debe reflejarse en el scope "aceptado", incluso sobre semillas.
+        - ``'active'``: ``curation_status != 'rejected'`` (ADR 0056): semillas,
+          candidatos y aceptados; todo menos los rechazados.
         - ``'seeds_only'``: ``is_seed == True``. NOTA(#307): este scope NO
           excluye rejected; una semilla rechazada sigue apareciendo acá. Ver
           ADR pendiente del architect para evaluar si conviene alinearlo.
 
         Args:
-            scope: Uno de ``'all'``, ``'accepted'``, ``'seeds_only'``.
+            scope: Uno de ``'all'``, ``'active'``, ``'accepted'``, ``'seeds_only'``.
 
         Returns:
             Nuevo ``Corpus`` con el subconjunto de filas.
@@ -604,7 +606,15 @@ class Corpus:
 
         table = self._backend.to_arrow()
 
-        if scope == "seeds_only":
+        if scope == "active":
+            filtered = table.filter(
+                pc.invert(  # type: ignore[attr-defined]
+                    pc.equal(  # type: ignore[attr-defined]
+                        table.column(Col.CURATION_STATUS), CurationStatus.REJECTED
+                    )
+                )
+            )
+        elif scope == "seeds_only":
             # NOTA(#307): seeds_only no excluye rejected; una semilla
             # rechazada sigue apareciendo acá. Ver ADR pendiente del
             # architect para evaluar si conviene alinear este scope con
@@ -626,7 +636,7 @@ class Corpus:
             filtered = table.filter(mask)
         else:
             raise ValueError(
-                f"scope '{scope}' no reconocido. Use: all, accepted, seeds_only."
+                f"scope '{scope}' no reconocido. Use: all, active, accepted, seeds_only."
             )
 
         new_backend = InMemoryBackend(filtered)

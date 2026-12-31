@@ -321,8 +321,10 @@ def test_scoped_scope_invalido_lanza_valueerror() -> None:
 
 
 @pytest.mark.unit
-def test_run_build_default_scope_all_usa_corpus_completo(tmp_path: Path) -> None:
-    """run_build sin corpus_scope explícito usa 'all' y construye redes sobre el corpus completo."""
+def test_run_build_default_scope_active_usa_corpus_sin_rechazados(
+    tmp_path: Path,
+) -> None:
+    """run_build sin corpus_scope explícito usa 'active' (ADR 0056); sin rechazados equivale al corpus completo."""
     from bib2graph.cli.commands.build import run_build
 
     store_path = tmp_path / "lib.duckdb"
@@ -336,7 +338,7 @@ def test_run_build_default_scope_all_usa_corpus_completo(tmp_path: Path) -> None
     out_dir = tmp_path / "nets"
     data = run_build(store_path, out_dir=out_dir)
 
-    assert data["corpus_scope"] == "all"
+    assert data["corpus_scope"] == "active"
     assert data["networks_built"] >= 1
     # Semillas candidate sin cited_by_id → build sugiere `chain forward` para la
     # cocitación (#287 #5). Es el único warning esperado en este escenario.
