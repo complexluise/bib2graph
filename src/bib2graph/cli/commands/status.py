@@ -300,6 +300,23 @@ def status_cmd(
 
     data["networks_cache_stale"] = stale
 
+    # ADR 0054 D2 paso 7: conflictos de curación de la migración v3→v4 que nadie
+    # re-decidió desde entonces.
+    _store_v4 = open_store_readonly(store_path, provider, ws.provider)
+    try:
+        v4_conflicts = _store_v4.backend.pending_v4_curation_conflicts()
+    finally:
+        _store_v4.close()
+    if v4_conflicts:
+        shown = ", ".join(v4_conflicts[:10])
+        more = f" (y {len(v4_conflicts) - 10} más)" if len(v4_conflicts) > 10 else ""
+        warnings.append(
+            "La migración del store a v4 (DOI canónico) juntó decisiones de "
+            f"curación contradictorias en {len(v4_conflicts)} paper(s): {shown}{more}. "
+            "Revisalos con 'b2g read show --id <id>' y re-decidí con 'b2g curate'."
+        )
+    data["migration_v4_conflicts"] = v4_conflicts
+
     if json_mode(json_output):
         envelope = build_envelope(
             command="status",

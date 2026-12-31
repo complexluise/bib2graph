@@ -28,7 +28,7 @@ from bib2graph.backends.memory import (
     compute_corpus_hash,
     table_providers,
 )
-from bib2graph.constants import DEFAULT_PROVIDER, Col, CurationStatus
+from bib2graph.constants import DEFAULT_PROVIDER, Col, CurationStatus, normalize_doi
 from bib2graph.schemas import (
     CORPUS_SCHEMA,
     SCHEMA_VERSION,
@@ -114,7 +114,23 @@ def read_corpus_parquet(
     table = table.select(CORPUS_SCHEMA.names).cast(CORPUS_SCHEMA)
     if pre_v3 or _is_pre_v3(schema_version):
         table = _recompute_tt_ids(table)
+    # ADR 0054: un ``doi:`` es función pura de la columna ``doi``, así que
+    # recalcularlo es seguro aun sin señal de versión (solo se omite si la
+    # versión conocida es >= 4).
+    if not _is_at_least_v4(sealed, schema_version):
+        table = _recompute_doi_ids(table)
     return table
+
+
+def _is_at_least_v4(sealed: bytes | None, schema_version: str | None) -> bool:
+    """``True`` si la versión conocida del snapshot es ``>= "4"`` (ADR 0054)."""
+    version = sealed.decode("utf-8") if sealed is not None else schema_version
+    if version is None:
+        return False
+    try:
+        return int(version) >= 4
+    except ValueError:
+        return False
 
 
 def _lib_version() -> str:
@@ -199,7 +215,9 @@ def _compute_id(
     vacío o ``None``) se usa la clave previa ``title.lower().strip()``.  Las ramas ``doi`` y ``src`` no cambian.
 
     Args:
-        doi: DOI del paper (con o sin prefijo URL; se normaliza).
+        doi: DOI del paper.  Se normaliza con ``constants.normalize_doi`` (ADR 0054);
+            si no es un DOI válido (``n/a``) se ignora y la precedencia sigue a
+            ``src``/``tt``.
         source_id: ID del motor de extracción (p. ej. ``W...`` de OpenAlex).
         title: Título del paper.
         year: Año de publicación.
@@ -207,10 +225,9 @@ def _compute_id(
     Returns:
         ``id`` con prefijo ``doi:``, ``src:`` o ``tt:``.
     """
+    doi = normalize_doi(doi)
     if doi:
-        valor = (
-            doi.lower().removeprefix("https://doi.org/").removeprefix("http://doi.org/")
-        )
+        valor = doi
         prefix = "doi"
     elif source_id:
         valor = source_id
@@ -220,6 +237,59 @@ def _compute_id(
         prefix = "tt"
     digest = hashlib.sha256(valor.encode()).hexdigest()[:16]
     return f"{prefix}:{digest}"
+
+
+def _recompute_doi_ids(table: pa.Table) -> pa.Table:
+    """Normaliza la columna ``doi`` y recalcula los ids ``doi:`` (ADR 0054).
+
+    Pura.  ``doi`` pasa por ``normalize_doi`` en todas las filas; las filas con id
+    ``doi:`` recalculan su id con ``_compute_id`` (un DOI basura cae a
+    ``src:``/``tt:``).  Las ``src:``/``tt:`` no se re-anclan.  Si dos filas del
+    mismo carril colapsan al mismo ``id`` se fusionan con ``_merge_rows``
+    (``is_seed`` = OR), en la posición de la primera.
+
+    Args:
+        table: Tabla con ``CORPUS_SCHEMA``.
+
+    Returns:
+        Tabla normalizada (la misma ``table`` si nada cambia).
+    """
+    dois = table.column(Col.DOI).to_pylist()
+    new_dois = [normalize_doi(d) for d in dois]
+    ids = table.column(Col.ID).to_pylist()
+    sids = table.column(Col.SOURCE_ID).to_pylist()
+    titles = table.column(Col.TITLE).to_pylist()
+    years = table.column(Col.YEAR).to_pylist()
+    # Solo se re-ancla si la columna ``doi`` tenía valor (``doi:`` con columna
+    # NULL no da base para recalcular: se conserva el id).
+    new_ids = [
+        _compute_id(nd, sid, t or "", y)
+        if i is not None and i.startswith("doi:") and od is not None
+        else i
+        for i, od, nd, sid, t, y in zip(
+            ids, dois, new_dois, sids, titles, years, strict=True
+        )
+    ]
+    if new_ids == ids and new_dois == dois:
+        return table
+    table = table.set_column(
+        table.schema.get_field_index(Col.DOI),
+        CORPUS_SCHEMA.field(Col.DOI),
+        pa.array(new_dois, type=pa.string()),
+    ).set_column(
+        table.schema.get_field_index(Col.ID),
+        CORPUS_SCHEMA.field(Col.ID),
+        pa.array(new_ids, type=pa.string()),
+    )
+    providers = table.column(Col.PROVIDER).to_pylist()
+    keys = list(zip(new_ids, providers, strict=True))
+    if len(set(keys)) == len(keys):
+        return table
+    merged: dict[tuple[str, str], dict[str, object]] = {}
+    for row in table.to_pylist():
+        key = (row[Col.ID], row[Col.PROVIDER])
+        merged[key] = _merge_rows(merged[key], row) if key in merged else row
+    return pa.Table.from_pylist(list(merged.values()), schema=CORPUS_SCHEMA)
 
 
 def _recompute_tt_ids(table: pa.Table) -> pa.Table:

@@ -17,13 +17,12 @@ from click.testing import CliRunner
 
 from bib2graph.cli import b2g
 from bib2graph.cli._errors import DependencyError
-from bib2graph.constants import Col, CurationStatus, Provider
+from bib2graph.constants import Col, CurationStatus, Provider, normalize_doi
 from bib2graph.corpus import Corpus, _compute_id, _rows_with_ids
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent
 from bib2graph.service.errors import DataError, NetworkError
 from bib2graph.sources.base import Source
 from bib2graph.sources.doaj import DoajSource, _article_to_row
-from bib2graph.sources.openalex import _normalize_doi
 from bib2graph.sources.registry import PROVIDERS, Capability, make_source
 from bib2graph.workspace import Workspace
 
@@ -265,13 +264,13 @@ class TestDoajIdentidad:
 
         assert row[Col.DOI] == "10.1000/abc.1"
         # OpenAlex entrega el DOI como URL https://doi.org/...
-        oa_doi = _normalize_doi("https://doi.org/10.1000/abc.1")
+        oa_doi = normalize_doi("https://doi.org/10.1000/abc.1")
         assert with_id[Col.ID] == _compute_id(oa_doi, "W1", "otro", 1999)
 
     def test_doi_vacio_o_solo_prefijo_es_none(self) -> None:
-        assert _normalize_doi("  ") is None
-        assert _normalize_doi("doi:") is None
-        assert _normalize_doi(None) is None
+        assert normalize_doi("  ") is None
+        assert normalize_doi("doi:") is None
+        assert normalize_doi(None) is None
 
     def test_orcid_en_forma_corta(self) -> None:
         art = {

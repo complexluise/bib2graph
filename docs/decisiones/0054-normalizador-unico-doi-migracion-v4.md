@@ -249,3 +249,21 @@ recalcula igual. La escritura del snapshot sella `bib2graph.schema_version = "4"
   duplica contra un store v4).
 - Gate R2: `examples/valoraciones` con el mismo `corpus_hash` (`9141a8c6…ae84844`); si cambia, el PR
   explica por qué.
+
+## Enmienda — `is_seed` es OR en todo merge (decisión del PO, 2026-12-30)
+
+Resuelve el "drift detectado" de *Consecuencias*: **`is_seed` es OR en TODO merge, no solo en la
+migración** — una vez semilla, siempre semilla. Aplica al upsert D3 de DuckDB (`is_seed = excluded.is_seed
+OR corpus.is_seed`, en el UPDATE de conflictos y en el `ON CONFLICT`), al merge en memoria
+(`_merge_rows`, usado por `Corpus.merge`, la dedup de lote y las migraciones) y a la compat de
+snapshot. Re-ingerir una semilla como no-semilla (p. ej. al aparecer por chaining) ya no le quita la
+marca. Nota append-only en [0013](0013-identidad-hash-merge-corpus.md).
+
+## Notas de implementación (2026-12-30)
+
+- **`doi:` con columna `doi` nula conserva su id.** Recalcular todo id `doi:` mandaría a `src:`/`tt:`
+  filas sin base para recalcular. Solo se recalcula si la columna `doi` tiene valor; un DOI basura no
+  nulo sí baja a `src:`/`tt:`. Mismo criterio en la compat de snapshot.
+- **Aviso de conflictos en `status`:** el envelope suma `data.migration_v4_conflicts` (aditivo; ids con
+  conflicto de curación aún no re-decididos, hasta 10) además del `warning` humano.
+- La migración escribe `store_meta.migration_v4` siempre, aun sin cambios.

@@ -54,11 +54,10 @@ from typing import Any
 import httpx
 import pyarrow as pa
 
-from bib2graph.constants import Col, CurationStatus, Provider
+from bib2graph.constants import Col, CurationStatus, Provider, normalize_doi
 from bib2graph.corpus import Corpus, EquationRef, _rows_with_ids
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent, SourceKind
 from bib2graph.service.errors import NetworkError
-from bib2graph.sources.openalex import _normalize_doi
 
 from .base import SeedResult
 
@@ -191,7 +190,7 @@ def _paper_to_row(
         Dict con todas las columnas del schema canónico.
     """
     external_ids: dict[str, Any] = paper.get("externalIds") or {}
-    doi = _normalize_doi(external_ids.get("DOI"))
+    doi = normalize_doi(external_ids.get("DOI"))
     source_id = paper.get("paperId")
 
     authors_list: list[dict[str, Any]] = paper.get("authors") or []
@@ -229,7 +228,7 @@ def _paper_to_row(
         ref_id = ref.get("paperId")
         if ref_id:
             references_id.append(ref_id)
-        ref_doi = _normalize_doi((ref.get("externalIds") or {}).get("DOI"))
+        ref_doi = normalize_doi((ref.get("externalIds") or {}).get("DOI"))
         if ref_doi:
             references_doi.append(ref_doi)
 

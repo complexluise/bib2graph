@@ -30,7 +30,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from bib2graph.constants import DEFAULT_PROVIDER, Col, CurationStatus, Provider
+from bib2graph.constants import (
+    DEFAULT_PROVIDER,
+    Col,
+    CurationStatus,
+    Provider,
+    normalize_doi,
+)
 from bib2graph.corpus import Corpus, _rows_with_ids
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent
 
@@ -106,15 +112,7 @@ def _entry_to_row(
         except ValueError:
             year = None
 
-    raw_doi = str(entry.get("doi") or "")
-    doi: str | None = None
-    if raw_doi:
-        d = raw_doi.strip()
-        for prefix in ("https://doi.org/", "http://doi.org/"):
-            if d.startswith(prefix):
-                d = d[len(prefix) :]
-                break
-        doi = d.lower() or None
+    doi = normalize_doi(str(entry.get("doi") or ""))
 
     provenance_event = ProvenanceEvent(
         action="seeded",
