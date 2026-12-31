@@ -11,12 +11,54 @@ desde los Conventional Commits y bumpea `pyproject.toml`. Al mergear ese PR se c
 `vX.Y.Z` y el GitHub Release. Las secciones por debajo de `[0.3.0]` son el historial previo a
 la conexión del tooling (se mantuvieron a mano); de acá en adelante las gestiona el bot.
 
-## [0.15.4](https://github.com/complexluise/bib2graph/compare/v0.15.3...v0.15.4) (2026-12-31)
+## [0.16.0](https://github.com/complexluise/bib2graph/compare/v0.15.3...v0.16.0) (2026-12-31)
 
+
+### ⚠ BREAKING CHANGES
+
+* **store:** el store DuckDB pasa a v4 (v1→v2 carriles por proveedor con PK (id, provider); v2→v3 clave tt: normalizada; v3→v4 normalizador único de DOI). Abrir un store viejo lo migra una sola vez y sin downgrade: la 0.15 ya no lo abre. Corré `b2g snapshot create` antes de actualizar.
+* **corpus:** cambian los ids `tt:` de papers sin DOI ni source_id, y los ids `doi:` de papers cuyo DOI traía prefijos no canónicos (`doi:`, `dx.doi.org/...`).
+* **build:** `b2g build` y `b2g read top` excluyen por defecto a los papers rechazados (scope `active`). Para el comportamiento anterior, `--scope all`.
+* **seed:** re-ingerir una semilla ya no le quita `is_seed`.
+
+### Features
+
+* **store:** curación de papers sin DOI entre carriles por equivalencias ([#351](https://github.com/complexluise/bib2graph/issues/351)) ([#377](https://github.com/complexluise/bib2graph/issues/377)) ([98e44cd](https://github.com/complexluise/bib2graph/commit/98e44cd3ace1d047e519bd2f1a89f3879245af01))
+* **identity:** un solo normalizador de DOI y migración del store v3→v4 ([#353](https://github.com/complexluise/bib2graph/issues/353)) ([#376](https://github.com/complexluise/bib2graph/issues/376)) ([a93bbb6](https://github.com/complexluise/bib2graph/commit/a93bbb630a109d5163b0cb59c7d28735d874e141))
+* **build:** build y read top excluyen a los rechazados por defecto con el scope active ([#360](https://github.com/complexluise/bib2graph/issues/360)) ([#375](https://github.com/complexluise/bib2graph/issues/375)) ([03548c8](https://github.com/complexluise/bib2graph/commit/03548c8b9825653d66bd8da63bfca0d71cebb3c5))
+* **skill:** la skill asegura la última versión de bib2graph antes de trabajar ([#335](https://github.com/complexluise/bib2graph/issues/335)) ([#370](https://github.com/complexluise/bib2graph/issues/370)) ([f489264](https://github.com/complexluise/bib2graph/commit/f489264a11afef209c62d9abb7cf6f7ee4285f64))
+* **sources:** DoajSource — DOAJ como primera fuente Sur-global ([#252](https://github.com/complexluise/bib2graph/issues/252)) ([#354](https://github.com/complexluise/bib2graph/issues/354)) ([d1e014a](https://github.com/complexluise/bib2graph/commit/d1e014a6d2e60b16923048d3d58c5e3d10bb0640))
+* **corpus:** clave tt normalizada fuerte para papers sin DOI ([#254](https://github.com/complexluise/bib2graph/issues/254)) ([#350](https://github.com/complexluise/bib2graph/issues/350)) ([4e9ea8f](https://github.com/complexluise/bib2graph/commit/4e9ea8fbb8d7e33d870400bcdcf71f0bd2b38797))
+* **cli:** carriles por proveedor en la superficie CLI — --source en lectura, retiro del guard R1 (#253, corte 3b) ([#349](https://github.com/complexluise/bib2graph/issues/349)) ([037b0f0](https://github.com/complexluise/bib2graph/commit/037b0f07be760bafa3f33a613d6fc2e3ac266a52))
+* **store:** carriles por proveedor — PK (id, provider), migración v1→v2 y curación por id (#253, corte 3a) ([#347](https://github.com/complexluise/bib2graph/issues/347)) ([f94de4e](https://github.com/complexluise/bib2graph/commit/f94de4e961e40ac1af3b74894c8a35d1164e7c10))
+* **sources:** poblar external_ids por engine en cada ingesta (#255, #120) ([#346](https://github.com/complexluise/bib2graph/issues/346)) ([2e12445](https://github.com/complexluise/bib2graph/commit/2e12445aa8ed45787663ee24698a90ef2a17bacc))
+* **cli:** selector de proveedor --source + wiring de Semantic Scholar al Forager ([#251](https://github.com/complexluise/bib2graph/issues/251)) ([#345](https://github.com/complexluise/bib2graph/issues/345)) ([548ae86](https://github.com/complexluise/bib2graph/commit/548ae865696fca7b00e4d92f573e4ab9159233e7))
+* **sources:** Semantic Scholar como segundo motor (ADR 0042) ([#250](https://github.com/complexluise/bib2graph/issues/250)) ([bdaffc2](https://github.com/complexluise/bib2graph/commit/bdaffc283004a3b98b85086e705af62ceeb04202))
 
 ### Bug Fixes
 
-* corte limpio de 0.16 — techo duckdb&lt;2, CI con dependencias nuevas, ruta completa en errores y walk-up real ([#398](https://github.com/complexluise/bib2graph/issues/398)) ([b644306](https://github.com/complexluise/bib2graph/commit/b64430642ee6b45d5b452a5b41b3eed32cf8bb0c))
+* corte limpio de 0.16 — techo duckdb<2, CI con dependencias nuevas, ruta completa en errores y walk-up real ([#398](https://github.com/complexluise/bib2graph/issues/398)) ([b644306](https://github.com/complexluise/bib2graph/commit/b64430642ee6b45d5b452a5b41b3eed32cf8bb0c))
+* **chain:** la pasada refs→DOI avanza bajo --budget, warnings según la causa y budget_used completo ([#395](https://github.com/complexluise/bib2graph/issues/395)) ([70c01b7](https://github.com/complexluise/bib2graph/commit/70c01b791823e7ae69e9bd0770fec1b54ece0a78))
+* **cli:** textos de ayuda de chain sin backticks RST ni referencias a docstrings internos ([#391](https://github.com/complexluise/bib2graph/issues/391)) ([bc9f1bd](https://github.com/complexluise/bib2graph/commit/bc9f1bd76cc7aadfb6d5659637097f6e7c90a377))
+* reintento ante desconexiones, mensaje de 429, cocitación vacía y texto de terceros ([#389](https://github.com/complexluise/bib2graph/issues/389)) ([4bb299f](https://github.com/complexluise/bib2graph/commit/4bb299f27a5353c2d82e99d4691109efe6405e17))
+* **chain:** estado consistente ante fallos y pasada refs→DOI incremental ([#388](https://github.com/complexluise/bib2graph/issues/388)) ([5385fb9](https://github.com/complexluise/bib2graph/commit/5385fb96bf9b06c157f74487c4313b696e154a94))
+* conteos reales de chain y seed, .bib sin título visibles y DOI normalizado en restore ([#387](https://github.com/complexluise/bib2graph/issues/387)) ([d05d17b](https://github.com/complexluise/bib2graph/commit/d05d17b7002a0e9cdefcfbc096938b670e73cb2e))
+* **sources:** paginación sin key, timeouts con reintento y build que no aborta por la red ([#386](https://github.com/complexluise/bib2graph/issues/386)) ([9dd22be](https://github.com/complexluise/bib2graph/commit/9dd22be8e2a7ced05694d1858585b649122a52dd))
+* hallazgos de la auditoría pre-release de 0.16.0 ([#380](https://github.com/complexluise/bib2graph/issues/380)) ([73d8440](https://github.com/complexluise/bib2graph/commit/73d844098f21348018b8c6b6c1166700c375673f))
+* **sources:** 401/403 de OpenAlex ya no se reportan como error de conexión ([#356](https://github.com/complexluise/bib2graph/issues/356)) ([#373](https://github.com/complexluise/bib2graph/issues/373)) ([ced2cb4](https://github.com/complexluise/bib2graph/commit/ced2cb4a67e4de902bd22a66597acadffe9f2c9c))
+* **seed,validate:** conteo real de papers nuevos y rechazados sin bloquear validate (#359, #337) ([#372](https://github.com/complexluise/bib2graph/issues/372)) ([2afb0c6](https://github.com/complexluise/bib2graph/commit/2afb0c6244ce114522937cf9ea64b2510dd05dcd))
+* **cli:** una sola sugerencia para poblar la co-citación ([#357](https://github.com/complexluise/bib2graph/issues/357)) ([#371](https://github.com/complexluise/bib2graph/issues/371)) ([6865022](https://github.com/complexluise/bib2graph/commit/6865022b7ea84355efdf891304b3fd037f42f378))
+* **sources:** DoajSource mapea el idioma a ISO 639-1 ([#361](https://github.com/complexluise/bib2graph/issues/361)) ([#368](https://github.com/complexluise/bib2graph/issues/368)) ([62ba912](https://github.com/complexluise/bib2graph/commit/62ba912abc15d35e10e548347fd7b91373ec72f8))
+* **resolve:** resolve_dois rechaza proveedores sin resolve_doi antes de abrir el store ([#348](https://github.com/complexluise/bib2graph/issues/348)) ([#367](https://github.com/complexluise/bib2graph/issues/367)) ([7d306e7](https://github.com/complexluise/bib2graph/commit/7d306e792854b45ec424c4dd4452aec791be2492))
+* **enrich:** el EnricherRef de cited_by refleja el proveedor activo ([#344](https://github.com/complexluise/bib2graph/issues/344)) ([#366](https://github.com/complexluise/bib2graph/issues/366)) ([be75a3b](https://github.com/complexluise/bib2graph/commit/be75a3b36d09a8f235e09118e2faa498ce128ff4))
+* **compat:** la migración on-read deriva seed_equation para seeds eq- ([#327](https://github.com/complexluise/bib2graph/issues/327)) ([#365](https://github.com/complexluise/bib2graph/issues/365)) ([82e6595](https://github.com/complexluise/bib2graph/commit/82e65959f8d3259415074704579432266be1cc2a))
+* **read:** read top usa el carril pedido con --source ([#355](https://github.com/complexluise/bib2graph/issues/355)) ([#364](https://github.com/complexluise/bib2graph/issues/364)) ([980a0db](https://github.com/complexluise/bib2graph/commit/980a0db07715069444c6e92b1b688fb2d35c4311))
+* cerrar la deuda de cumplimiento de 0.15.0 (envelope --json, corpus_hash con red, --no-network) ([#330](https://github.com/complexluise/bib2graph/issues/330)) ([618cfaa](https://github.com/complexluise/bib2graph/commit/618cfaa5c8439111a661ecf0f9807709a6e19e66))
+
+### Dependencias
+
+* techos `duckdb<2` y `bibtexparser<2` (ya publicados en 0.15.2/0.15.3); migración prevista en 0.18 ([#397](https://github.com/complexluise/bib2graph/issues/397), [#402](https://github.com/complexluise/bib2graph/issues/402))
+* uv.lock con los paquetes marcados por Dependabot al día ([#405](https://github.com/complexluise/bib2graph/issues/405))
 
 ## [0.15.3](https://github.com/complexluise/bib2graph/compare/v0.15.2...v0.15.3) (2026-12-31)
 
