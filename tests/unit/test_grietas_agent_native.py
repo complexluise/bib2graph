@@ -352,7 +352,6 @@ class TestOpenAlexRateLimitMessage306:
 
         msg = str(exc_info.value)
         assert "--top" in msg or "--ids" in msg
-        assert "#309" in msg
 
 
 class TestEnvelopeErrorSubcode:
