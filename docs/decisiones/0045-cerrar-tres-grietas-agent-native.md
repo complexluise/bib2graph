@@ -182,3 +182,15 @@ reportar como "conexión a internet" lo que no lo es:
 `code` sigue `NETWORK_ERROR` y exit 4. `b2g schema` lista los valores. Además, `b2g build` emite un
 `warning` cuando va a usar la red (pasada `cited_by` con semillas aceptadas) sin `OPENALEX_API_KEY`.
 DOAJ y S2 aún no traducen 401/403 en su retry propio; lo unifica #352.
+
+## Enmienda (2026-12-31, e2e de 0.16.0): timeouts, paginación sin key y `build` degradado
+
+- **Timeouts:** los clientes HTTP de OpenAlex, S2 y DOAJ usan 60 s de lectura y 10 s de conexión, y
+  reintentan `ReadTimeout`/`ConnectTimeout` con backoff. Agotados → `UPSTREAM_TIMEOUT` con un mensaje
+  que dice que el servidor tardó (no "revisá tu conexión").
+- **401 con detalle:** `AUTH_OR_QUOTA` incluye el `message` del body de OpenAlex, para distinguir key
+  ausente de key inválida.
+- **Paginación sin key:** OpenAlex exige key para el `cursor`; sin key se pagina con `page=` hasta su tope
+  de 10 000 resultados.
+- **`build` degrada:** un fallo de red en la pasada `cited_by` ya no aborta `build`; las redes se
+  construyen con lo que hay, con `warning` y `enrichment.cited_by_failed = true`.

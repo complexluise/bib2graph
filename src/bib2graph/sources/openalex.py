@@ -26,6 +26,7 @@ import json
 import os
 import re
 import time
+import warnings
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -37,6 +38,7 @@ from bib2graph.corpus import Corpus, EquationRef, _rows_with_ids
 from bib2graph.foraging.base import CallBudget
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent
 from bib2graph.service.errors import NetworkError
+from bib2graph.sources._http import HTTP_TIMEOUT, timeout_network_error
 
 from .base import SeedResult
 
@@ -122,12 +124,53 @@ def _build_rate_limit_message(retry_after: str | None) -> str:
 
 def _raise_auth_error(exc: httpx.HTTPStatusError) -> None:
     """Traduce un 401/403 a ``NetworkError`` tipado (#356); otros status: no-op."""
-    from bib2graph.service.errors import auth_status_message, subcode_for_status
+    from bib2graph.service.errors import (
+        auth_status_message,
+        response_detail,
+        subcode_for_status,
+    )
 
     status = exc.response.status_code
-    msg = auth_status_message(status)
+    # H2: el body de OpenAlex dice POR QUÉ (p. ej. "API key required for
+    # cursor paging" vs "API key not found"); se agrega al mensaje.
+    msg = auth_status_message(status, detail=response_detail(exc.response))
     if msg is not None:
         raise NetworkError(msg, subcode=subcode_for_status(status)) from exc
+
+
+# Paginación (H2, e2e 0.16): OpenAlex exige api key para paginar con ``cursor``
+# (401 "API key required for cursor paging" desde la 2.ª página).  Sin key se
+# pagina con ``page=N`` (paginación básica), limitada por OpenAlex a
+# ``page * per_page <= 10000`` (verificado: page=101&per_page=100 → 400).
+_BASIC_PAGING_MAX_RESULTS = 10_000
+_PAGE_SIZE = 100
+
+_MSG_BASIC_PAGING_LIMIT = (
+    "OpenAlex limita la paginación sin API key a {limit} resultados (page *"
+    " per_page <= 10000); se cortó con {got} resultados. Para traer más"
+    " configurá OPENALEX_API_KEY (paginación por cursor) o acotá la consulta"
+    " (--max-results más chico, filtros de año)."
+)
+
+
+def _raise_exhausted(last_exc: httpx.HTTPStatusError | httpx.TimeoutException) -> None:
+    """Traduce el último fallo retryable agotado a ``NetworkError`` tipado.
+
+    429 → ``RATE_LIMITED``; 504 o timeout (H7) → ``UPSTREAM_TIMEOUT``; otro
+    5xx se re-lanza crudo.  Nunca retorna.
+    """
+    if isinstance(last_exc, httpx.TimeoutException):
+        raise timeout_network_error("OpenAlex") from last_exc
+    if last_exc.response.status_code == 429:
+        retry_after = last_exc.response.headers.get("Retry-After")
+        raise NetworkError(
+            _build_rate_limit_message(retry_after), subcode="RATE_LIMITED"
+        ) from last_exc
+    if last_exc.response.status_code == 504:
+        raise NetworkError(
+            _MSG_UPSTREAM_TIMEOUT_504, subcode="UPSTREAM_TIMEOUT"
+        ) from last_exc
+    raise last_exc
 
 
 # Mensaje accionable para 504 (ADR 0045 #258): no es reintentable sin cambiar
@@ -488,12 +531,65 @@ class OpenAlexSource:
                 base_url=self._base_url,
                 headers=headers,
                 params=params,
+                timeout=HTTP_TIMEOUT,
             )
         return httpx.Client(
             base_url=self._base_url,
             headers=headers,
             params=params,
+            timeout=HTTP_TIMEOUT,
         )
+
+    # Paginación: cursor con key, page=N sin key (H2)
+
+    def _first_token(self) -> str:
+        """Token de la 1.ª página: ``"*"`` (cursor, con key) o ``"1"`` (page)."""
+        return "*" if self._api_key else "1"
+
+    def _paging_params(self, token: str) -> dict[str, str | int]:
+        """Parámetro de paginación para ``token`` según haya key o no."""
+        if self._api_key:
+            return {"cursor": token}
+        return {"page": int(token)}
+
+    def _page_size(self, remaining: int) -> int:
+        """Tamaño de página.  Sin key es FIJO (offset = (page-1)*per_page)."""
+        if self._api_key:
+            return min(_PAGE_SIZE, remaining)
+        return _PAGE_SIZE
+
+    def _next_token(
+        self,
+        token: str,
+        works: list[dict[str, Any]],
+        meta: dict[str, Any],
+        per_page: int,
+    ) -> str | None:
+        """Token de la página siguiente, o ``None`` si no hay más.
+
+        Con key: ``meta.next_cursor``.  Sin key: ``page + 1`` mientras la
+        página vino llena, no se haya alcanzado ``meta.count`` y no se exceda
+        el límite de paginación básica (en cuyo caso avisa y corta).
+        """
+        if self._api_key:
+            nxt: str | None = meta.get("next_cursor")
+            return nxt
+        page = int(token)
+        count = meta.get("count")
+        if not works or len(works) < per_page:
+            return None
+        if isinstance(count, int) and page * per_page >= count:
+            return None
+        if (page + 1) * per_page > _BASIC_PAGING_MAX_RESULTS:
+            warnings.warn(
+                _MSG_BASIC_PAGING_LIMIT.format(
+                    limit=_BASIC_PAGING_MAX_RESULTS, got=page * per_page
+                ),
+                UserWarning,
+                stacklevel=2,
+            )
+            return None
+        return str(page + 1)
 
     # Paginación con cursor
 
@@ -512,21 +608,21 @@ class OpenAlexSource:
             fecha ISO de fetch si no viene).
         """
         works: list[dict[str, Any]] = []
-        cursor = "*"
+        cursor = self._first_token()
         openalex_version: str | None = None
         fetched_at = datetime.now(UTC).isoformat()
 
         with self._client() as client:
             while len(works) < self._max_results:
                 remaining = self._max_results - len(works)
-                per_page = min(100, remaining)
+                per_page = self._page_size(remaining)
                 resp = client.get(
                     "/works",
                     params={
                         "filter": filter_str,
                         "select": _FIELDS,
                         "per_page": per_page,
-                        "cursor": cursor,
+                        **self._paging_params(cursor),
                     },
                 )
                 resp.raise_for_status()
@@ -542,7 +638,7 @@ class OpenAlexSource:
                 works.extend(page_works)
 
                 meta: dict[str, Any] = data.get("meta") or {}
-                next_cursor: str | None = meta.get("next_cursor")
+                next_cursor = self._next_token(cursor, page_works, meta, per_page)
                 if not next_cursor or not page_works:
                     break
                 cursor = next_cursor
@@ -680,10 +776,14 @@ class OpenAlexSource:
                 mensaje accionable y ``subcode`` tipado, ADR 0045 #258).
             httpx.HTTPStatusError: Si se agotan los reintentos con otro código retryable.
         """
-        last_exc: httpx.HTTPStatusError | None = None
+        last_exc: httpx.HTTPStatusError | httpx.TimeoutException | None = None
         for attempt in range(_RETRY_MAX_ATTEMPTS):
             try:
                 return self._fetch_all(filter_str)
+            except httpx.TimeoutException as exc:
+                # H7: ReadTimeout/ConnectTimeout se reintenta como un 5xx.
+                last_exc = exc
+                time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code in _RETRY_STATUS_CODES:
                     last_exc = exc
@@ -694,16 +794,8 @@ class OpenAlexSource:
                     raise  # error no retryable: propagar inmediatamente
         # Se agotaron los reintentos
         assert last_exc is not None
-        if last_exc.response.status_code == 429:
-            retry_after = last_exc.response.headers.get("Retry-After")
-            raise NetworkError(
-                _build_rate_limit_message(retry_after), subcode="RATE_LIMITED"
-            ) from last_exc
-        if last_exc.response.status_code == 504:
-            raise NetworkError(
-                _MSG_UPSTREAM_TIMEOUT_504, subcode="UPSTREAM_TIMEOUT"
-            ) from last_exc
-        raise last_exc
+        _raise_exhausted(last_exc)
+        raise last_exc  # pragma: no cover  (_raise_exhausted nunca retorna)
 
     def fetch_citing(self, openalex_id: str) -> list[dict[str, Any]]:
         """Trae los works que citan al paper con ``openalex_id`` dado.
@@ -964,7 +1056,7 @@ class OpenAlexSource:
             httpx.HTTPStatusError: Si se agotan los reintentos con otro
                 código retryable.
         """
-        last_exc: httpx.HTTPStatusError | None = None
+        last_exc: httpx.HTTPStatusError | httpx.TimeoutException | None = None
         for attempt in range(_RETRY_MAX_ATTEMPTS):
             try:
                 with self._client() as client:
@@ -979,6 +1071,9 @@ class OpenAlexSource:
                     resp.raise_for_status()
                     data: dict[str, Any] = resp.json()
                     return data.get("results") or []
+            except httpx.TimeoutException as exc:
+                last_exc = exc  # H7: reintento con backoff
+                time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code in _RETRY_STATUS_CODES:
                     last_exc = exc
@@ -989,16 +1084,8 @@ class OpenAlexSource:
                     raise
         assert last_exc is not None
         # #306: mismo tratamiento que _fetch_all_with_retry/_fetch_page_with_retry.
-        if last_exc.response.status_code == 429:
-            retry_after = last_exc.response.headers.get("Retry-After")
-            raise NetworkError(
-                _build_rate_limit_message(retry_after), subcode="RATE_LIMITED"
-            ) from last_exc
-        if last_exc.response.status_code == 504:
-            raise NetworkError(
-                _MSG_UPSTREAM_TIMEOUT_504, subcode="UPSTREAM_TIMEOUT"
-            ) from last_exc
-        raise last_exc
+        _raise_exhausted(last_exc)
+        raise last_exc  # pragma: no cover  (_raise_exhausted nunca retorna)
 
     def _fetch_citing_pages(
         self,
@@ -1052,7 +1139,7 @@ class OpenAlexSource:
             if since is not None:
                 filter_str += f",from_publication_date:{since.isoformat()}"
 
-            cursor: str = "*"
+            cursor: str = self._first_token()
             # #309: bandera de corte por budget agotado — el volcado del lote
             # (parcial hasta este punto) sigue ocurriendo abajo del ``with``;
             # solo se detiene la iteración de MÁS lotes tras este.
@@ -1078,7 +1165,7 @@ class OpenAlexSource:
                             cursor=cursor,
                             call_budget=call_budget,
                         )
-                    except httpx.HTTPStatusError:
+                    except (httpx.HTTPStatusError, httpx.TimeoutException):
                         # #309: si el budget se agotó a mitad de un fallo
                         # retryable (429/5xx), _fetch_page_with_retry deja de
                         # reintentar y propaga — acá se traduce en "parar
@@ -1314,7 +1401,7 @@ class OpenAlexSource:
                 ``_fetch_citing_pages`` captura para parar limpio (parcial), sin
                 reintentar ni llegar al CLI—.
         """
-        last_exc: httpx.HTTPStatusError | None = None
+        last_exc: httpx.HTTPStatusError | httpx.TimeoutException | None = None
         for attempt in range(_RETRY_MAX_ATTEMPTS):
             try:
                 if call_budget is not None:
@@ -1324,16 +1411,24 @@ class OpenAlexSource:
                     params={
                         "filter": filter_str,
                         "select": _FIELDS,
-                        "per_page": per_page,
-                        "cursor": cursor,
+                        "per_page": self._page_size(per_page),
+                        **self._paging_params(cursor),
                     },
                 )
                 resp.raise_for_status()
                 data: dict[str, Any] = resp.json()
                 works: list[dict[str, Any]] = data.get("results") or []
                 meta: dict[str, Any] = data.get("meta") or {}
-                next_cursor: str | None = meta.get("next_cursor")
+                next_cursor = self._next_token(
+                    cursor, works, meta, self._page_size(per_page)
+                )
                 return works, next_cursor
+            except httpx.TimeoutException as exc:
+                # H7: ReadTimeout se reintenta con backoff como un 5xx.
+                last_exc = exc
+                if call_budget is not None and call_budget.exhausted:
+                    raise
+                time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code in _RETRY_STATUS_CODES:
                     last_exc = exc
@@ -1358,16 +1453,8 @@ class OpenAlexSource:
         # con el except genérico de red y lo reportaba como "error de
         # conexión... reintentá", un misdiagnóstico peligroso para un agente
         # ante un rate-limit account-wide (induce a reintentar en loop).
-        if last_exc.response.status_code == 429:
-            retry_after = last_exc.response.headers.get("Retry-After")
-            raise NetworkError(
-                _build_rate_limit_message(retry_after), subcode="RATE_LIMITED"
-            ) from last_exc
-        if last_exc.response.status_code == 504:
-            raise NetworkError(
-                _MSG_UPSTREAM_TIMEOUT_504, subcode="UPSTREAM_TIMEOUT"
-            ) from last_exc
-        raise last_exc
+        _raise_exhausted(last_exc)
+        raise last_exc  # pragma: no cover  (_raise_exhausted nunca retorna)
 
     def load(self, path: str) -> Corpus:
         """Carga un export JSON de OpenAlex como ``Corpus``.

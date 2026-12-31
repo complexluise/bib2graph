@@ -44,6 +44,7 @@ import httpx
 from bib2graph.backends.base import ProviderMismatchError
 from bib2graph.cli._options import json_mode as _resolve_json_mode
 from bib2graph.service.errors import (
+    MSG_UPSTREAM_TIMEOUT,
     B2GError,
     DataError,
     DependencyError,
@@ -193,14 +194,20 @@ def handle_errors(command: str) -> Callable[[F], F]:
                 if subcode == "RATE_LIMITED":
                     msg = _rate_limit_fallback_message(exc)
                 elif subcode in ("AUTH_OR_QUOTA", "FORBIDDEN"):
-                    from bib2graph.service.errors import auth_status_message
+                    from bib2graph.service.errors import (
+                        auth_status_message,
+                        response_detail,
+                    )
 
                     auth_msg = auth_status_message(
                         401 if subcode == "AUTH_OR_QUOTA" else 403,
                         _host_of_http_error(exc),
+                        response_detail(getattr(exc, "response", None)),
                     )
                     assert auth_msg is not None
                     msg = auth_msg
+                elif subcode == "UPSTREAM_TIMEOUT":
+                    msg = MSG_UPSTREAM_TIMEOUT
                 else:
                     msg = (
                         f"Error de red ({type(exc).__name__}): {exc}. "

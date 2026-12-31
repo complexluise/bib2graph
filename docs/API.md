@@ -178,7 +178,9 @@ Dos credenciales, ambas **inyectadas**, ninguna obligatoria:
   **argumento `api_key=` (solo Python) > env `OPENALEX_API_KEY` > ausencia ⇒ polite pool**. Con key se
   manda como header **`Authorization: Bearer <key>`**. Sube el rate limit (relevante con el modelo de
   créditos de OpenAlex 2026, #124). **Sin key el `Source` no rompe:** corre en polite pool con menor
-  límite (sin degradación de resultados, solo de velocidad).
+  límite. **Paginación:** OpenAlex exige key para paginar por `cursor`, así que **sin key se pagina con
+  `page=N`** (`per_page=100` fijo) hasta el tope de OpenAlex `page*per_page ≤ 10000`; al llegar ahí corta
+  con un aviso que pide la key o acotar la consulta. **Con key, por `cursor`** sin ese tope (0.16.0).
 - **`--email` (polite pool)** — no es secreto (identificador de cortesía); viaja como **`mailto`** en la
   query y mueve las peticiones al *polite pool* (límite más generoso que el anónimo).
 
@@ -481,7 +483,9 @@ para poblar `cited_by_id` (camino de ADR 0048) **sin** aceptar en masa —en vez
 los candidatos sólo para computar la red—. Es **sólo descubribilidad**: el gate del enricher **no
 cambia** (la pasada 8b de co-citación sigue atada a `accepted`, ADR 0025). **`--json.data`:** `networks_built`, `artifacts_dir`, `corpus_hash`, `scope` (token CLI),
 `corpus_scope` (vocab interno, backward-compat), `networks` (con `clusters_csv` condicional), `warnings`,
-`empty_networks`, `maturity` (ver Apéndice), `enrichment`, `thesaurus` (si se pasó `--thesaurus`),
+`empty_networks`, `maturity` (ver Apéndice), `enrichment` (si la pasada de red `cited_by` falla —
+timeout, 401/403—, `build` **no falla**: construye las redes con lo que hay, suma un `warning`
+accionable y `enrichment = {"cited_by_failed": true}`; 0.16.0), `thesaurus` (si se pasó `--thesaurus`),
 `workspace` y `provider` (§`--source`).
 
 **`snapshot {create, restore}`** (grupo noun-verb, #163). Fuente única en `service/snapshot.py`. La
@@ -733,9 +737,11 @@ capability)` antes de abrir el store o la red (ADR 0053 D1.4); el `hasattr` de `
 **`error.subcode` — desambiguación de red (ADR [0045](decisiones/0045-cerrar-tres-grietas-agent-native.md) #258).**
 El objeto `error` puede llevar un campo **opcional** `subcode`, poblado **solo** para
 `code="NETWORK_ERROR"` (exit 4). Valores: **`RATE_LIMITED`** (HTTP 429, transitorio → reintentar con
-backoff), **`UPSTREAM_TIMEOUT`** (HTTP 504 o timeout → no reintentable sin cambiar la petición),
-**`AUTH_OR_QUOTA`** (HTTP 401: sin `OPENALEX_API_KEY` la cuota gratis se agota y OpenAlex responde 401;
-el mensaje pide configurar la key — #356) y **`FORBIDDEN`** (HTTP 403: dominio bloqueado por
+backoff), **`UPSTREAM_TIMEOUT`** (HTTP 504 o timeout de lectura/conexión **tras reintentos con
+backoff**; el mensaje dice que el servidor tardó y sugiere reintentar, no "revisá tu conexión"),
+**`AUTH_OR_QUOTA`** (HTTP 401: sin `OPENALEX_API_KEY` la cuota gratis se agota, o la key es inválida;
+el mensaje pide configurar la key e incluye el `message` que devuelve OpenAlex, p. ej. "API key not
+found" — #356) y **`FORBIDDEN`** (HTTP 403: dominio bloqueado por
 allowlist/proxy/firewall; el mensaje lo dice en vez de "conexión a internet" — #356, #266). Cuando
 no aplica, el campo **no aparece** (no se emite `subcode: null`). Es **aditivo**: `code` sigue
 `NETWORK_ERROR` y `exit_code` sigue 4, sin cambios en el mapeo. El source lo puebla al agotar reintentos
@@ -1893,7 +1899,7 @@ el `Forager` y el `Enricher`):
   **accionable** (polite pool/`--email`; ADR 0012, #210); los 5xx agotados conservan
   `httpx.HTTPStatusError`. Asimetría deliberada: solo el 429 tiene remedio del lado del usuario.
 - **`fetch_citing_batch(ids, *, max_per_paper, since=None) -> dict[seed_id, list[citer_id]]`**: trae los
-  citantes **batcheando por OR** (`cites:W1|W2|...`, lotes ≤50), pagina por cursor y **atribuye página a
+  citantes **batcheando por OR** (`cites:W1|W2|...`, lotes ≤50), pagina por cursor (con key; sin key, por `page=`) y **atribuye página a
   página** con **presupuesto por semilla** (corta cuando todas alcanzan `max_per_paper`; sin starvation).
   **`since`** filtra a los publicados desde esa fecha (`from_publication_date`; lo usa `chain --since`).
   Lo consume el Enricher para poblar `cited_by_id`.

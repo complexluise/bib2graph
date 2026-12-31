@@ -58,6 +58,7 @@ from bib2graph.constants import Col, CurationStatus, Provider, normalize_doi
 from bib2graph.corpus import Corpus, EquationRef, _rows_with_ids
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent, SourceKind
 from bib2graph.service.errors import NetworkError
+from bib2graph.sources._http import HTTP_TIMEOUT, timeout_network_error
 
 from .base import SeedResult
 
@@ -354,8 +355,11 @@ class SemanticScholarSource:
                 transport=self._transport,
                 base_url=self._base_url,
                 headers=headers,
+                timeout=HTTP_TIMEOUT,
             )
-        return httpx.Client(base_url=self._base_url, headers=headers)
+        return httpx.Client(
+            base_url=self._base_url, headers=headers, timeout=HTTP_TIMEOUT
+        )
 
     # Request con retry/backoff (compartido por seed, batch y citations)
 
@@ -379,12 +383,17 @@ class SemanticScholarSource:
             httpx.HTTPStatusError: Código no retryable (propaga de inmediato) o
                 retryable 5xx distinto de 504 agotado.
         """
-        last_exc: httpx.HTTPStatusError | None = None
+        last_exc: httpx.HTTPStatusError | httpx.TimeoutException | None = None
         for attempt in range(_RETRY_MAX_ATTEMPTS):
             try:
                 resp = client.request(method, path, params=params, json=json)
                 resp.raise_for_status()
                 return resp
+            except httpx.TimeoutException as exc:
+                # H7: un ReadTimeout se reintenta con backoff como un 5xx.
+                last_exc = exc
+                if attempt < _RETRY_MAX_ATTEMPTS - 1:
+                    time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code not in _RETRY_STATUS_CODES:
                     raise
@@ -392,6 +401,8 @@ class SemanticScholarSource:
                 if attempt < _RETRY_MAX_ATTEMPTS - 1:
                     time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
         assert last_exc is not None
+        if isinstance(last_exc, httpx.TimeoutException):
+            raise timeout_network_error("Semantic Scholar") from last_exc
         status = last_exc.response.status_code
         endpoint = "/paper/{id}/citations" if path.endswith("/citations") else path
         if status == 429:

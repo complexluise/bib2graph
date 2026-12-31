@@ -64,8 +64,8 @@ class NetworkError(B2GError):
 
     - ``RATE_LIMITED``: el upstream devolvió 429 (transitorio, reintentable
       con backoff).
-    - ``UPSTREAM_TIMEOUT``: el upstream devolvió 504 o hizo timeout (no
-      reintentable sin cambiar la petición).
+    - ``UPSTREAM_TIMEOUT``: el upstream devolvió 504 o tardó en responder
+      (timeout de lectura/conexión tras agotar los reintentos).
     - ``AUTH_OR_QUOTA``: el upstream devolvió 401 (OpenAlex responde 401 cuando
       la cuota gratis sin ``OPENALEX_API_KEY`` se agota o la key es inválida).
     - ``FORBIDDEN``: el upstream devolvió 403 (allowlist/proxy/firewall; ver #266).
@@ -87,6 +87,13 @@ RATE_LIMITED = "RATE_LIMITED"
 UPSTREAM_TIMEOUT = "UPSTREAM_TIMEOUT"
 AUTH_OR_QUOTA = "AUTH_OR_QUOTA"
 FORBIDDEN = "FORBIDDEN"
+
+MSG_UPSTREAM_TIMEOUT = (
+    "El servidor del proveedor tardó demasiado en responder (timeout) tras"
+    " agotar los reintentos. No indica un problema de tu conexión: suele ser"
+    " lentitud transitoria del upstream. Reintentá en unos minutos o reducí el"
+    " alcance de la consulta (--max-results / --top más chicos)."
+)
 
 MSG_AUTH_OR_QUOTA_401 = (
     "OpenAlex respondió 401 (Unauthorized). Sin OPENALEX_API_KEY la cuota"
@@ -173,8 +180,35 @@ _AUTH_MESSAGES: dict[str, tuple[str, str]] = {
 }
 
 
+def response_detail(response: object) -> str | None:
+    """Extrae el ``message``/``error`` del body JSON de una respuesta upstream.
+
+    OpenAlex devuelve p. ej. ``{"error": "...", "message": "API key required
+    for cursor paging"}`` en un 401: ese texto distingue "falta la key" de "key
+    inválida" / "cuota agotada".  Un body no-JSON o sin esos campos → ``None``
+    (solo se tolera el fallo de *parseo* del body, no de contrato).
+    """
+    import json
+
+    text = getattr(response, "text", None)
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    parts: list[str] = []
+    for key in ("message", "error"):
+        val = data.get(key)
+        if isinstance(val, str) and val.strip() and val.strip() not in parts:
+            parts.append(val.strip())
+    return " - ".join(parts) if parts else None
+
+
 def auth_status_message(
-    status_code: int, host: str | None = OPENALEX_HOST
+    status_code: int, host: str | None = OPENALEX_HOST, detail: str | None = None
 ) -> str | None:
     """Mensaje accionable para 401/403 consciente del proveedor.
 
@@ -183,6 +217,9 @@ def auth_status_message(
         host: Host de la request fallida (``response.request.url.host``). El
             default es OpenAlex (lo usa el propio ``OpenAlexSource``). ``None``
             o un host desconocido → mensaje genérico sin nombrar OpenAlex.
+        detail: ``message``/``error`` del body de la respuesta (ver
+            ``response_detail``); si viene se agrega al mensaje para que el
+            usuario distinga "falta la key" de "key inválida" (H2).
 
     Returns:
         El mensaje, o ``None`` para status distintos de 401/403.
@@ -192,7 +229,10 @@ def auth_status_message(
     idx = 0 if status_code == 401 else 1
     generic = (MSG_AUTH_OR_QUOTA_401_GENERIC, MSG_FORBIDDEN_403_GENERIC)
     msgs = _AUTH_MESSAGES.get((host or "").lower(), generic)
-    return msgs[idx]
+    msg = msgs[idx]
+    if detail:
+        msg += f' Detalle del proveedor: "{detail}".'
+    return msg
 
 
 class StoreError(B2GError):
