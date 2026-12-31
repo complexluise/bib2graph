@@ -394,13 +394,7 @@ def run_chain(
         ranking_preview = [
             {"id": id_, "scent": scent} for id_, scent in ranked.ranking[:10]
         ]
-        # Calcular genuinamente nuevos vs corpus (reusado de monitor, ADR 0037 §c).
-        existing_ids = set(corpus.to_arrow().column("id").to_pylist())
-        new_candidates_count = sum(
-            1
-            for id_ in ranked.corpus.to_arrow().column("id").to_pylist()
-            if id_ not in existing_ids
-        )
+        total_before = len(corpus)
         # Merge primero, dedup después sobre el corpus COMPLETO (fix cross-biblioteca, #88).
         # Los IDs backward (ranked.observed_refs) NO van al corpus — se persisten en la
         # tabla auxiliar ``referenced_but_not_fetched`` (#54, opción B).
@@ -422,6 +416,13 @@ def run_chain(
         )
 
         total_papers = len(merged_deduped)
+        # H3 (e2e 0.16): lo genuinamente nuevo es el delta del total del carril
+        # (tras merge + dedup + enrich), no un diff de ids sobre ``ranked.corpus``:
+        # los ids pre-dedup no coinciden con los finales y las filas de semillas
+        # con cited_by actualizado tampoco son nuevas.  Mismo criterio que seed (#359).
+        new_candidates_count = max(0, total_papers - total_before)
+        # El forrajeo encontró al menos lo que terminó entrando al carril.
+        candidates_found = max(candidates_found, new_candidates_count)
         merged_backend_close = getattr(merged_deduped._backend, "close", None)
         store.persist_replace(merged_deduped)
         # #141: persistir EnricherRef (refs_doi) para que manifest.enrichers sobreviva.

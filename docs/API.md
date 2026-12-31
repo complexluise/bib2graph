@@ -129,10 +129,10 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
   `equation:`, modelo `EquationSpec`, §2; paridad 1:1 flag ⇄ campo).
 - **`--from-bib <archivo.bib>`** — siembra desde BibTeX local **sin red** (`BibtexSource.load`);
   `is_seed=True`/`candidate`, transiciona a `SEEDED` (o reseed → ronda++). `data = {papers_added,
-  papers_fetched, papers_existing, untitled, total_papers, round, reseeded}` (sin
+  papers_fetched, papers_existing, papers_duplicated_in_batch, untitled, skipped_entries, total_papers, round, reseeded}` (sin
   `executed_query`/`translation_report`). **Conteos (todas las formas de `seed`, #359):** `papers_added`
   = papers **nuevos netos** en el carril (antes informaba lo traído); `papers_fetched` = lo que trajo el
-  proveedor; `papers_existing` = traídos que ya estaban; `untitled` = registros ingestados con título
+  proveedor; `papers_existing` = traídos cuyo id ya estaba en el carril antes de sembrar; `papers_duplicated_in_batch` (aditivo) = traídos colapsados por dedup dentro del mismo lote; invariante `papers_fetched == papers_added + papers_existing + papers_duplicated_in_batch`; `skipped_entries` (solo `--from-bib`, aditivo) = entradas `.bib` descartadas por no tener título (no cuentan en `papers_fetched`; van a `data.warnings`/envelope `warnings`, sin `UserWarning` crudo por stderr); `untitled` = registros ingestados con título
   vacío (además, `warning`). Falta `bibtexparser`
   (`[bibtex]`) → `DependencyError` exit 3; archivo inexistente / `.bib` mal formado → `DataError` exit 2.
   - **`--resolve`** (solo con `--from-bib`): tras cargar, encadena la resolución DOI→`source_id`
@@ -260,8 +260,8 @@ loop_state, round, enrichment, budget_used, budget_stopped, workspace, provider}
   + forward materializados, recortado por `--max-candidates`), **NO** el número de filas materializadas
   en el corpus (#269). En chaining puramente backward los IDs observados no se materializan como filas
   (opción B, #54): viven en `observed_refs`/el ranking, así que `candidates_found` puede **exceder**
-  `total_papers` (el corpus no crece con backward). No confundir con `new_candidates` (filas nuevas
-  respecto del corpus previo).
+  `total_papers` (el corpus no crece con backward). No confundir con `new_candidates` = delta del total
+  del carril tras merge+dedup+enrich (lo que realmente entró; `candidates_found >= new_candidates`).
 
 - **`--since` (forrajeo incremental, absorbe `monitor`):** trae **solo citantes desde** una fecha
   (**ISO `YYYY-MM-DD`** o atajo `90d`/`6m`/`1y`, parseado en `cli/_options.py::parse_since`). **Fuerza

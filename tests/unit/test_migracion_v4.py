@@ -413,13 +413,15 @@ def test_snapshot_v3_compat_doi(tmp_path: Path, version: str | None) -> None:
         assert len(snap.corpus.to_arrow()) == 2
 
 
-def test_snapshot_v4_no_recalcula(tmp_path: Path) -> None:
+def test_snapshot_v4_normaliza_doi_y_reancla_id(tmp_path: Path) -> None:
+    """H6 (e2e 0.16): la columna ``doi`` se normaliza también en un parquet v4."""
     old = _old_doi_id("doi:10.1/x")
     _write_snapshot(
         tmp_path / "s", [_row(old, "openalex", doi="doi:10.1/x", seq=1)], "4"
     )
     table = read_corpus_parquet(tmp_path / "s" / "corpus.parquet")
-    assert table.column(Col.ID).to_pylist() == [old]
+    assert table.column(Col.DOI).to_pylist() == ["10.1/x"]
+    assert table.column(Col.ID).to_pylist() == [NEW]
 
 
 def test_status_envelope_topa_conflictos_a_10_con_total(

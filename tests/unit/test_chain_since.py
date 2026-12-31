@@ -718,3 +718,23 @@ class TestChainSinceFiltroURL:
         assert len(filtros_fecha) == 0, (
             f"Sin --since no debe haber filtro de fecha. URLs: {urls_llamadas}"
         )
+
+
+class TestChainCountsReflectLaneDelta:
+    """H3 (e2e 0.16): new_candidates = delta del total del carril."""
+
+    def test_new_candidates_es_el_delta_del_total(self, tmp_path: Path) -> None:
+        from bib2graph.cli.commands.chain import run_chain
+
+        store_path = tmp_path / "lib.duckdb"
+        _seed_store(store_path)
+
+        result = run_chain(
+            store_path,
+            direction="forward",
+            transport=_make_citing_transport([_CITING_NEW_WORK]),
+        )
+
+        assert result["new_candidates"] == result["total_papers"] - 2
+        assert result["new_candidates"] >= 1
+        assert result["candidates_found"] >= result["new_candidates"]
