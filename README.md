@@ -29,7 +29,8 @@ mismas redes.
 Recomendamos [**uv**](https://docs.astral.sh/uv/) para gestionar el entorno:
 
 ```bash
-uv add bib2graph
+uv add bib2graph            # como librería, dentro de tu proyecto
+uv tool install bib2graph   # solo el CLI `b2g`, disponible en todo el sistema
 ```
 
 También funciona con pip:
@@ -50,7 +51,7 @@ cd mi-investigacion
 
 b2g seed --equation '"unequal ecological exchange"' --max-results 50   # 1. corpus desde OpenAlex
 b2g chain --direction both --max-candidates 300                        # 2. barrido: siguiendo citaciones
-b2g curate dump && b2g curate apply curacion.csv                       # 3. curás vos (revisás el CSV)
+b2g curate dump && b2g curate apply exports/curacion.csv               # 3. curás vos (revisás el CSV)
 b2g build                                                              # 4. construye las redes
 b2g read top --kind bibliographic_coupling                            #    → orden de lectura (centrales primero)
 b2g export --format graphml                                           # → redes en GraphML para Gephi
@@ -91,7 +92,8 @@ for red in Networks.quick(store.load()):
 
 ## Qué hace
 
-- **Siembra** desde una ecuación de búsqueda (OpenAlex) o un archivo BibTeX.
+- **Siembra** desde una ecuación de búsqueda (OpenAlex por defecto; también Semantic Scholar
+  y DOAJ con `--source`) o un archivo BibTeX.
 - **Expande** el corpus siguiendo citaciones, rankeando candidatos por estructura — sin IA.
 - **Curás vos:** aceptar/rechazar papers, filtros PRISMA, todo versionable en CSV.
 - **5 redes bibliométricas:** acoplamiento, co-citación, co-autoría, instituciones, co-keywords.

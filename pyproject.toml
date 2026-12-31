@@ -234,15 +234,9 @@ exclude_lines = [
 
 [tool.commitizen]
 name = "cz_conventional_commits"
-version = "0.3.0"
-version_files = [
-    "pyproject.toml:version",
-]
+# Commitizen solo valida mensajes (hook commit-msg). La versión y el CHANGELOG los
+# escribe release-please: se lee [project].version y no se configura bump.
+version_provider = "pep621"
 tag_format = "v$version"
-changelog_file = "CHANGELOG.md"
-# Mapeo de tipos a secciones del CHANGELOG (Keep a Changelog style).
-update_changelog_on_bump = true
-# Mensaje de bump cuando hay BREAKING.
-bump_message = "bump: version $current_version → $new_version"
 # Conventional Commits en español: tipos y descripciones.
 # commitizen los acepta en inglés igual; los defaults son razonables.
