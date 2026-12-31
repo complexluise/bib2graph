@@ -305,6 +305,14 @@ class PaperRow(BaseModel):
     references_doi: list[str] | None = None
     cited_by_id: list[str] | None = None
 
+    @field_validator(Col.DOI)
+    @classmethod
+    def _normalize_doi_field(cls, v: str | None) -> str | None:
+        """ADR 0054: el DOI se guarda canónico (``normalize_doi``)."""
+        from bib2graph.constants import normalize_doi
+
+        return normalize_doi(v)
+
     @field_validator(Col.CURATION_STATUS)
     @classmethod
     def _curation_valida(cls, v: str) -> str:

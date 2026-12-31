@@ -267,3 +267,7 @@ marca. Nota append-only en [0013](0013-identidad-hash-merge-corpus.md).
 - **Aviso de conflictos en `status`:** el envelope suma `data.migration_v4_conflicts` (aditivo; ids con
   conflicto de curación aún no re-decididos, hasta 10) además del `warning` humano.
 - La migración escribe `store_meta.migration_v4` siempre, aun sin cambios.
+- **Ingesta canónica de DOI (e2e de 0.16.0, H6):** toda ingesta pasa `doi` por `normalize_doi`, no
+  solo la migración. `read_corpus_parquet` (restore) normaliza la columna también en parquets v4 y
+  re-ancla el id `doi:` solo de las filas cuyo DOI cambió; `Corpus.from_arrow` sin backend normaliza la
+  columna (no los ids) y `PaperRow` valida `doi` (cubre `add_paper`).

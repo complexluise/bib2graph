@@ -23,6 +23,7 @@ Para cargar un corpus curado desde un parquet sin red, usá ``b2g snapshot resto
 from __future__ import annotations
 
 import json
+import warnings
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,27 @@ def _net_new(total_before: int, total_after: int, fetched: int) -> int:
     return max(0, min(fetched, total_after - total_before))
 
 
+def _split_counts(
+    existing_ids: set[str],
+    batch_ids: list[str],
+    total_before: int,
+    total_after: int,
+) -> tuple[int, int, int]:
+    """Parte lo traído en ``(added, existing, duplicated_in_batch)`` (H4, e2e 0.16).
+
+    Invariante: ``added + existing + duplicated_in_batch == len(batch_ids)``.
+
+    - ``added``: delta del total del carril (#359), acotado a lo traído.
+    - ``existing``: ids únicos del lote que ya estaban en el carril antes de sembrar.
+    - ``duplicated_in_batch``: el resto, es decir los colapsados por dedup
+      dentro del mismo lote.
+    """
+    fetched = len(batch_ids)
+    added = _net_new(total_before, total_after, fetched)
+    existing = min(len(set(batch_ids) & existing_ids), fetched - added)
+    return added, existing, fetched - added - existing
+
+
 def _count_untitled(corpus: Any) -> int:
     """Cuenta registros ingestados sin título (vacío o nulo) (#337)."""
     from bib2graph.constants import Col
@@ -74,21 +96,34 @@ def _count_untitled(corpus: Any) -> int:
 
 def _seed_warnings(data: dict[str, Any]) -> list[str]:
     """Advertencias de ingesta (registros sin título)."""
+    out: list[str] = []
     n = int(data.get("untitled", 0))
     if n:
-        return [
+        out.append(
             f"{n} registros ingestados sin título; `b2g validate` los reporta "
             "(rechazalos con `b2g curate reject` si no sirven)."
-        ]
-    return []
+        )
+    skipped = int(data.get("skipped_entries", 0))
+    if skipped:
+        out.append(
+            f"{skipped} entrada(s) del .bib se descartaron por no tener título "
+            "(no cuentan en papers_fetched); completá el campo `title` y re-sembrá."
+        )
+    out.extend(str(w) for w in data.get("load_warnings", []))
+    return out
 
 
 def _human_counts(data: dict[str, Any], suffix: str = "") -> None:
     """Línea humana: nuevos vs ya existentes, más warnings."""
     emit_human(
         f"Sembrados {data['papers_added']} papers nuevos{suffix} "
-        f"({data['papers_existing']} ya existían; "
-        f"{data['papers_fetched']} traídos)."
+        f"({data['papers_existing']} ya existían"
+        + (
+            f", {data['papers_duplicated_in_batch']} duplicados en el lote"
+            if data.get("papers_duplicated_in_batch")
+            else ""
+        )
+        + f"; {data['papers_fetched']} traídos)."
     )
     for w in _seed_warnings(data):
         emit_human(f"Advertencia: {w}")
@@ -163,6 +198,7 @@ def run_seed(
     try:
         existing = store.load()
         total_before = len(existing)
+        existing_ids = set(existing.to_arrow().column("id").to_pylist())
 
         # R3 — reseed: si ya había un estado previo, es un re-sembrado.
         current_state = store.backend.loop_state()
@@ -212,7 +248,12 @@ def run_seed(
         merged_deduped = normalize_and_dedup(merged, applied_at=ingest_at)
         total_papers = len(merged_deduped)
         papers_fetched = len(result.corpus)
-        papers_added = _net_new(total_before, total_papers, papers_fetched)
+        papers_added, papers_existing, papers_dup = _split_counts(
+            existing_ids,
+            result.corpus.to_arrow().column("id").to_pylist(),
+            total_before,
+            total_papers,
+        )
         untitled = _count_untitled(result.corpus)
         # Capturá close() del backend CLONADO (merged._backend, no merged_deduped)
         # normalize_and_dedup devuelve un corpus con InMemoryBackend;
@@ -247,7 +288,8 @@ def run_seed(
         "translation_report": result.translation_report,
         "papers_added": papers_added,
         "papers_fetched": papers_fetched,
-        "papers_existing": papers_fetched - papers_added,
+        "papers_existing": papers_existing,
+        "papers_duplicated_in_batch": papers_dup,
         "untitled": untitled,
         "total_papers": total_papers,
         "round": new_round,
@@ -334,6 +376,7 @@ def run_seed_from_bib(
     try:
         existing = store.load()
         total_before = len(existing)
+        existing_ids = set(existing.to_arrow().column("id").to_pylist())
 
         # R3 — reseed: misma lógica que run_seed.
         current_state = store.backend.loop_state()
@@ -347,7 +390,17 @@ def run_seed_from_bib(
 
         try:
             source = BibtexSource(provider=provider)
-            corpus = source.load(str(resolved_bib))
+            # H5: los avisos del parser (entradas descartadas, archivo vacío) se
+            # capturan y viajan al envelope; no salen crudos por stderr.
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                corpus = source.load(str(resolved_bib))
+            load_warnings = [
+                str(w.message)
+                for w in caught
+                if issubclass(w.category, UserWarning)
+                and "no tener título" not in str(w.message)  # ya va en skipped_entries
+            ]
         except ImportError as exc:
             raise DependencyError(
                 f"bibtexparser no está instalado: {exc}. "
@@ -364,7 +417,12 @@ def run_seed_from_bib(
         merged_deduped = normalize_and_dedup(merged, applied_at=ingest_at)
         total_papers = len(merged_deduped)
         papers_fetched = len(corpus)
-        papers_added = _net_new(total_before, total_papers, papers_fetched)
+        papers_added, papers_existing, papers_dup = _split_counts(
+            existing_ids,
+            corpus.to_arrow().column("id").to_pylist(),
+            total_before,
+            total_papers,
+        )
         untitled = _count_untitled(corpus)
         # Capturá close() del backend CLONADO (merged._backend, no merged_deduped)
         # antes de persistir.  normalize_and_dedup devuelve un corpus con
@@ -404,8 +462,11 @@ def run_seed_from_bib(
     seed_result: dict[str, Any] = {
         "papers_added": papers_added,
         "papers_fetched": papers_fetched,
-        "papers_existing": papers_fetched - papers_added,
+        "papers_existing": papers_existing,
+        "papers_duplicated_in_batch": papers_dup,
         "untitled": untitled,
+        "skipped_entries": source.skipped_entries,
+        "load_warnings": load_warnings,
         "total_papers": total_papers,
         "round": new_round,
         "reseeded": current_state is not None,

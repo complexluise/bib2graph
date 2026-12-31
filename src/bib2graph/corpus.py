@@ -114,11 +114,12 @@ def read_corpus_parquet(
     table = table.select(CORPUS_SCHEMA.names).cast(CORPUS_SCHEMA)
     if pre_v3 or _is_pre_v3(schema_version):
         table = _recompute_tt_ids(table)
-    # ADR 0054: un ``doi:`` es función pura de la columna ``doi``, así que
-    # recalcularlo es seguro aun sin señal de versión (solo se omite si la
-    # versión conocida es >= 4).
-    if not _is_at_least_v4(sealed, schema_version):
-        table = _recompute_doi_ids(table)
+    # ADR 0054: la columna ``doi`` se normaliza SIEMPRE (también en un parquet
+    # v4: puede haberlo escrito otra herramienta) y los ids ``doi:`` se
+    # recalculan en consecuencia; ``_recompute_doi_ids`` es pura e idempotente.
+    table = _recompute_doi_ids(
+        table, reanchor="changed" if _is_at_least_v4(sealed, schema_version) else "all"
+    )
     return table
 
 
@@ -239,7 +240,9 @@ def _compute_id(
     return f"{prefix}:{digest}"
 
 
-def _recompute_doi_ids(table: pa.Table) -> pa.Table:
+def _recompute_doi_ids(
+    table: pa.Table, *, reanchor: Literal["all", "changed", "none"] = "all"
+) -> pa.Table:
     """Normaliza la columna ``doi`` y recalcula los ids ``doi:`` (ADR 0054).
 
     Pura.  ``doi`` pasa por ``normalize_doi`` en todas las filas; las filas con id
@@ -250,6 +253,11 @@ def _recompute_doi_ids(table: pa.Table) -> pa.Table:
 
     Args:
         table: Tabla con ``CORPUS_SCHEMA``.
+        reanchor: ``"all"`` recalcula todo id ``doi:`` (snapshots pre-v4);
+            ``"changed"`` solo los de filas cuyo ``doi`` cambió al normalizar
+            (snapshots >= v4: se confía en ids ya consistentes);  ``"none"``
+            solo normaliza la columna ``doi`` (``Corpus.from_arrow``: los ids
+            ya los calculó la fuente con ``_compute_id``).
 
     Returns:
         Tabla normalizada (la misma ``table`` si nada cambia).
@@ -264,7 +272,11 @@ def _recompute_doi_ids(table: pa.Table) -> pa.Table:
     # NULL no da base para recalcular: se conserva el id).
     new_ids = [
         _compute_id(nd, sid, t or "", y)
-        if i is not None and i.startswith("doi:") and od is not None
+        if reanchor != "none"
+        and (reanchor == "all" or nd != od)
+        and i is not None
+        and i.startswith("doi:")
+        and od is not None
         else i
         for i, od, nd, sid, t, y in zip(
             ids, dois, new_dois, sids, titles, years, strict=True
@@ -503,6 +515,9 @@ class Corpus:
             SchemaError: Si la tabla no cumple el schema canónico.
         """
         validate_table(table)
+        if backend is None:
+            # ADR 0054: normalizador único también en la ingesta directa.
+            table = _recompute_doi_ids(table, reanchor="none")
         resolved_backend: TabularBackend = (
             backend if backend is not None else InMemoryBackend(table)
         )

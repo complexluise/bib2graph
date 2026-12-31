@@ -182,6 +182,9 @@ class BibtexSource:
                 ``ValueError``.
         """
         self._provider: Provider = Provider(provider)
+        # Entradas del último ``load()`` descartadas por no tener título (H5):
+        # lectura estructurada para la frontera CLI (además del UserWarning).
+        self.skipped_entries: int = 0
 
     def seed(self, query: str) -> SeedResult:
         """No implementado: BibTeX no siembra por ecuación.
@@ -262,6 +265,7 @@ class BibtexSource:
                 continue
             rows.append(row)
 
+        self.skipped_entries = skipped_no_title
         if skipped_no_title > 0:
             warnings.warn(
                 f"{skipped_no_title} entrada(s) del archivo BibTeX '{path}' se omitieron "
