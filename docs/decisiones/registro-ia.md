@@ -526,3 +526,11 @@ equivalencias sin cambiar ids, #360 `build` sin rechazados por defecto). Las fil
 | 0056.1 | **Token nuevo `active` como default de `build`**, con `all` intacto como inclusión explícita (no cambiar la semántica de `all` ni pasar a `accepted`) | `all` tiene que seguir significando "todo" (también en `export`); `accepted` deja afuera los candidatos sin curar y rompería el one-shot | Alta: es un default | Pendiente |
 | 0056.2 | **`build` sella `networks/.scope` y `status` compara contra `scoped(scope sellado)`**; sin sello = `all` | `build` sella el hash filtrado y `status` compara contra el carril completo: con el default nuevo, todo corpus con un rechazo quedaría *stale* para siempre. Arregla también `--scope accepted|seeds` | Alta | Pendiente |
 | 0056.3 | **`read top` se alinea** (`--scope`, default `active`); `chain` y `export` aceptan `active` pero **no cambian su default** | `read top` lee la misma red que `build`. `chain` forrajea desde semillas (ADR 0020) y `export` serializa el corpus con su estado (PRISMA): cambiarles el default es otra decisión | Alta | Pendiente |
+
+---
+
+## 2026-12-31 — Aviso de walk-up (#382; ADR 0057)
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0057.1 | Propuesta asistida por IA: registrar `Workspace.walked_up` al resolver y emitir el aviso solo ante ascenso efectivo | Distingue raíz y ancestro conservando `data.workspace.source`; evita depender del cwd al emitir el envelope | Alta: lógica de diagnóstico sin cambios a los datos del workspace | Pendiente (el mantenedor solicitó corregir el aviso en [#382](https://github.com/complexluise/bib2graph/issues/382); la implementación y el ADR requieren revisión) |

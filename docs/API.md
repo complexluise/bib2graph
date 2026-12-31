@@ -767,14 +767,17 @@ misdiagnosticar el caso humano. Aplica tanto al 429 traducido por `OpenAlexSourc
 **`data.workspace` universal + warning de walk-up (ADR 0045 #259).** Todos los comandos del ciclo que
 resuelven un workspace ecoan `data["workspace"] = {"root": <str|null>, "source": <str>}` (antes solo lo
 hacía `status`). `source` ∈ {`flag`, `env`, `cwd`, `init`}, según la precedencia de resolución (ADR 0029;
-la precedencia **no cambió**). Cuando `source == "cwd"` (resolución implícita por walk-up del cwd, sin
-`--workspace`/`B2G_WORKSPACE`) se anexa a `warnings` el mensaje literal (constante
+la precedencia **no cambió**). Cuando la resolución implícita (`source == "cwd"`, sin
+`--workspace`/`B2G_WORKSPACE`) **realmente sube a un ancestro** del cwd, se anexa a `warnings` el mensaje
+literal (constante
 `WORKSPACE_WALKUP_WARNING`, `cli/_store.py`):
 
 ```text
 workspace resuelto por walk-up del cwd; usá --workspace o B2G_WORKSPACE para fijarlo explícitamente
 ```
 
+Si `workspace.json` está en el cwd, `source` sigue siendo `cwd` pero no se emite el warning
+([#382](https://github.com/complexluise/bib2graph/issues/382), propuesta [ADR 0057](decisiones/0057-aviso-walk-up-solo-ascenso.md)).
 Los comandos meta que corren **sin** workspace (`init`, `skill`, `schema`) **no** ecoan `data.workspace`
 ni emiten este warning.
 

@@ -8,8 +8,8 @@ envelope ``schema="1"`` existente:
    mapea a ``subcode="UPSTREAM_TIMEOUT"``. El envelope de error los expone
    como ``error.subcode``; ``code``/``exit_code`` no cambian.
 2. (3b, #259) ``data.workspace`` — comandos que resuelven workspace ecoan
-   ``{"root", "source"}``; cuando ``source == "cwd"`` (walk-up implícito) se
-   emite el warning accionable ``WORKSPACE_WALKUP_WARNING``.
+   ``{"root", "source"}``; si la resolución implícita sube a un ancestro del
+   cwd se emite el warning accionable ``WORKSPACE_WALKUP_WARNING``.
 3. (3c, #260) ``b2g schema`` — comando meta que emite el JSON-schema del
    envelope, los 6 exit codes y ``ENVELOPE_SCHEMA_VERSION`` por el mismo
    canal ``--json``.
@@ -551,12 +551,47 @@ class TestWorkspaceEchoHelpers:
 
         ws_dir = tmp_path / "proyecto"
         Workspace.init(ws_dir, "proyecto")
-        monkeypatch.chdir(ws_dir)
+        subdir = ws_dir / "networks"
+        monkeypatch.chdir(subdir)
         monkeypatch.delenv("B2G_WORKSPACE", raising=False)
 
         ws = resolve_workspace({"workspace": None})
         assert ws.source == "cwd"
         assert workspace_walkup_warning(ws) == [WORKSPACE_WALKUP_WARNING]
+
+    @pytest.mark.parametrize("desde_subdir", [False, True])
+    def test_workspace_walkup_warning_refleja_resolucion_original(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, desde_subdir: bool
+    ) -> None:
+        from bib2graph.cli._store import (
+            WORKSPACE_WALKUP_WARNING,
+            workspace_walkup_warning,
+        )
+        from bib2graph.workspace import Workspace
+
+        root = tmp_path / "proyecto"
+        Workspace.init(root, "proyecto")
+        subdir = root / "networks"
+        # La ruta que recibe resolve() puede diferir del cwd real.
+        cwd_resolucion = subdir if desde_subdir else subdir / ".."
+        ws = Workspace.resolve(cwd=cwd_resolucion, env={})
+        monkeypatch.chdir(root if desde_subdir else subdir)
+
+        assert ws.root == root.resolve()
+        assert ws.source == "cwd"
+        assert workspace_walkup_warning(ws) == (
+            [WORKSPACE_WALKUP_WARNING] if desde_subdir else []
+        )
+
+    def test_workspace_walkup_warning_ausente_con_env(self, tmp_path: Path) -> None:
+        from bib2graph.cli._store import workspace_walkup_warning
+        from bib2graph.workspace import Workspace
+
+        root = tmp_path / "proyecto"
+        Workspace.init(root, "proyecto")
+        ws = Workspace.resolve(cwd=root / "networks", env={"B2G_WORKSPACE": str(root)})
+        assert ws.source == "env"
+        assert workspace_walkup_warning(ws) == []
 
 
 class TestStatusCommandWorkspaceEcho:
@@ -696,7 +731,7 @@ class TestCicloCommandsWorkspaceEcho:
         from bib2graph.cli._store import WORKSPACE_WALKUP_WARNING
 
         ws_dir = self._init_ws_with_store(tmp_path)
-        monkeypatch.chdir(ws_dir)
+        monkeypatch.chdir(ws_dir / "networks")
         monkeypatch.delenv("B2G_WORKSPACE", raising=False)
 
         runner = CliRunner()
@@ -706,6 +741,31 @@ class TestCicloCommandsWorkspaceEcho:
         envelope = json.loads(result.output)
         assert envelope["data"]["workspace"]["source"] == "cwd"
         assert WORKSPACE_WALKUP_WARNING in envelope["warnings"]
+
+    @pytest.mark.parametrize("comando", [["status"], ["read", "list"], ["validate"]])
+    def test_cwd_raiz_no_emite_warning(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, comando: list[str]
+    ) -> None:
+        """Desde la raíz implícita, el envelope conserva source=cwd sin warning."""
+        import json
+
+        from click.testing import CliRunner
+
+        from bib2graph.cli import b2g
+        from bib2graph.cli._store import WORKSPACE_WALKUP_WARNING
+
+        ws_dir = self._init_ws_with_store(tmp_path)
+        monkeypatch.chdir(ws_dir)
+        monkeypatch.delenv("B2G_WORKSPACE", raising=False)
+
+        result = CliRunner().invoke(b2g, [*comando, "--json"])
+        assert result.exit_code == 0, result.output
+        envelope = json.loads(result.output)
+        assert envelope["data"]["workspace"] == {
+            "root": str(ws_dir.resolve()),
+            "source": "cwd",
+        }
+        assert WORKSPACE_WALKUP_WARNING not in envelope["warnings"]
 
     def test_walkup_source_flag_no_emite_warning(self, tmp_path: Path) -> None:
         """Con --workspace explícito (source='flag'), NO se emite el warning."""

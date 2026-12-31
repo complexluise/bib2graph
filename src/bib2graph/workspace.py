@@ -118,6 +118,7 @@ class Workspace:
         snapshots_dir: Ruta al directorio ``snapshots/``.
         exports_dir: Ruta al directorio ``exports/``.
         source: De dónde salió la resolución (``"flag"``, ``"env"``, ``"cwd"``, ``"init"``).
+        walked_up: Si la resolución implícita encontró el workspace en un ancestro del cwd.
     """
 
     def __init__(
@@ -132,6 +133,7 @@ class Workspace:
         self._library_path = library_path
         self._manifest = manifest
         self._source = source
+        self._walked_up = False
 
     @property
     def root(self) -> Path:
@@ -170,6 +172,11 @@ class Workspace:
         Valores posibles: ``"flag"``, ``"env"``, ``"cwd"``, ``"init"``.
         """
         return self._source
+
+    @property
+    def walked_up(self) -> bool:
+        """Si la resolución implícita subió a un directorio ancestro del cwd original."""
+        return self._walked_up
 
     @property
     def provider(self) -> Provider:
@@ -307,9 +314,12 @@ class Workspace:
         if env_ws:
             return cls.open(Path(env_ws), source="env")
 
-        found = _walk_up(cwd)
+        start = cwd.resolve()
+        found = _walk_up(start)
         if found is not None:
-            return cls.open(found, source="cwd")
+            resolved = cls.open(found, source="cwd")
+            resolved._walked_up = found != start
+            return resolved
 
         raise WorkspaceNotFoundError()
 
@@ -473,12 +483,12 @@ def _walk_up(start: Path) -> Path | None:
     """Camina hacia arriba desde ``start`` buscando un directorio con workspace.json.
 
     Args:
-        start: Directorio desde donde comenzar la búsqueda.
+        start: Directorio resuelto desde donde comenzar la búsqueda.
 
     Returns:
         El primer directorio que contiene ``workspace.json``, o ``None``.
     """
-    current = start.resolve()
+    current = start
     while True:
         if (current / WORKSPACE_MANIFEST_FILE).exists():
             return current

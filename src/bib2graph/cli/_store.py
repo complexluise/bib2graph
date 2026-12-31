@@ -25,7 +25,7 @@ ADR 0045 (#259) — grieta 3b, eco de workspace + warning en walk-up:
   ``status_cmd`` ya implementaba a mano (``data["workspace"] = {...}``).
   Todo comando que resuelve un ``Workspace`` (vía ``resolve_workspace``)
   debería usar estos dos helpers para poblar ``data["workspace"]`` y agregar
-  el warning accionable cuando la resolución fue implícita (``source=="cwd"``).
+  el warning accionable si la resolución implícita subió a un ancestro del cwd.
   Los comandos meta que corren SIN workspace (``skill``, ``schema``) no los
   usan.
 """
@@ -44,7 +44,7 @@ from bib2graph.constants import DEFAULT_PROVIDER, Provider
 from bib2graph.service.store import open_store as open_store
 
 #: Warning accionable emitido cuando el workspace se resolvió por walk-up
-#: implícito del cwd (``Workspace.source == "cwd"``). Mismo texto en todos
+#: implícito hasta un ancestro del cwd (``Workspace.walked_up``). Mismo texto en todos
 #: los comandos para que un agente pueda matchear el mensaje (ADR 0045 #259).
 WORKSPACE_WALKUP_WARNING = (
     "workspace resuelto por walk-up del cwd; usá --workspace o B2G_WORKSPACE "
@@ -187,18 +187,18 @@ def workspace_echo(ws: Any) -> dict[str, str | None]:
 def workspace_walkup_warning(ws: Any) -> list[str]:
     """Devuelve el warning accionable si el workspace se resolvió por walk-up.
 
-    ADR 0045 (#259): cuando ``ws.source == "cwd"`` (resolución implícita
-    caminando hacia arriba desde el cwd, sin ``--workspace``/``B2G_WORKSPACE``
-    explícitos), un agente que cambió de directorio puede estar operando en
-    silencio sobre otra investigación. Este helper centraliza el mensaje para
-    que todos los comandos lo emitan igual.
+    ADR 0045 (#259): cuando la resolución implícita del cwd realmente subió
+    a un ancestro (``ws.walked_up``), un agente que cambió de directorio puede
+    estar operando en silencio sobre otra investigación. Desde la raíz del
+    workspace no se emite este aviso (#382). Este helper centraliza el mensaje
+    para que todos los comandos lo emitan igual.
 
     Args:
         ws: El ``Workspace`` devuelto por ``resolve_workspace``.
 
     Returns:
-        Lista con el warning si ``ws.source == "cwd"``; lista vacía si no.
+        Lista con el warning si ``ws.source == "cwd"`` y ``ws.walked_up``; vacía si no.
     """
-    if ws.source == "cwd":
+    if ws.source == "cwd" and ws.walked_up:
         return [WORKSPACE_WALKUP_WARNING]
     return []

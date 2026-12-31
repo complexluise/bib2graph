@@ -266,7 +266,7 @@ def status_cmd(
     # R5: open_store_readonly para consistencia (no auto-crea ante typo;
     # mapea StoreLockedError → exit 5 vía el decorador @handle_errors).
     # ADR 0045 (#259): warning accionable si el workspace se resolvió por
-    # walk-up implícito del cwd (source=="cwd").
+    # walk-up implícito hasta un ancestro del cwd (no desde la raíz).
     warnings: list[str] = list(workspace_walkup_warning(ws))
     from bib2graph.service.reads import networks_cache_staleness
 
