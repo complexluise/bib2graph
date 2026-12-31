@@ -11,6 +11,15 @@ desde los Conventional Commits y bumpea `pyproject.toml`. Al mergear ese PR se c
 `vX.Y.Z` y el GitHub Release. Las secciones por debajo de `[0.3.0]` son el historial previo a
 la conexión del tooling (se mantuvieron a mano); de acá en adelante las gestiona el bot.
 
+## [0.15.2](https://github.com/complexluise/bib2graph/compare/v0.15.1...v0.15.2) (2026-12-31)
+
+> Hotfix publicado desde la rama `release/0.15.x` (no desde `main`, que ya tiene el contenido de
+> 0.16). Esta entrada se escribió a mano porque release-please solo corre sobre `main`.
+
+### Bug Fixes
+
+* **deps:** fijar `duckdb<2`. DuckDB 2.0 rechaza operar sobre una conexión con un resultado sin consumir (`ResourceInUseException`), y bib2graph fallaba al sembrar o encadenar en instalaciones nuevas, que recibían DuckDB 2. La compatibilidad con DuckDB 2 llega en 0.18.
+
 ## [0.15.1](https://github.com/complexluise/bib2graph/compare/v0.15.0...v0.15.1) (2026-10-11)
 
 
