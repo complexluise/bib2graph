@@ -420,3 +420,21 @@ def test_snapshot_v4_no_recalcula(tmp_path: Path) -> None:
     )
     table = read_corpus_parquet(tmp_path / "s" / "corpus.parquet")
     assert table.column(Col.ID).to_pylist() == [old]
+
+
+def test_status_envelope_topa_conflictos_a_10_con_total(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D7: migration_v4_conflicts trae hasta 10 ids; el total va aparte."""
+    from bib2graph.backends.duckdb import DuckDBBackend
+
+    ids = [f"doi:10.1/{i:02d}" for i in range(13)]
+    monkeypatch.setattr(
+        DuckDBBackend, "pending_v4_curation_conflicts", lambda self: ids
+    )
+    ws = Workspace.init(tmp_path / "w", "w")
+    result = CliRunner().invoke(b2g, ["--workspace", str(ws.root), "status", "--json"])
+    env = json.loads(result.stdout.strip().splitlines()[-1])
+    assert env["data"]["migration_v4_conflicts"] == ids[:10]
+    assert env["data"]["migration_v4_conflicts_total"] == 13
+    assert any("13 paper(s)" in w and "y 3 más" in w for w in env["warnings"])

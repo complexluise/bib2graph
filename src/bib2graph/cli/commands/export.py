@@ -279,7 +279,7 @@ def _export_corpus(
                 ):
                     raise DataError(
                         "--network-type cocitation requires cited_by_id to be "
-                        "populated in the corpus (run 'b2g enrich' to populate "
+                        "populated in the corpus (run 'b2g chain --direction forward' to populate "
                         "it from the accepted seeds)."
                     )
                 else:

@@ -66,8 +66,8 @@ alias: se retiró por completo** (su capacidad es `build --thesaurus`, #164).
 en `bib2graph.cycle`), `transitions_available`, `curation_available` (`accept`/`reject` siempre
 disponibles, curación transversal), `round` (contador de ronda con `reseed`), conteos por
 `curation_status`, `workspace: {root, source}` (el bloque hoy es **universal** en los comandos del
-ciclo, ADR 0045 #259 — ver §Envelope), `migration_v4_conflicts` (ids con conflicto de curación de la
-migración v3→v4 aún no re-decididos, ADR 0054), `networks_cache_stale: bool` (+ `warnings` accionable
+ciclo, ADR 0045 #259 — ver §Envelope), `migration_v4_conflicts` (hasta 10 ids con conflicto de curación de la
+migración v3→v4 aún no re-decididos, ADR 0054) + `migration_v4_conflicts_total` (total real, aditivo), `networks_cache_stale: bool` (+ `warnings` accionable
 cuando la cache de `networks/` quedó obsoleta: compara contra el hash del carril sellado **filtrado por
 el scope sellado** en `networks/.scope`, o `all` si la cache no lo tiene; 0.16.0, ADR
 [0056](decisiones/0056-build-excluye-rechazados-scope-active.md); solo se evalúa si el carril consultado
@@ -367,7 +367,7 @@ transiciona** la FSM. A diferencia de `graphml`/`csv` (que serializan **redes de
     anclar en el struct anidado → la tabla sale **sin columnas de red** y se emite un `warning`
     accionable (`"network_type=<kind> not supported in Arrow export; use --format graphml for this
     kind"`). `cocitation` con corpus sin `cited_by_id` poblado →
-    `DataError` (exit 2, accionable: "run 'b2g chain forward' / 'b2g enrich' first").
+    `DataError` (exit 2, accionable: "run 'b2g chain --direction forward' first").
   - **`--no-network`** (enmienda post-0.15.0 al ADR 0052 D4): exporta el Arrow **sin red** aunque haya
     un `b2g build` previo — mismo resultado que el modo degradado (sin columnas ni metadata de red,
     campos D5 en `null`/`0`) pero **sin warning** (es un pedido explícito). Excluyente con
@@ -476,7 +476,7 @@ corpus-level). **Capacidades en el diagnóstico (ADR 0053 Corte 5):**
 para las redes de citas (`seed --resolve` para acoplamiento, `b2g build` para co-citación). En esos
 casos `fix_command` es `null` y `reason` se mantiene. Los defaults conservan el comportamiento previo
 para llamadas sin proveedor. **Hint de co-citación → `chain forward`** (ADR 0049 #287): si hay **semillas pero ninguna
-aceptada** y `cited_by_id` está vacío, `build` agrega un `warning` que apunta a **`b2g chain forward`**
+aceptada** y `cited_by_id` está vacío, `build` agrega un `warning` que apunta a **`b2g chain --direction forward`**
 para poblar `cited_by_id` (camino de ADR 0048) **sin** aceptar en masa —en vez de forzar aceptar todos
 los candidatos sólo para computar la red—. Es **sólo descubribilidad**: el gate del enricher **no
 cambia** (la pasada 8b de co-citación sigue atada a `accepted`, ADR 0025). **`--json.data`:** `networks_built`, `artifacts_dir`, `corpus_hash`, `scope` (token CLI),
@@ -541,7 +541,7 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   `central` = top N nodos de `--kind` por `degree_centrality`; `cocitation` = **SIEMPRE** la red
   cocitation, top N aristas por `weight`. **Honest-empty (exit 0, no error):** cocitación vacía (sin
   `cited_by_id`) → bloque `[]` + `reason`/`fix_command` (de `predict_build_preview`; el `fix_command` es
-  `b2g chain forward`, el mismo que sugieren `status`, `build` y `chain --preview`, #357). `--kind` inválido →
+  `b2g chain --direction forward`, el mismo que sugieren `status`, `build` y `chain --preview`, #357). `--kind` inválido →
   exit 1; `n <= 0` o red que falla genuinamente → `DataError` exit 2.
 
 **`skill add [--provider claude-code|opencode] [--user|--project] [--force]`** (comando meta, ADR
@@ -740,7 +740,7 @@ allowlist/proxy/firewall; el mensaje lo dice en vez de "conexión a internet" �
 no aplica, el campo **no aparece** (no se emite `subcode: null`). Es **aditivo**: `code` sigue
 `NETWORK_ERROR` y `exit_code` sigue 4, sin cambios en el mapeo. El source lo puebla al agotar reintentos
 (`sources/openalex.py` en 429/504); si una `httpx.HTTPStatusError`/`httpx.TimeoutException` cruda llega a
-`handle_errors` sin traducir, el borde CLI lo deriva del `response.status_code` (429/504) o asume
+`handle_errors` sin traducir, el borde CLI lo deriva del `response.status_code` (429/504/401/403) o asume
 `UPSTREAM_TIMEOUT` para timeouts (`cli/_errors.py::_subcode_for_http_error`; `service/errors.py::subcode_for_status`).
 
 ```json
@@ -1741,7 +1741,7 @@ sabe que está en **modo degradado** (abajo).
   se pueden embeber: `frozenset({NetworkKind.BIBLIOGRAPHIC_COUPLING, NetworkKind.COCITATION})`.
 - **`cocitation` requiere `cited_by_id` poblado** (ADR 0052 D2). Si se pide `--network-type cocitation`
   pero ningún paper del corpus tiene `cited_by_id` no-vacío, `b2g export` emite **`DataError` (exit 2)**
-  accionable ("run 'b2g chain forward' / 'b2g enrich' first") — no exporta un Arrow con red vacía.
+  accionable ("run 'b2g chain --direction forward' first") — no exporta un Arrow con red vacía.
 - **Multi-red en un mismo Arrow** queda **diferida a 0.16.0+** (el struct puede explotar de tamaño si
   hay 5 redes con miles de aristas cada una; se decide bajo demanda).
 

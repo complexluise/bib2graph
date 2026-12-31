@@ -196,7 +196,8 @@ def handle_errors(command: str) -> Callable[[F], F]:
                     from bib2graph.service.errors import auth_status_message
 
                     auth_msg = auth_status_message(
-                        401 if subcode == "AUTH_OR_QUOTA" else 403
+                        401 if subcode == "AUTH_OR_QUOTA" else 403,
+                        _host_of_http_error(exc),
                     )
                     assert auth_msg is not None
                     msg = auth_msg
@@ -218,6 +219,18 @@ def handle_errors(command: str) -> Callable[[F], F]:
         return wrapper  # type: ignore[return-value]
 
     return decorator
+
+
+def _host_of_http_error(exc: httpx.HTTPError) -> str | None:
+    """Host de la request fallida (para mensajes conscientes del proveedor)."""
+    response = getattr(exc, "response", None)
+    if response is None:
+        return None
+    try:
+        return str(response.request.url.host)
+    except (RuntimeError, AttributeError):
+        # httpx lanza RuntimeError si la response no tiene request asociada.
+        return None
 
 
 def _subcode_for_http_error(exc: httpx.HTTPError) -> str | None:

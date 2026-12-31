@@ -254,10 +254,10 @@ ARROW_NETWORK_COLUMNS: frozenset[str] = frozenset(
 
 
 # Fuente única de la sugerencia para poblar la co-citación (#357).  El comando que
-# llena ``cited_by_id`` sin depender de la curación es ``b2g chain forward``
+# llena ``cited_by_id`` sin depender de la curación es ``b2g chain --direction forward``
 # (ADR 0048); la pasada cited_by de ``b2g build`` solo corre con semillas
 # ACEPTADAS.  status / read top / build / chain --preview reusan estas constantes.
-COCITATION_FIX_COMMAND = "b2g chain forward"
+COCITATION_FIX_COMMAND = "b2g chain --direction forward"
 COCITATION_HINT = (
     f"Poblá la cocitación con `{COCITATION_FIX_COMMAND}` (puebla cited_by_id sin "
     "requerir semillas aceptadas, ADR 0048); la pasada cited_by de `b2g build` "

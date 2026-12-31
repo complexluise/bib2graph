@@ -111,8 +111,9 @@ def subcode_for_status(status_code: int) -> str | None:
         status_code: Código de status HTTP de la respuesta upstream.
 
     Returns:
-        ``RATE_LIMITED`` para 429, ``UPSTREAM_TIMEOUT`` para 504, ``None``
-        para cualquier otro status (no tipado).
+        ``RATE_LIMITED`` para 429, ``UPSTREAM_TIMEOUT`` para 504,
+        ``AUTH_OR_QUOTA`` para 401, ``FORBIDDEN`` para 403, ``None`` para
+        cualquier otro status (no tipado).
     """
     if status_code == 429:
         return RATE_LIMITED
@@ -125,13 +126,73 @@ def subcode_for_status(status_code: int) -> str | None:
     return None
 
 
-def auth_status_message(status_code: int) -> str | None:
-    """Mensaje accionable para 401/403 de OpenAlex; ``None`` para otros status."""
-    if status_code == 401:
-        return MSG_AUTH_OR_QUOTA_401
-    if status_code == 403:
-        return MSG_FORBIDDEN_403
-    return None
+OPENALEX_HOST = "api.openalex.org"
+S2_HOST = "api.semanticscholar.org"
+DOAJ_HOST = "doaj.org"
+
+MSG_AUTH_OR_QUOTA_401_S2 = (
+    "Semantic Scholar respondió 401 (Unauthorized). La S2_API_KEY es inválida"
+    " o está vencida. No es un problema de conexión. Remedio: configurá"
+    " S2_API_KEY (variable de entorno) con una key válida o quitala para usar"
+    " el pool compartido. Evitá reintentar en loop."
+)
+
+MSG_FORBIDDEN_403_S2 = (
+    "Semantic Scholar respondió 403 (Forbidden). No es un fallo de"
+    " conectividad: revisá que S2_API_KEY sea válida y la allowlist/proxy/"
+    "firewall del entorno (debe permitir api.semanticscholar.org)."
+)
+
+MSG_AUTH_OR_QUOTA_401_DOAJ = (
+    "DOAJ respondió 401 (Unauthorized). La API pública de DOAJ no requiere"
+    " key para buscar: revisá el proxy del entorno. No es un problema de"
+    " conexión. Evitá reintentar en loop."
+)
+
+MSG_FORBIDDEN_403_DOAJ = (
+    "DOAJ respondió 403 (Forbidden). DOAJ no usa API key para buscar: no es"
+    " un fallo de conectividad sino una allowlist/proxy/firewall del entorno"
+    " (debe permitir doaj.org)."
+)
+
+MSG_AUTH_OR_QUOTA_401_GENERIC = (
+    "El proveedor respondió 401 (Unauthorized). No es un problema de conexión:"
+    " revisá las credenciales/API key del proveedor. Evitá reintentar en loop."
+)
+
+MSG_FORBIDDEN_403_GENERIC = (
+    "El proveedor respondió 403 (Forbidden). No es un fallo de conectividad:"
+    " revisá la allowlist de dominios, el proxy o el firewall del entorno y las"
+    " credenciales del proveedor."
+)
+
+_AUTH_MESSAGES: dict[str, tuple[str, str]] = {
+    OPENALEX_HOST: (MSG_AUTH_OR_QUOTA_401, MSG_FORBIDDEN_403),
+    S2_HOST: (MSG_AUTH_OR_QUOTA_401_S2, MSG_FORBIDDEN_403_S2),
+    DOAJ_HOST: (MSG_AUTH_OR_QUOTA_401_DOAJ, MSG_FORBIDDEN_403_DOAJ),
+}
+
+
+def auth_status_message(
+    status_code: int, host: str | None = OPENALEX_HOST
+) -> str | None:
+    """Mensaje accionable para 401/403 consciente del proveedor.
+
+    Args:
+        status_code: Status HTTP de la respuesta.
+        host: Host de la request fallida (``response.request.url.host``). El
+            default es OpenAlex (lo usa el propio ``OpenAlexSource``). ``None``
+            o un host desconocido → mensaje genérico sin nombrar OpenAlex.
+
+    Returns:
+        El mensaje, o ``None`` para status distintos de 401/403.
+    """
+    if status_code not in (401, 403):
+        return None
+    idx = 0 if status_code == 401 else 1
+    generic = (MSG_AUTH_OR_QUOTA_401_GENERIC, MSG_FORBIDDEN_403_GENERIC)
+    msgs = _AUTH_MESSAGES.get((host or "").lower(), generic)
+    return msgs[idx]
 
 
 class StoreError(B2GError):
