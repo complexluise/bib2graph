@@ -334,8 +334,8 @@ class TestOpenAlexRateLimitMessage306:
         assert "Retry-After" not in msg
 
     def test_mensaje_429_sugiere_reducir_alcance(self) -> None:
-        """El mensaje sugiere reducir el alcance del forrajeo (--top/--ids,
-        #309) como alternativa a esperar el reset (#306 DoD)."""
+        """El mensaje sugiere reducir el alcance de la consulta como
+        alternativa a esperar el reset (#306 DoD)."""
         from bib2graph.service.errors import NetworkError
 
         def handler_siempre_429(request: httpx.Request) -> httpx.Response:
@@ -351,7 +351,8 @@ class TestOpenAlexRateLimitMessage306:
             source.fetch_citing_batch(["W1"])
 
         msg = str(exc_info.value)
-        assert "--top" in msg or "--ids" in msg
+        # Genérico: el source no conoce el verbo (no nombra flags de chain en seed).
+        assert "reducí el alcance" in msg
 
 
 class TestEnvelopeErrorSubcode:
