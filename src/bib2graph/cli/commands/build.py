@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import click
+import httpx
 
 from bib2graph.cli._enrich import enrich_corpus
 from bib2graph.cli._envelope import build_envelope, emit, emit_human
@@ -63,6 +64,7 @@ from bib2graph.cli._store import (
     workspace_walkup_warning,
 )
 from bib2graph.constants import DEFAULT_PROVIDER, Provider
+from bib2graph.service.errors import NetworkError
 from bib2graph.sources.registry import Capability, has, make_source
 
 if TYPE_CHECKING:
@@ -297,6 +299,20 @@ def _apply_thesaurus_and_persist(
 
 
 # Función núcleo (testeable, sin Click)
+def _enrich_failure_warning(exc: BaseException) -> str:
+    """Warning accionable cuando la pasada cited_by falla por red (H7)."""
+    reason = str(exc) or type(exc).__name__
+    if isinstance(exc, httpx.TimeoutException):
+        reason = "el servidor tardó demasiado en responder (timeout)"
+    return (
+        "La pasada cited_by falló por red y se omitió; las redes se "
+        "construyeron con los datos ya almacenados (la co-citación puede "
+        f"quedar incompleta o vacía). Causa: {reason} "
+        "Reintentá `b2g build` más tarde (la pasada es idempotente) o "
+        "poblá cited_by con `b2g chain --direction forward`."
+    )
+
+
 def run_build(
     store_path: str | Path,
     *,
@@ -425,20 +441,32 @@ def run_build(
             enrich_warnings.append(_MSG_CITED_BY_NO_API_KEY)
         if _has_accepted_seeds:
             _source = make_source(provider, email=email, transport=transport)
-            corpus_full, enrich_metrics = enrich_corpus(
-                corpus_full,
-                _source,
-                max_citing=max_citing,
-                pass_name="cited_by",
-                provider=provider,
-                warnings=enrich_warnings,
-            )
-            store.persist_replace(corpus_full)
-            # #141: persistir EnricherRef (cited_by) para que manifest.enrichers sobreviva.
-            store.backend.persist_enricher_refs(corpus_full.manifest.enrichers)
-            # ADR 0053 Corte 2: source_id → external_ids[engine].
-            # Idempotente y al final: si algo falla antes, la próxima ingesta lo rellena.
-            store.register_external_ids(corpus_full)
+            try:
+                _enriched, _metrics = enrich_corpus(
+                    corpus_full,
+                    _source,
+                    max_citing=max_citing,
+                    pass_name="cited_by",
+                    provider=provider,
+                    warnings=enrich_warnings,
+                )
+            except (NetworkError, httpx.HTTPError) as exc:
+                # H7 (e2e 0.16): las redes NO necesitan red; si la pasada
+                # cited_by falla por red, se degrada: se construyen las redes
+                # con lo que hay en el store (corpus_full intacto: el
+                # enriquecimiento es en memoria y no se persistió nada) y se
+                # avisa de forma accionable.  Sin esto un ReadTimeout tumbaba
+                # el build entero.
+                enrich_warnings.append(_enrich_failure_warning(exc))
+                enrich_metrics = {"cited_by_failed": True}
+            else:
+                corpus_full, enrich_metrics = _enriched, _metrics
+                store.persist_replace(corpus_full)
+                # #141: persistir EnricherRef (cited_by) para que manifest.enrichers sobreviva.
+                store.backend.persist_enricher_refs(corpus_full.manifest.enrichers)
+                # ADR 0053 Corte 2: source_id → external_ids[engine].
+                # Idempotente y al final: si algo falla antes, la próxima ingesta lo rellena.
+                store.register_external_ids(corpus_full)
 
         # #287 fricción #5: si hay semillas pero ninguna aceptada y cited_by_id
         # está vacío, la red de cocitación saldrá vacía y el gate (accepted,
