@@ -38,7 +38,11 @@ from bib2graph.corpus import Corpus, EquationRef, _rows_with_ids
 from bib2graph.foraging.base import CallBudget
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent
 from bib2graph.service.errors import NetworkError
-from bib2graph.sources._http import HTTP_TIMEOUT, timeout_network_error
+from bib2graph.sources._http import (
+    HTTP_TIMEOUT,
+    TRANSIENT_ERRORS,
+    timeout_network_error,
+)
 
 from .base import SeedResult
 
@@ -85,41 +89,40 @@ _RETRY_BACKOFF_BASE: float = 1.0  # segundos; duplica por cada intento
 # quemar más cuota.  Se arma con ``_build_rate_limit_message`` para poder
 # incluir el ``Retry-After`` de la respuesta cuando está disponible.
 _MSG_RATE_LIMIT_429 = (
-    "OpenAlex respondió 429 (Too Many Requests): rate-limit / cuota del pool"
-    " anónimo agotada. Remedio primario — declarar tu email mueve la"
-    " petición al polite pool, que tiene un límite más generoso. En el CLI:"
-    " b2g seed --email tu@email.com … En código:"
-    " OpenAlexSource(email='tu@email.com'). Opcional: una api_key mejora el"
-    " límite aún más (variable de entorno OPENALEX_API_KEY, recomendada si la"
-    " cuota gratis se agota). Ver ADR 0012."
-    " Si el límite persiste, esperá el reset de cuota (evitá reintentos en"
-    " loop) o reducí el alcance del forrajeo (--top/--ids acotan cuántos"
-    " papers se piden; ver #309)."
+    "OpenAlex respondió 429 (Too Many Requests): rate-limit / cuota agotada."
+    " Remedio principal: configurá OPENALEX_API_KEY (variable de entorno) con"
+    " una key válida, que da un cupo mucho mayor. El cupo diario gratuito se"
+    " renueva solo (esperá al reset; evitá reintentos en loop) o reducí el"
+    " alcance del forrajeo (--top/--ids acotan cuántos papers se piden)."
 )
 
 
-def _build_rate_limit_message(retry_after: str | None) -> str:
-    """Arma el mensaje accionable de 429 agregando ``Retry-After`` si vino.
+def _build_rate_limit_message(retry_after: str | None, reset: str | None = None) -> str:
+    """Arma el mensaje accionable de 429 agregando ``Retry-After``/reset si vinieron.
 
     #306: nombra el error como rate-limit/cuota (nunca "conexión") y NO
-    aconseja reintentar sin más — si el upstream declaró un ``Retry-After``
-    (segundos o fecha HTTP), se lo menciona explícitamente para que el
-    remedio sea "esperá ese tiempo", no "reintentá ya".
+    aconseja reintentar sin más.  N4: el remedio principal es
+    ``OPENALEX_API_KEY`` (el polite pool/email no ayuda con el límite diario)
+    y no nombra ningún verbo del CLI (el 429 puede ocurrir en seed, chain...).
 
     Args:
         retry_after: Valor crudo del header ``Retry-After`` de la respuesta
             429, o ``None`` si no vino.
+        reset: Valor crudo del header ``X-RateLimit-Reset``, o ``None``.
 
     Returns:
         El mensaje de ``_MSG_RATE_LIMIT_429``, con una frase adicional sobre
-        el ``Retry-After`` cuando está disponible.
+        ``Retry-After``/``X-RateLimit-Reset`` cuando están disponibles.
     """
+    msg = _MSG_RATE_LIMIT_429
     if retry_after:
-        return (
-            f"{_MSG_RATE_LIMIT_429} OpenAlex indicó Retry-After: {retry_after}"
+        msg += (
+            f" OpenAlex indicó Retry-After: {retry_after}"
             " (esperá ese tiempo antes de volver a consultar)."
         )
-    return _MSG_RATE_LIMIT_429
+    if reset:
+        msg += f" X-RateLimit-Reset: {reset}."
+    return msg
 
 
 def _raise_auth_error(exc: httpx.HTTPStatusError) -> None:
@@ -153,18 +156,21 @@ _MSG_BASIC_PAGING_LIMIT = (
 )
 
 
-def _raise_exhausted(last_exc: httpx.HTTPStatusError | httpx.TimeoutException) -> None:
+def _raise_exhausted(last_exc: httpx.HTTPStatusError | httpx.TransportError) -> None:
     """Traduce el último fallo retryable agotado a ``NetworkError`` tipado.
 
     429 → ``RATE_LIMITED``; 504 o timeout (H7) → ``UPSTREAM_TIMEOUT``; otro
     5xx se re-lanza crudo.  Nunca retorna.
     """
-    if isinstance(last_exc, httpx.TimeoutException):
-        raise timeout_network_error("OpenAlex") from last_exc
+    if isinstance(last_exc, httpx.TransportError):
+        raise timeout_network_error("OpenAlex", last_exc) from last_exc
     if last_exc.response.status_code == 429:
-        retry_after = last_exc.response.headers.get("Retry-After")
+        headers = last_exc.response.headers
         raise NetworkError(
-            _build_rate_limit_message(retry_after), subcode="RATE_LIMITED"
+            _build_rate_limit_message(
+                headers.get("Retry-After"), headers.get("X-RateLimit-Reset")
+            ),
+            subcode="RATE_LIMITED",
         ) from last_exc
     if last_exc.response.status_code == 504:
         raise NetworkError(
@@ -776,11 +782,11 @@ class OpenAlexSource:
                 mensaje accionable y ``subcode`` tipado, ADR 0045 #258).
             httpx.HTTPStatusError: Si se agotan los reintentos con otro código retryable.
         """
-        last_exc: httpx.HTTPStatusError | httpx.TimeoutException | None = None
+        last_exc: httpx.HTTPStatusError | httpx.TransportError | None = None
         for attempt in range(_RETRY_MAX_ATTEMPTS):
             try:
                 return self._fetch_all(filter_str)
-            except httpx.TimeoutException as exc:
+            except TRANSIENT_ERRORS as exc:
                 # H7: ReadTimeout/ConnectTimeout se reintenta como un 5xx.
                 last_exc = exc
                 time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
@@ -1056,7 +1062,7 @@ class OpenAlexSource:
             httpx.HTTPStatusError: Si se agotan los reintentos con otro
                 código retryable.
         """
-        last_exc: httpx.HTTPStatusError | httpx.TimeoutException | None = None
+        last_exc: httpx.HTTPStatusError | httpx.TransportError | None = None
         for attempt in range(_RETRY_MAX_ATTEMPTS):
             try:
                 with self._client() as client:
@@ -1071,7 +1077,7 @@ class OpenAlexSource:
                     resp.raise_for_status()
                     data: dict[str, Any] = resp.json()
                     return data.get("results") or []
-            except httpx.TimeoutException as exc:
+            except TRANSIENT_ERRORS as exc:
                 last_exc = exc  # H7: reintento con backoff
                 time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
             except httpx.HTTPStatusError as exc:
@@ -1165,7 +1171,7 @@ class OpenAlexSource:
                             cursor=cursor,
                             call_budget=call_budget,
                         )
-                    except (httpx.HTTPStatusError, httpx.TimeoutException):
+                    except (httpx.HTTPStatusError, httpx.TransportError):
                         # #309: si el budget se agotó a mitad de un fallo
                         # retryable (429/5xx), _fetch_page_with_retry deja de
                         # reintentar y propaga — acá se traduce en "parar
@@ -1401,7 +1407,7 @@ class OpenAlexSource:
                 ``_fetch_citing_pages`` captura para parar limpio (parcial), sin
                 reintentar ni llegar al CLI—.
         """
-        last_exc: httpx.HTTPStatusError | httpx.TimeoutException | None = None
+        last_exc: httpx.HTTPStatusError | httpx.TransportError | None = None
         for attempt in range(_RETRY_MAX_ATTEMPTS):
             try:
                 if call_budget is not None:
@@ -1423,7 +1429,7 @@ class OpenAlexSource:
                     cursor, works, meta, self._page_size(per_page)
                 )
                 return works, next_cursor
-            except httpx.TimeoutException as exc:
+            except TRANSIENT_ERRORS as exc:
                 # H7: ReadTimeout se reintenta con backoff como un 5xx.
                 last_exc = exc
                 if call_budget is not None and call_budget.exhausted:

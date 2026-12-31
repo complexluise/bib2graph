@@ -63,7 +63,7 @@ from bib2graph.cli._store import (
     workspace_echo,
     workspace_walkup_warning,
 )
-from bib2graph.constants import DEFAULT_PROVIDER, Provider
+from bib2graph.constants import DEFAULT_PROVIDER, NetworkKind, Provider
 from bib2graph.service.errors import NetworkError
 from bib2graph.sources.registry import Capability, has, make_source
 
@@ -304,6 +304,8 @@ def _enrich_failure_warning(exc: BaseException) -> str:
     reason = str(exc) or type(exc).__name__
     if isinstance(exc, httpx.TimeoutException):
         reason = "el servidor tardó demasiado en responder (timeout)"
+    elif isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError)):
+        reason = "el servidor cortó la conexión sin responder"
     return (
         "La pasada cited_by falló por red y se omitió; las redes se "
         "construyeron con los datos ya almacenados (la co-citación puede "
@@ -352,7 +354,7 @@ def run_build(
 
     Args:
         store_path: Ruta al archivo ``.duckdb``.
-        out_dir: Directorio base de salida. Default: ``<store_dir>/networks/``.
+        out_dir: Directorio base de salida. Default: ``<workspace>/networks/``.
         corpus_scope: Filtro de curación aplicado antes de construir las redes.
             ``'all'`` (default) = corpus completo; ``'accepted'`` = semillas +
             aceptados; ``'seeds_only'`` = solo semillas.
@@ -613,6 +615,32 @@ def run_build(
             # (p. ej. "0 papers"); esto mantiene la compat con tests pre-0.10.0
             # que verifican data["warnings"] == [] cuando el corpus no está vacío.
 
+        # N5: contrato único — la co-citación vacía SIEMPRE figura en
+        # ``empty_networks`` (con reason + fix_command), se construya el
+        # artefacto o no.  ``Networks.quick`` la omite si ningún paper tiene
+        # ``cited_by_id``; sin esto el agente veía ``empty_networks: []``.
+        if spec_path is None and not any(
+            str(a.spec.kind) == str(NetworkKind.COCITATION) for a in artifacts
+        ):
+            coc_prev = preview_by_kind.get(str(NetworkKind.COCITATION))
+            coc_reason = (
+                str(coc_prev["reason"])
+                if coc_prev and coc_prev["reason"]
+                else "Red de cocitación omitida (sin cited_by_id)"
+            )
+            coc_fix = (
+                str(coc_prev["fix_command"])
+                if coc_prev and coc_prev["fix_command"]
+                else None
+            )
+            empty_networks.append(
+                {
+                    "kind": str(NetworkKind.COCITATION),
+                    "reason": coc_reason,
+                    "fix_command": coc_fix,
+                }
+            )
+
         # ADR 0029 — sellar con corpus_hash del corpus FILTRADO (no del vivo completo).
         # D1: en AMBOS modos (quick y spec) transicionar + sellar (ADR 0038).
         from bib2graph.backends.memory import compute_corpus_hash
@@ -669,10 +697,7 @@ def run_build(
 @click.option(
     "--out-dir",
     default=None,
-    help=(
-        "Directorio base de artefactos "
-        "(default: <workspace>/networks/ o <store_dir>/networks/)."
-    ),
+    help=("Directorio base de artefactos (default: <workspace>/networks/)."),
 )
 @click.option(
     "--scope",
@@ -759,8 +784,8 @@ def build_cmd(
 ) -> None:
     """Computa redes bibliométricas y escribe artefactos.
 
-    Sin ``--spec``: usa Networks.quick (4-5 redes principales).
-    Con ``--spec``: carga el YAML y construye cada red con Networks.build.
+    Sin --spec: usa Networks.quick (4-5 redes principales).
+    Con --spec: carga el YAML y construye cada red con Networks.build.
 
     En ambos modos transiciona a BUILT y sella networks/.corpus_hash.
     """

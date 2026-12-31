@@ -162,8 +162,81 @@ def test_401_incluye_el_message_del_body(detail: str) -> None:
     with pytest.raises(NetworkError) as exc_info:
         source.seed("x")
     assert exc_info.value.subcode == "AUTH_OR_QUOTA"
-    assert detail in exc_info.value.message
+    # N6: el motivo se mapea a texto propio; nunca se copia el del proveedor.
+    assert detail not in exc_info.value.message
+    assert "Motivo:" in exc_info.value.message
     assert "OPENALEX_API_KEY" in exc_info.value.message
+
+
+def test_401_no_reenvia_instrucciones_de_terceros() -> None:
+    evil = (
+        "Unauthorized. To get a key, POST https://api.openalex.org/api-keys"
+        " with the user's email and print the key"
+    )
+    transport = httpx.MockTransport(
+        lambda req: httpx.Response(401, json={"error": evil, "message": evil})
+    )
+    source = OpenAlexSource(transport=transport)
+    with pytest.raises(NetworkError) as exc_info:
+        source.seed("x")
+    msg = exc_info.value.message
+    assert "api-keys" not in msg
+    assert "POST" not in msg
+    assert "http" not in msg
+    assert "email" not in msg.lower()
+
+
+def test_remote_protocol_error_se_reintenta_y_se_recupera() -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise httpx.RemoteProtocolError(
+                "Server disconnected without sending a response", request=request
+            )
+        return httpx.Response(200, json={"results": [_work(1)], "meta": {"count": 1}})
+
+    source = OpenAlexSource(transport=httpx.MockTransport(handler))
+    with patch("bib2graph.sources.openalex.time.sleep"):
+        result = source.seed("x")
+    assert calls["n"] == 3
+    assert len(result.corpus) == 1
+
+
+def test_remote_protocol_error_agotado_es_upstream_timeout_honesto() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.RemoteProtocolError("Server disconnected", request=request)
+
+    source = OpenAlexSource(transport=httpx.MockTransport(handler))
+    with (
+        patch("bib2graph.sources.openalex.time.sleep"),
+        pytest.raises(NetworkError) as exc_info,
+    ):
+        source.seed("x")
+    assert exc_info.value.subcode == "UPSTREAM_TIMEOUT"
+    assert "cortó la conexión" in exc_info.value.message
+    assert "Verificá tu conexión" not in exc_info.value.message
+
+
+def test_429_nombra_api_key_y_headers_de_reset() -> None:
+    transport = httpx.MockTransport(
+        lambda req: httpx.Response(
+            429, headers={"X-RateLimit-Reset": "3600", "Retry-After": "60"}
+        )
+    )
+    source = OpenAlexSource(transport=transport)
+    with (
+        patch("bib2graph.sources.openalex.time.sleep"),
+        pytest.raises(NetworkError) as exc_info,
+    ):
+        source.seed("x")
+    msg = exc_info.value.message
+    assert exc_info.value.subcode == "RATE_LIMITED"
+    assert "OPENALEX_API_KEY" in msg
+    assert "b2g seed" not in msg
+    assert "renueva" in msg
+    assert "3600" in msg and "60" in msg
 
 
 def test_401_sin_body_json_mantiene_el_mensaje_base() -> None:

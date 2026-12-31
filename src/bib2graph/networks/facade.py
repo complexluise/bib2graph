@@ -638,7 +638,8 @@ class Networks:
         **Co-citación (Hito 8b):** se incluye si el corpus tiene ``cited_by_id``
         poblado en al menos un paper (es decir, si pasó por el
         ``OpenAlexEnricher`` con la pasada 2).  Si ``cited_by_id`` está vacío
-        en todo el corpus, la co-citación se omite sin error (avisa por log).
+        en todo el corpus, la co-citación se omite sin error (avisa por log); ``b2g build`` la
+        reporta igual en ``empty_networks`` (contrato único, N5).
 
         Args:
             corpus: Corpus de origen.

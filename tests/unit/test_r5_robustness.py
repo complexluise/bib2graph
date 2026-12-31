@@ -400,7 +400,7 @@ def test_fetch_citing_retry_agotado_lanza_error() -> None:
 
     msg = str(exc_info.value)
     assert "429" in msg
-    assert "polite" in msg.lower()
+    assert "OPENALEX_API_KEY" in msg
     # Se intentó _RETRY_MAX_ATTEMPTS veces (cada intento = al menos 1 HTTP)
     assert calls[0] >= 1
 
@@ -454,10 +454,8 @@ def test_fetch_citing_429_levanta_network_error_accionable() -> None:
         source.fetch_citing("W99999")
 
     msg = str(exc_info.value)
-    assert "email" in msg.lower()
-    assert "polite" in msg.lower()
-    assert "ADR 0012" in msg
-    assert "api_key" in msg  # la api_key se nombra como opcional en el mensaje
+    assert "OPENALEX_API_KEY" in msg  # N4: remedio principal
+    assert "b2g seed" not in msg
 
 
 # ===========================================================================

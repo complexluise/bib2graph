@@ -194,3 +194,17 @@ DOAJ y S2 aún no traducen 401/403 en su retry propio; lo unifica #352.
   de 10 000 resultados.
 - **`build` degrada:** un fallo de red en la pasada `cited_by` ya no aborta `build`; las redes se
   construyen con lo que hay, con `warning` y `enrichment.cited_by_failed = true`.
+
+## Enmienda (2026-12-31, segunda e2e de 0.16.0): desconexiones, 429, cocitación vacía y texto de terceros
+
+- **Desconexiones:** `RemoteProtocolError`/`ReadError` se reintentan con backoff como los timeouts;
+  agotados → `UPSTREAM_TIMEOUT` ("el servidor cortó la conexión; reintentá"). Solo un `ConnectError`
+  dice "verificá tu conexión a internet".
+- **429:** el remedio principal es `OPENALEX_API_KEY` (el límite es de créditos diarios); se muestran
+  `Retry-After`/`X-RateLimit-Reset` si vienen. Ya no se sugiere `--email` ni se nombra otro verbo.
+- **Cocitación vacía, un solo contrato:** en `build` quick, una cocitación vacía aparece **siempre** en
+  `empty_networks` con `reason` y `fix_command` (`b2g chain --direction forward`), se haya construido el
+  artefacto o no.
+- **Texto de terceros:** el envelope nunca reenvía texto libre del proveedor. El motivo de un 401/403 se
+  mapea a textos propios solo para motivos conocidos ("API key not found", "API key required…", cuota);
+  cualquier otro texto se descarta. Evita reenviar instrucciones de terceros a agentes que leen el envelope.

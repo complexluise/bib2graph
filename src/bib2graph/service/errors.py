@@ -95,6 +95,15 @@ MSG_UPSTREAM_TIMEOUT = (
     " alcance de la consulta (--max-results / --top más chicos)."
 )
 
+MSG_SERVER_DISCONNECTED = (
+    "El servidor del proveedor cortó la conexión sin responder tras agotar los"
+    " reintentos. No indica un problema de tu conexión a internet: suele ser"
+    " una caída o sobrecarga transitoria del upstream. Reintentá en unos"
+    " minutos o reducí el alcance de la consulta (--max-results / --top más"
+    " chicos)."
+)
+
+
 MSG_AUTH_OR_QUOTA_401 = (
     "OpenAlex respondió 401 (Unauthorized). Sin OPENALEX_API_KEY la cuota"
     " gratis se agota y OpenAlex responde 401 (no solo 429); también ocurre"
@@ -207,6 +216,36 @@ def response_detail(response: object) -> str | None:
     return " - ".join(parts) if parts else None
 
 
+#: Motivos conocidos de 401 de OpenAlex → texto propio (N6).  El texto del
+#: proveedor es contenido de terceros: NUNCA se reenvía tal cual (puede traer
+#: instrucciones dirigidas a agentes, p. ej. "POST .../api-keys con el email").
+_KNOWN_AUTH_REASONS: tuple[tuple[str, str], ...] = (
+    ("api key not found", "la API key no fue encontrada (inválida o revocada)"),
+    (
+        "api key required",
+        "la operación (p. ej. paginación por cursor) requiere API key",
+    ),
+    ("rate limit", "límite de uso agotado"),
+    ("credit", "créditos agotados"),
+    ("quota", "cuota agotada"),
+)
+
+
+def sanitize_provider_detail(detail: str | None) -> str | None:
+    """Reduce el texto de error de un proveedor a un motivo propio y seguro (N6).
+
+    Solo mapea motivos conocidos a textos de bib2graph; cualquier otro texto
+    (que podría contener instrucciones/URLs de terceros) se descarta → ``None``.
+    """
+    if not detail:
+        return None
+    low = detail.lower()
+    for needle, own_text in _KNOWN_AUTH_REASONS:
+        if needle in low:
+            return own_text
+    return None
+
+
 def auth_status_message(
     status_code: int, host: str | None = OPENALEX_HOST, detail: str | None = None
 ) -> str | None:
@@ -230,8 +269,9 @@ def auth_status_message(
     generic = (MSG_AUTH_OR_QUOTA_401_GENERIC, MSG_FORBIDDEN_403_GENERIC)
     msgs = _AUTH_MESSAGES.get((host or "").lower(), generic)
     msg = msgs[idx]
-    if detail:
-        msg += f' Detalle del proveedor: "{detail}".'
+    reason = sanitize_provider_detail(detail)
+    if reason:
+        msg += f" Motivo: {reason}."
     return msg
 
 

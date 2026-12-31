@@ -45,7 +45,11 @@ from bib2graph.corpus import Corpus, EquationRef, _rows_with_ids
 from bib2graph.preprocessors.normalize import normalize_language
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent, SourceKind
 from bib2graph.service.errors import DataError, NetworkError
-from bib2graph.sources._http import HTTP_TIMEOUT, timeout_network_error
+from bib2graph.sources._http import (
+    HTTP_TIMEOUT,
+    TRANSIENT_ERRORS,
+    timeout_network_error,
+)
 from bib2graph.sources.base import SeedResult
 
 _BASE_URL = "https://doaj.org/api/v4"
@@ -251,13 +255,13 @@ class DoajSource:
             DataError: 400 (query Lucene inválida; no es un fallo de red).
             httpx.HTTPStatusError: otro código no retryable, o 5xx ≠ 504 agotado.
         """
-        last_exc: httpx.HTTPStatusError | httpx.TimeoutException | None = None
+        last_exc: httpx.HTTPStatusError | httpx.TransportError | None = None
         for attempt in range(_RETRY_MAX_ATTEMPTS):
             try:
                 resp = client.get(path, params=params)
                 resp.raise_for_status()
                 return resp
-            except httpx.TimeoutException as exc:
+            except TRANSIENT_ERRORS as exc:
                 # H7: un ReadTimeout se reintenta con backoff como un 5xx.
                 last_exc = exc
                 if attempt < _RETRY_MAX_ATTEMPTS - 1:
@@ -272,8 +276,8 @@ class DoajSource:
                 if attempt < _RETRY_MAX_ATTEMPTS - 1:
                     time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
         assert last_exc is not None
-        if isinstance(last_exc, httpx.TimeoutException):
-            raise timeout_network_error("DOAJ") from last_exc
+        if isinstance(last_exc, httpx.TransportError):
+            raise timeout_network_error("DOAJ", last_exc) from last_exc
         status = last_exc.response.status_code
         if status == 429:
             retry_after = last_exc.response.headers.get("Retry-After")
