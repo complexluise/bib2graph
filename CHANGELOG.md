@@ -11,6 +11,13 @@ desde los Conventional Commits y bumpea `pyproject.toml`. Al mergear ese PR se c
 `vX.Y.Z` y el GitHub Release. Las secciones por debajo de `[0.3.0]` son el historial previo a
 la conexión del tooling (se mantuvieron a mano); de acá en adelante las gestiona el bot.
 
+## [0.15.4](https://github.com/complexluise/bib2graph/compare/v0.15.3...v0.15.4) (2026-12-31)
+
+
+### Bug Fixes
+
+* corte limpio de 0.16 — techo duckdb&lt;2, CI con dependencias nuevas, ruta completa en errores y walk-up real ([#398](https://github.com/complexluise/bib2graph/issues/398)) ([b644306](https://github.com/complexluise/bib2graph/commit/b64430642ee6b45d5b452a5b41b3eed32cf8bb0c))
+
 ## [0.15.3](https://github.com/complexluise/bib2graph/compare/v0.15.2...v0.15.3) (2026-12-31)
 
 > Hotfix publicado desde la rama `release/0.15.x`; entrada escrita a mano (ver 0.15.2).
