@@ -27,7 +27,10 @@ import pyarrow as pa
 from bib2graph.constants import Col, CurationStatus
 from bib2graph.corpus import Corpus, EnricherRef
 
+_REFS_DOI_BATCH = 100  # ids por request de ``fetch_dois_for`` (límite del filtro OR)
+
 if TYPE_CHECKING:
+    from bib2graph.foraging.base import CallBudget
     from bib2graph.sources.openalex import OpenAlexSource
 
 
@@ -60,6 +63,7 @@ class OpenAlexEnricher:
         *,
         max_citing_per_paper: int | None = None,
         provider_name: str = "openalex",
+        call_budget: CallBudget | None = None,
     ) -> None:
         """Inicializa el enricher con un source ya configurado.
 
@@ -73,7 +77,12 @@ class OpenAlexEnricher:
                 prefija el ``EnricherRef`` de la pasada cited_by
                 (``<provider_name>_cited_by``) para atribuir bien la
                 procedencia en el manifest (#344).
+            call_budget: Contador/tope de requests compartido.  La pasada
+                refs→DOI cuenta UNA llamada por lote de ``_REFS_DOI_BATCH`` ids
+                y para limpio (resultado parcial, reanudable) al agotarse.
+                ``None`` = sin tope ni conteo.
         """
+        self._call_budget = call_budget
         self._provider_name = provider_name
         self._source = source
         self._max_citing_per_paper = max_citing_per_paper
@@ -146,23 +155,50 @@ class OpenAlexEnricher:
         rows = table.to_pylist()
 
         all_ref_ids: set[str] = set()
+        # Incremental (N2): una fila con ``references_doi`` no nulo ya fue
+        # procesada (la lista está alineada a ``references_id``; un None
+        # interno = "sin DOI en el proveedor", ya intentado).  Lo persistido
+        # en la propia columna es el mapeo: no hace falta otra tabla.
+        known: dict[str, str | None] = {}
         for row in rows:
             refs = row.get(Col.REFERENCES_ID) or []
             all_ref_ids.update(refs)
+            dois = row.get(Col.REFERENCES_DOI)
+            if refs and dois is not None and len(dois) == len(refs):
+                for rid, doi in zip(refs, dois, strict=True):
+                    if doi or rid not in known:
+                        known[rid] = doi
 
         if not all_ref_ids:
             return self._with_refs_doi_ref(corpus, resolved=0, total=0)
 
-        doi_map = self._source.fetch_dois_for(list(all_ref_ids))
+        pending = sorted(all_ref_ids - known.keys())
+        fetched: dict[str, str | None] = {}
+        requests = 0
+        budget = self._call_budget
+        for start in range(0, len(pending), _REFS_DOI_BATCH):
+            if budget is not None and budget.exhausted:
+                break  # parcial: lo no intentado queda pendiente (reanudable)
+            chunk = pending[start : start + _REFS_DOI_BATCH]
+            found = self._source.fetch_dois_for(chunk)
+            requests += 1
+            if budget is not None:
+                budget.record_call()
+            for rid in chunk:
+                fetched[rid] = found.get(rid)
+
+        attempted = {**known, **fetched}
+        left_pending = len(all_ref_ids - attempted.keys())
 
         enriched_rows: list[dict[str, Any]] = []
         for row in rows:
             row_copy = dict(row)
             refs = row_copy.get(Col.REFERENCES_ID) or []
-            if refs:
-                row_copy[Col.REFERENCES_DOI] = [doi_map.get(rid) for rid in refs]
-            else:
+            if not refs:
                 row_copy[Col.REFERENCES_DOI] = None
+            elif all(rid in attempted for rid in refs):
+                row_copy[Col.REFERENCES_DOI] = [attempted[rid] for rid in refs]
+            # else: fila con refs aún sin intentar (budget) → intacta.
             enriched_rows.append(row_copy)
 
         from bib2graph.schemas import CORPUS_SCHEMA
@@ -170,9 +206,15 @@ class OpenAlexEnricher:
         new_table = pa.Table.from_pylist(enriched_rows, schema=CORPUS_SCHEMA)
         new_corpus = Corpus.from_arrow(new_table).with_manifest(corpus.manifest)
 
-        resolved = sum(1 for doi in doi_map.values() if doi)
+        resolved = sum(1 for doi in attempted.values() if doi)
         return self._with_refs_doi_ref(
-            new_corpus, resolved=resolved, total=len(all_ref_ids)
+            new_corpus,
+            resolved=resolved,
+            total=len(all_ref_ids),
+            requested=len(fetched),
+            reused=len(known),
+            requests=requests,
+            pending=left_pending,
         )
 
     # Pasada 2: cited_by_id para semillas aceptadas (Hito 8b, pública para build)
@@ -284,7 +326,15 @@ class OpenAlexEnricher:
     # Helper: registrar EnricherRef en el Manifest (idempotente por nombre)
 
     def _with_refs_doi_ref(
-        self, corpus: Corpus, *, resolved: int, total: int
+        self,
+        corpus: Corpus,
+        *,
+        resolved: int,
+        total: int,
+        requested: int = 0,
+        reused: int = 0,
+        requests: int = 0,
+        pending: int = 0,
     ) -> Corpus:
         """Registra el ``EnricherRef`` de la pasada refs→DOI (Hito 8a).
 
@@ -305,6 +355,13 @@ class OpenAlexEnricher:
         params = {
             "resolved": str(resolved),
             "total_unique_refs": str(total),
+            # N2: cuántas refs se pidieron ahora vs. cuántas se reutilizaron
+            # del mapeo ya persistido, requests HTTP (lotes) y pendientes
+            # por budget.
+            "requested": str(requested),
+            "reused": str(reused),
+            "requests": str(requests),
+            "pending": str(pending),
         }
         new_ref = EnricherRef(name=name, params=params)
         existing = corpus.manifest.enrichers

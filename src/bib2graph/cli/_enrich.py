@@ -24,6 +24,7 @@ from bib2graph.sources.registry import Capability, has
 
 if TYPE_CHECKING:
     from bib2graph.corpus import Corpus
+    from bib2graph.foraging.base import CallBudget
 
 
 def enrich_corpus(
@@ -34,6 +35,7 @@ def enrich_corpus(
     pass_name: str = "both",
     provider: Provider = DEFAULT_PROVIDER,
     warnings: list[str] | None = None,
+    call_budget: CallBudget | None = None,
 ) -> tuple[Corpus, dict[str, Any]]:
     """Enriquece el corpus en memoria con una o ambas pasadas del proveedor.
 
@@ -61,12 +63,18 @@ def enrich_corpus(
             disponibles.  Default ``openalex`` (todas).
         warnings: Lista donde se agregan los avisos de pasadas omitidas por
             capacidad faltante.  ``None`` = no se recolectan (igual se omite).
+        call_budget: Contador/tope de requests de la pasada ``refs_doi``
+            (un request por lote de 100 ids).  ``None`` = sin tope ni conteo.
 
     Returns:
         Tupla ``(corpus_enriquecido, metricas)`` donde ``metricas`` es un
         dict con un subconjunto de:
           - ``refs_resolved`` (int): referencias resueltas a DOI.
           - ``refs_total_unique`` (int): total de references_id únicos.
+          - ``refs_requested`` / ``refs_reused`` / ``refs_requests`` /
+            ``refs_pending`` (int): refs pedidas ahora, reutilizadas del
+            mapeo persistido, requests HTTP hechos y refs sin intentar por
+            budget (incremental, N2).
           - ``citing_new`` (int): nuevos citantes añadidos a cited_by_id.
           - ``citing_targets`` (int): seeds aceptadas procesadas en pasada 2.
         Solo aparecen las claves de las pasadas que se ejecutaron.
@@ -85,7 +93,10 @@ def enrich_corpus(
         )
 
     enricher = OpenAlexEnricher(
-        source, max_citing_per_paper=max_citing, provider_name=provider.value
+        source,
+        max_citing_per_paper=max_citing,
+        provider_name=provider.value,
+        call_budget=call_budget,
     )
 
     run_refs = pass_name in ("refs_doi", "both")
@@ -136,6 +147,8 @@ def _extract_metrics(corpus: Corpus) -> dict[str, Any]:
     if doi_entry is not None:
         metrics["refs_resolved"] = int(doi_entry.params.get("resolved", 0))
         metrics["refs_total_unique"] = int(doi_entry.params.get("total_unique_refs", 0))
+        for key in ("requested", "reused", "requests", "pending"):
+            metrics[f"refs_{key}"] = int(doi_entry.params.get(key, 0))
 
     # ``<provider>_cited_by`` (#344); los manifests viejos traen
     # ``openalex_cited_by`` y siguen coincidiendo con el sufijo.

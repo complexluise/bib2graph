@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import click
+import httpx
 
 from bib2graph.cli._enrich import enrich_corpus
 from bib2graph.cli._envelope import build_envelope, emit, emit_human
@@ -46,6 +47,7 @@ from bib2graph.cli._store import (
     workspace_walkup_warning,
 )
 from bib2graph.constants import COCITATION_HINT, DEFAULT_PROVIDER, Col, Provider
+from bib2graph.service.errors import NetworkError
 from bib2graph.sources.registry import Capability, make_source, require
 
 if TYPE_CHECKING:
@@ -208,6 +210,8 @@ def run_chain(
     **Budget (#309):** ``budget`` topa las llamadas HTTP del forward
     chaining.  Al alcanzarlo, el forrajeo **para limpio (sin reintentar)** y
     el resultado queda marcado como parcial (``result["budget_stopped"]``).
+    El tope cuenta TAMBIÉN las requests de la pasada refs→DOI posterior (N2:
+    un request por lote de 100 referencias aún sin resolver).
 
     Args:
         store_path: Ruta al archivo ``.duckdb``.
@@ -407,13 +411,37 @@ def run_chain(
         # ya instanciado (forrajeo puro, ADR 0038 §enrich). Automático, sin flag.
         # El source reutiliza la misma conexión HTTP → sin overhead extra.
         # Capacidad faltante (p. ej. S2): la pasada se omite CON warning.
-        merged_deduped, enrich_metrics = enrich_corpus(
-            merged_deduped,
-            source,
-            pass_name="refs_doi",
-            provider=provider,
-            warnings=chain_warnings,
-        )
+        # N2: la pasada cuenta sus requests (un lote de 100 ids = 1) contra el
+        # mismo --budget del forrajeo; sin --budget solo se cuentan.
+        refs_budget = call_budget if call_budget is not None else CallBudget(None)
+        used_before_refs = refs_budget.used
+        try:
+            enriched_deduped, enrich_metrics = enrich_corpus(
+                merged_deduped,
+                source,
+                pass_name="refs_doi",
+                provider=provider,
+                warnings=chain_warnings,
+                call_budget=refs_budget,
+            )
+        except (NetworkError, httpx.HTTPError) as exc:
+            # N1: el merge ya está en el archivo (el backend clonado escribe al
+            # mismo .duckdb), así que abortar acá dejaba el carril crecido con
+            # loop_state SEEDED y un reintento con new_candidates=0.  Se
+            # degrada: se persiste lo forrajeado, se transiciona a FORAGED y se
+            # avisa; la pasada es idempotente/incremental y se reintenta con
+            # el próximo `b2g chain`.
+            chain_warnings.append(_refs_doi_failure_warning(exc))
+            enrich_metrics = {"refs_doi_failed": True}
+        else:
+            merged_deduped = enriched_deduped
+        refs_requests = refs_budget.used - used_before_refs
+        if enrich_metrics.get("refs_pending"):
+            chain_warnings.append(
+                f"--budget agotado: quedaron {enrich_metrics['refs_pending']} "
+                "referencias sin resolver a DOI; se completan en la próxima "
+                "corrida (la pasada es incremental)."
+            )
 
         total_papers = len(merged_deduped)
         # H3 (e2e 0.16): lo genuinamente nuevo es el delta del total del carril
@@ -456,13 +484,28 @@ def run_chain(
         "loop_state": new_state.value,
         "round": new_round,
         "enrichment": enrich_metrics,
-        # #309: budget del forward chaining (llamadas HTTP a /works para
-        # traer citantes).  NO incluye las llamadas de la pasada refs_doi
-        # posterior (acotada, bajo impacto — fuera de alcance del budget).
-        "budget_used": ranked.budget_used,
-        "budget_stopped": ranked.budget_stopped,
+        # #309/N2: llamadas HTTP del forward chaining MÁS las de la pasada
+        # refs→DOI (un request por lote de 100 ids).  Con --budget ambas
+        # comparten el tope; sin --budget solo se reporta el conteo.
+        "budget_used": ranked.budget_used + refs_requests,
+        "budget_stopped": ranked.budget_stopped
+        or bool(enrich_metrics.get("refs_pending")),
         "warnings": chain_warnings,
     }
+
+
+def _refs_doi_failure_warning(exc: BaseException) -> str:
+    """Warning accionable cuando la pasada refs→DOI de chain falla por red (N1)."""
+    reason = str(exc) or type(exc).__name__
+    if isinstance(exc, httpx.TimeoutException):
+        reason = "el servidor tardó demasiado en responder (timeout)"
+    return (
+        "La pasada refs→DOI falló por red y se omitió; los papers forrajeados "
+        "SÍ quedaron guardados y el estado pasó a FORAGED. Las referencias "
+        "quedan sin DOI hasta que la pasada corra de nuevo: reintentá "
+        "`b2g chain` (es incremental e idempotente; solo pide lo que falta). "
+        f"Causa: {reason}"
+    )
 
 
 def _run_chain_preview(
@@ -661,7 +704,8 @@ def _run_chain_preview(
     type=int,
     default=None,
     help=(
-        "Tope de llamadas HTTP a OpenAlex para el forward chaining.  Al "
+        "Tope de llamadas HTTP a OpenAlex: forward chaining MÁS la pasada "
+        "refs→DOI (un request por lote de 100 referencias sin resolver).  Al "
         "alcanzarlo, PARA y reporta el estado parcial (papers materializados, "
         "budget usado) — nunca reintenta.  Sin límite por defecto."
     ),
