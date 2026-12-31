@@ -2,255 +2,65 @@
 
 > Guía para agentes que operen en este repositorio. El proyecto es una **reescritura
 > clean-room** construida de adentro hacia afuera (docs → núcleo puro y tests → costuras).
-> **Estado (v0.3): Hitos 0–6 + 1.5 construidos, remediación R1–R5 COMPLETA, Hito 8 COMPLETO**
-> (Enricher OpenAlex: refs→DOI + co-citación end-to-end) **y Hito 7 COMPLETO** (dedup fuzzy
-> determinista `rapidfuzz`, **automático en la ingesta desde #88; `rapidfuzz` en el núcleo, sin extra
-> `[dedup]`** — ADR 0031), tras el red-team de la Nota 06 y el modelo
-> nuevo (ADR 0022/0023; el producto **no usa IA generativa** — el desarrollo SÍ es asistido por IA,
-> pero el scent es bibliométrico determinista) **y el Hito 9 COMPLETO** (capa declarativa
-> `NetworkSpec` YAML: `load_specs` + `resolution` + 16° subcomando `b2g networks`). Ver
-> `docs/ROADMAP/` y "Estado actual" abajo. El diseño objetivo vive en
-> `docs/ARCHITECTURE.md`; los contratos
-> públicos en `docs/API.md`; el producto en `docs/PRD.md`; las reglas que motivan este código en
-> `docs/Notas/01-lecciones-v0.md`. Las decisiones vigentes tras **el giro** son los ADR
-> [0007](docs/decisiones/0007-openalex-backbone.md) (OpenAlex backbone),
+> **Estado: línea 0.16.0** (ver "Estado actual" abajo; la evolución versión a versión vive en
+> [`CHANGELOG.md`](CHANGELOG.md) y el porqué en los ADR de [`docs/decisiones/`](docs/decisiones/)).
+> El diseño objetivo vive en `docs/ARCHITECTURE.md`; los contratos públicos en `docs/API.md`; el
+> producto en `docs/PRD.md`; las reglas que motivan este código en `docs/Notas/01-lecciones-v0.md`.
+> El producto **no usa IA generativa** (ADR [0022](docs/decisiones/0022-producto-sin-ia-generativa.md));
+> el desarrollo sí es asistido por IA. Decisiones fundacionales: ADR
+> [0006](docs/decisiones/0006-tabla-canonica-y-networkspec.md) (tabla canónica Arrow),
 > [0008](docs/decisiones/0008-wedge-forrajeo.md) (wedge = forrajeo),
 > [0009](docs/decisiones/0009-biblioteca-viva-duckdb.md) (biblioteca viva en DuckDB),
-> [0010](docs/decisiones/0010-agente-native-columna.md) (agente-native columna) y
-> [0011](docs/decisiones/0011-thesaurus-multilingue.md) (thesaurus), sobre la base del
-> [0006](docs/decisiones/0006-tabla-canonica-y-networkspec.md) (tabla canónica Arrow).
+> [0010](docs/decisiones/0010-agente-native-columna.md) (agente-native),
+> [0029](docs/decisiones/0029-workspace-por-investigacion.md) (workspace por investigación),
+> [0037](docs/decisiones/0037-superficie-cli-10-verbos-ciclo.md) (superficie CLI) y
+> [0053](docs/decisiones/0053-multiproveedor-seleccion-coexistencia-identidad.md) (multiproveedor).
 
 ## Estado actual
 
-- **Hitos 0–6 + 1.5 CONSTRUIDOS y remediación R1–R5 COMPLETA** (v0.3, 2026-06-16): de una
-  ecuación de búsqueda a las redes bibliométricas, desde código Python **o** desde el CLI `b2g`,
-  sobre una biblioteca viva en DuckDB. El árbol `src/bib2graph/` tiene ~30 módulos: `constants.py`
-  y `schemas.py` (capa base, R1; `ProvenanceEvent` vive en `schemas.py`, no hay `models.py`),
-  `corpus.py`, `cycle.py` (FSM cíclico de dominio, R3),
-  `backends/` (`TabularBackend` + `InMemoryBackend` + `DuckDBBackend`), `stores/`
-  (`DuckDBStore`), `sources/` (`OpenAlexSource`, `SemanticScholarSource`, `DoajSource`, `BibtexSource` + `registry.py` de proveedores y capacidades, ADR 0053), `foraging/` (`Forager`,
-  scent bibliométrico), `preprocessors/` (normalize + dedup automáticos en la ingesta + thesaurus
-  explícito), `filters/` (PRISMA),
-  `networks/` (proyectores, analyzer, spec, facade), `sources/equation.py` (capa declarativa de la
-  ecuación, 9a), `exporters/` (GraphML, CSV) y `cli/`.
-  El **CLI `b2g` es real** —paquete `cli/`, no un placeholder—. **Superficie 0.10.0 (ADR 0037/0038/0039/0040,
-  AS-BUILT):** **10 verbos del ciclo** (`init`, `seed`, `chain`, `curate`, `build`, `read`, `export`,
-  `snapshot`, `status`, `validate`) **+ 3 grupos noun-verb** (`read {list,stats,show,top}`,
-  `curate {dump,apply,accept,reject,filter}`, `snapshot {create,restore}`) **+ 1 comando meta**
-  fuera de los 10 (**`skill add`**, ADR 0039 — instala la skill de Claude Code
-  end-user que materializa el mensaje *"la mejor forma de usar bib2graph es pedirle a Claude que lo
-  use"* [`pip install bib2graph` → `b2g skill add`]; vendoreada en el wheel con version-lock
-  skill==cli) **+ 9 aliases deprecados**
-  (`accept`/`reject`/`filter`/`inspect`/`monitor`/`networks`/`enrich`/`restore`/`resolve`, retiro
-  0.11.0). **`thesaurus` se retiró como verbo** (#164): su capacidad es **`b2g build --thesaurus`**.
-  **El verbo `gui` se retiró con la GUI local** (ADR 0040, #190 — ver abajo).
-  Conteo verificable contra `b2g --help` (10 del ciclo + `skill`); detalle en
-  `docs/API.md` §Convenciones CLI.
-  **Grupo noun-verb `read {list,stats,show,top}` (#156/#157, ADR 0037 §b):** primer grupo del CLI (lectura pura
-  del corpus, no transiciona); `read list` filtra por `--query`/`--status`/`--seeds|--candidates`/`--year`,
-  `read stats --group-by {status,year,is_seed}`, `read show --id` (resuelve id/doi/source_id, ADR 0036),
-  `read top --top N --kind {…}` (la salida de investigación: nodos centrales + co-citación con título;
-  default `bibliographic_coupling`, robusto en one-shot; co-citación vacía → honest-empty exit 0 +
-  reason/fix_command). **Artefactos one-shot honestos (#160, ADR 0037 §f):** el `--json` de `build`,
-  `snapshot create` y `read top` suma un bloque aditivo **`maturity`** (`{curated, scope, saturated,
-  empty_networks}`, `schema="1"` intacto) que autodeclara que el resultado es un borrador sin pulir;
-  forma estable en `docs/API.md` §Apéndice `maturity`. `read` sin subcomando → ayuda + exit 0 (`invoke_without_command=True`, workaround Click 8.4); el
-  `command` del envelope usa la ruta completa (`"read list"`). `inspect` queda **en deprecación** (#165,
-  lo absorben `read show` + `status`) pero **sigue vivo**. Ver `docs/API.md` §Convenciones CLI.
-  **Grupo noun-verb `curate {dump,apply,accept,reject,filter}` (#155, ADR 0037 §b):** SEGUNDO grupo del
-  CLI. **BREAKING:** la forma-flag `curate --dump`/`--from-csv` y `--all` fueron **eliminadas sin alias**
-  (`dump --scope all` reemplaza a `--all`; `apply <csv>` reemplaza a `--from-csv`). A diferencia de `read`
-  (transversal entero), **la transición la define el VERBO** (precedente D1 de #159): solo
-  **`curate filter`→`FILTERED`**; `dump`/`apply`/`accept`/`reject` son transversales. Lógica fuente única
-  en `service/curate.py` (`run_curate_dump`/`run_curate_from_csv`/`filter_corpus` con `decided_at`
-  inyectado). Los verbos sueltos `accept`/`reject`/`filter` siguen vivos como **alias deprecados**
-  (retiro 0.11.0, ADR 0038 P1 + enmienda #155). Ver `docs/API.md` §`curate`.
-  **Grupo noun-verb `snapshot {create, restore}` (#163, ADR 0038):** TERCER grupo del CLI. **BREAKING:**
-  el `snapshot` plano → **`snapshot create`** (sin alias); `snapshot restore` = ex verbo plano `restore`
-  (el suelto `restore` sigue vivo como **alias deprecado**, `command="restore"`, retiro #165). La
-  transición la define el VERBO: `snapshot create` **NO** transiciona y lleva el bloque `maturity`;
-  `snapshot restore`→`FILTERED`. Lógica fuente única en `service/snapshot.py`
-  (`run_snapshot`/`run_restore`, `decided_at` inyectado). Ver `docs/API.md` §`snapshot`.
-  **645 tests verdes** (mypy/ruff limpios; el núcleo importa sin `duckdb`). Entre las
-  redes, la **composición de comunidades es exportable**: `networks/cluster_table` (función pura)
-  resume cada comunidad de una red de paper en una fila y `b2g build` la escribe como `clusters.csv`
-  (#31, AS-BUILT 2026-06-17; ver `docs/API.md` §7.2). **`b2g snapshot create`/`b2g export` resuelven por
-  workspace** (`--out-dir` override opcional → `<workspace>/snapshots|exports/`) y **`b2g status` avisa
-  de staleness** de la cache de redes (`networks_cache_stale`; avisa, no regenera) — remanentes del
-  modelo workspace cerrados (#32, AS-BUILT 2026-06-17; ver el bullet de workspace abajo).
-- **Hito 9 COMPLETO — capa declarativa `NetworkSpec` YAML** (AS-BUILT 2026-06-17): `NetworkSpec`
-  (`networks/spec.py`) suma el campo **`resolution: float = 1.0`** (resolución de Louvain, **fuera del
-  `corpus_hash`** → seed intacto) y **`extra="forbid"`**. Nueva función **`load_specs(path)`**
-  (re-exportada desde `networks/`; esquema raíz `networks:`, errores accionables citando archivo +
-  `red #<idx>` + campo). **16° subcomando `b2g networks --spec <yaml>`** (`cli/commands/networks.py`):
-  carga el YAML → `Networks.build` por red → escribe artefactos con el helper compartido
-  `_write_artifacts` (mismos GraphML + metrics.json + clusters.csv que `build`); **NO** transiciona el
-  `CycleState` ni sella `.corpus_hash` (transversal al lazo, como `enrich`/`curate`). `pyyaml` pasó a
-  dependencia del núcleo (import perezoso). **516 tests verdes**. Ver `docs/API.md` §10.
-  **Absorbido por `b2g build --spec` (#159, ADR 0037 (a) / 0038):** `build` ahora carga el mismo YAML
-  (helper compartido `_build_from_spec_file`) y **sí** transiciona a `BUILT` + sella `.corpus_hash`
-  (decisión D1); `build` suma `--scope all|accepted|seeds` (default `all`; desde 0.16.0 suma `active` =
-  todo menos los rechazados, que pasa a ser el default, ADR 0056) y `--min-weight` (solo modo
-  quick). `networks` y `--corpus-scope` quedan como **alias en deprecación** (cierran 0.11.0).
-- **GUI local — ⛔ FUERA de la librería** (ADR [0040](docs/decisiones/0040-retiro-gui-local.md),
-  [#190](https://github.com/complexluise/bib2graph/issues/190)): el core es **CLI/agente-native**. No
-  existen `b2g gui`, la API local FastAPI (`api/`), la SPA `frontend/`, el extra `[gui]` ni el vendoreo
-  del frontend en el wheel; el repo es 100% Python con uv. **La capa de servicios neutral `service/`
-  (incl. `reads.py`) se conserva** (la usa el CLI: `read`/`curate`/`snapshot`/…). La experiencia visual
-  library-centric vive en un **producto separado**. El historial de la SPA vive en `git log`.
-- **#88 — preprocesamiento automático en la ingesta (AS-BUILT 2026-06-18, ADR
-  [0031](docs/decisiones/0031-preprocesamiento-automatico-en-ingesta.md)):** `normalize` + dedup
-  fuzzy corren **automáticamente** en `seed`/`seed_from_bib`/`chain`/`restore` (helper
-  `cli/_ingest.py::normalize_and_dedup` sobre el corpus **completo mergeado** ⇒ dedup
-  **cross-biblioteca**); el corpus queda siempre normalizado y deduplicado. **`rapidfuzz` pasa al
-  núcleo** (`[project.dependencies]`; **el extra `[dedup]` se elimina**, import ya no perezoso).
-  El thesaurus era entonces el 18° subcomando `b2g thesaurus --from <archivo>` —**RETIRADO como verbo
-  en 0.10.0 (#164, ADR 0038)**: su capacidad vive como flag **`b2g build --thesaurus`**—. La ingesta y
-  la pasada `build --thesaurus` persisten con **`persist_replace`** /
-  `overwrite_corpus` (DELETE+INSERT, preservan tablas hermanas; evita que el upsert-concat D3
-  reintroduzca variantes). `build`/`networks` siguen puros. Deuda conocida: dedup O(n²) por ingesta
-  (optimización futura) y skip #93 (`test_run_seed_from_bib_reseed_incrementa_ronda`, crash
-  `BibDataString`/`pyparsing` en reseed mismo-proceso; no afecta el CLI real). La **revisión asistida
-  de clusters ambiguos** queda diferida (requiere superficie interactiva). Ver `docs/API.md` §6/§11/§4.1.
-- **Ciclo B — `examples/valoraciones/` rehecho 100% por CLI (AS-BUILT 2026-06-17, ADR
-  [0030](docs/decisiones/0030-ecuacion-declarativa-corpus-ejemplo.md) §Ciclo B):** materializa el
-  principio **CLI-puro** del PO. `build_corpus.py` **eliminado**; el ejemplo se arma y reproduce
-  **por CLI** (`seed --spec equation.yaml` `max_results 80` → `curate --from-csv curacion.csv` 10
-  `accepted` → `enrich --max-citing 25` → `snapshot`). Corpus = **~80 filas, 10 `accepted`
-  enriquecidas, co-citación presente** (rala) — antes 137 filas / co-citación vacía (9b). Nuevo
-  artefacto congelado **`curacion.csv`** (receta determinista de curación). Gate R2 ajustado (piso
-  `n>=50`, `test_cocitacion_con_datos` con 5 redes). **La procedencia de un ejemplo deja de ser un
-  script y pasa a ser la receta CLI del README + `equation.yaml` + `curacion.csv`** (supersede la
-  convención de 9b). **598 tests por defecto** (los 2 `network` quedan fuera del gate). Ver
-  `docs/API.md` §2.1.
-- **Ciclo 10 — `seed --from-bib` + filtro de año real (AS-BUILT 2026-06-17, ADR
-  [0030](docs/decisiones/0030-ecuacion-declarativa-corpus-ejemplo.md) §Ciclo 10, cierra #50):**
-  `b2g seed` pasa a **3 modos** mutuamente excluyentes (`--equation` / `--spec` / **`--from-bib
-  <archivo.bib>`**, este último sin red vía `BibtexSource.load`; `SEEDED`/reseed; exit 3 si falta
-  `bibtexparser`; combinar `--from-bib` con flags OpenAlex → exit 1). `min_year`/`max_year`
-  **ahora filtran de verdad** contra OpenAlex (`from_publication_date`/`to_publication_date`;
-  flags `--min-year`/`--max-year` en `--equation` + campos del YAML en `--spec`). Nuevo ejemplo
-  **`examples/bibtex/`** (`sample.bib` + README CLI-puro). **594 tests verdes.** Ver `docs/API.md` §2.
-- **Ciclo 9a — ecuación declarativa + `restore`** (AS-BUILT 2026-06-17, ADR
-  [0030](docs/decisiones/0030-ecuacion-declarativa-corpus-ejemplo.md)): **(1)** `b2g seed` tenía
-  entonces **2 modos** (`--equation` / **`--spec equation.yaml`**) — `EquationSpec` + `load_equation_spec`
-  (`sources/equation.py`, Pydantic `extra="forbid"`; `min_year`/`max_year` aún no filtraban en 9a;
-  **filtran desde el Ciclo 10**, arriba). **(2)** Nuevo **17° subcomando `b2g restore --from-corpus
-  <parquet>`** (`cli/commands/restore.py`): rehidrata un corpus **ya curado sin red** (inverso de
-  `snapshot`; `CORPUS_SCHEMA` → `Corpus.from_arrow` → merge+persist), preserva la curación y
-  transiciona a **`FILTERED`** (reusa la transición permisiva `filter`, ADR 0016). **No** hay
-  `seed --from-corpus` (es `restore`); `seed --from-bib` estaba diferido en 9a y **se construyó en el
-  Ciclo 10** (arriba). Ver `docs/API.md` §2 + §convenciones CLI.
-- **Ciclo 9b — corpus de ejemplo + gate R2 · #33 CERRADO** (AS-BUILT 2026-06-17, ADR
-  [0030](docs/decisiones/0030-ecuacion-declarativa-corpus-ejemplo.md)): se construye la convención
-  **`examples/`** (corpus curado congelado por carpeta: `corpus.parquet` + `equation.yaml` de
-  procedencia + `README.md` + script determinista de regeneración; ver `docs/API.md` §2.1) y su primer
-  ejemplo, **`examples/valoraciones/`** (137 filas: 7 `accepted`, 130 `candidate`, 107 seeds; corpus
-  real del PO reducido determinísticamente, CC0/OpenAlex). Excepción acotada al `.gitignore` (`!examples/`
-  + regla defensiva `examples/**/*.duckdb`). El **gate R2** (`tests/unit/test_example_r2_gate.py`,
-  7 tests) corre `restore --from-corpus` → `build` → `networks` **sin red** sobre el corpus real y
-  asserta `corpus_hash` estable + composición de comunidades Louvain estable entre corridas (cierra el
-  agujero R2 de la [Nota 09](docs/Notas/09-sesion-qa-prueba-ecologia-valoraciones.md)). Con esto **#33
-  queda cerrado** (caso real reproducible sin red). Ver `docs/API.md` §2.1.
-- **Hito 8 COMPLETO** (Ciclos 8a + 8b, ADR
-  [0025](docs/decisiones/0025-enricher-cocitacion-openalex.md)): el `OpenAlexEnricher` (opt-in,
-  núcleo) hace 2 pasadas — **refs→DOI** (8a) **+ co-citación end-to-end** (8b): pobla `cited_by_id`
-  trayendo los citantes de las semillas aceptadas vía `OpenAlexSource.fetch_citing_batch` (batcheo OR
-  ≤50 con presupuesto por semilla) y los une (idempotente, sin crecer el corpus). `b2g enrich` con
-  `--max-citing` (tope por semilla); `Networks.quick` → 4 o 5 redes según haya `cited_by_id`.
-- **Forward chaining materializa metadata REAL** (#78, 2026-06-17, AS-BUILT CERRADO): el forward del
-  `Forager` (`b2g chain`) **ya no persiste placeholders `[candidate:W...]`** — materializa filas reales
-  (título/año/autores). Causa raíz: `fetch_citing_batch` traía la metadata completa (`_FIELDS`) y la
-  descartaba; el fix A1 (cero red extra) la conserva vía el método nuevo
-  **`OpenAlexSource.fetch_citing_batch_with_works(ids, *, max_per_paper) -> (attribution, works_map)`**
-  (`fetch_citing_batch` queda intacto, thin wrapper). `_build_forward_candidate_row` eliminado; `_work_to_row`
-  ganó `chaining_hop`/`source_tag` (defaults backward-compat). **Asimetría deliberada** con el backward
-  (#54): el backward observa sin materializar, el forward materializa (citantes pocos, acotados, se curan,
-  metadata ya en la request). Con #78, el materializador on-demand #71 queda **solo para backward**.
-  **645 tests verdes**, verifier PASA. Ver `docs/API.md` §2 (`fetch_citing_batch_with_works`)/§5 y ADR
-  [0020](docs/decisiones/0020-metodo-forrajeo-scent-filtros-reject.md) §AS-BUILT #78.
-- **Backward chaining sin placeholders** (#54, 2026-06-17): el backward del `Forager`
-  (`b2g chain`) **ya no persiste filas-fantasma `[candidate:W...]` en el corpus** (revierte el
-  comportamiento de Hito 5 — la promesa de "no contaminan" era **falsa**: los stubs llegaron a ser
-  ~la mitad del corpus y entraban al `corpus_hash`; Notas 09/12). Los IDs observados salen por
-  `RankedCandidates.observed_refs` y `b2g chain` los persiste en la tabla append-only hermana
-  **`referenced_but_not_fetched`** (`backends/base.py` Protocol + `DuckDBBackend`/`InMemoryBackend`:
-  `add_referenced_refs`/`referenced_refs_count`/`referenced_refs`), **fuera del `corpus_hash`** (arregla
-  la contaminación previa). `b2g status` suma `referenced_not_fetched`; `b2g chain` suma
-  `observed_refs_count`. **El forward arrastraba el MISMO footgun**, **cerrado en #78** (arriba). Ver
-  `docs/API.md` §5/§4 y ADR [0020](docs/decisiones/0020-metodo-forrajeo-scent-filtros-reject.md)
-  §AS-BUILT #54.
-- **Forward chaining del `Forager` batcheado** (#21, 2026-06-16): el forward del `Forager`
-  (`b2g chain`, incl. `chain --since` —ex `monitor`, #158) **ya no es N+1** — reusa `OpenAlexSource.fetch_citing_batch` (batcheo OR
-  + cap por semilla `max_citing_per_paper`/`--max-citing`, default 50) con preview sin red. **Opera
-  sobre `is_seed=True`** (todas las semillas, **sin** filtrar `curation_status`): el chaining precede a
-  la curación; la restricción a `accepted` es del **Enricher** (Hito 8b), no del Forager. Ver
-  `docs/API.md` §5 y ADR [0020](docs/decisiones/0020-metodo-forrajeo-scent-filtros-reject.md) AS-BUILT #21.
-- **Labels legibles en las redes** (#25, 2026-06-16): las redes ahora salen con `label` legible
-  (más `year`/`is_seed`/`curation_status`/`degree_centrality`/`community`) vía la nueva **capa
-  frontera `decorate`** (`networks/decorate.py`), aplicada en `facade.py:_build_artifact`; `b2g
-  build`/`export` exportan grafos legibles en Gephi/VOSviewer. Los proyectores **siguen puros** (ADR
-  0014). Cierra el hueco de la Nota 09 B3 (redes con id crudo). Ver `docs/API.md` §7.1.
-- **Tanda de remediación R1–R5 COMPLETA** (v0.3, 2026-06-16). Tras el red-team del AS-BUILT
-  ([`docs/Notas/06-critica-as-built-v0.2.md`](docs/Notas/06-critica-as-built-v0.2.md)) el PO bloqueó
-  un **modelo nuevo** (ADR [0022](docs/decisiones/0022-producto-sin-ia-generativa.md)/
-  [0023](docs/decisiones/0023-capa-constants-modelos-schema.md) + enmiendas), ya construido:
-  **R1** — **capa base** `constants.py`/`schemas.py` única (con `ProvenanceEvent` en `schemas.py`,
-  no en un `models.py`); **R2** — **identidad ≠
-  procedencia** (el `corpus_hash` excluye timestamps, reloj en la frontera, Louvain seeded);
-  **R3** — **FSM cíclico de dominio** `cycle.py` (sale del backend) con `reseed`/ronda + curación
-  transversal en `status`; **R4** — **scent bibliométrico vía proyectores**, **el producto NO usa
-  IA generativa** (se eliminaron `foraging/explain.py`, `explain_candidate`, el extra `[llm]` y la
-  "máquina de tensiones"); **R5** — robustez (bulk-load, UTF-8 en la frontera, retry, footguns).
-  Ver `docs/ROADMAP/` (Hitos R1–R5). Tras la remediación se construyeron el **Hito 8** (Enricher
-  OpenAlex: refs→DOI + co-citación end-to-end) y el **Hito 7 ✅** (dedup fuzzy determinista
-  `rapidfuzz`: `deduplicate_authors`/`deduplicate_keywords`; ADR
-  [0026](docs/decisiones/0026-dedup-fuzzy-determinista.md) — **automático en la ingesta y `rapidfuzz`
-  al núcleo desde #88, ADR [0031](docs/decisiones/0031-preprocesamiento-automatico-en-ingesta.md)**),
-  el **Hito 9 ✅** (`NetworkSpec`
-  YAML) y el **Ciclo #33 ✅** (ecuación declarativa + `restore` + corpus de ejemplo, 9a+9b). El entorno
-  se levanta con `uv sync`.
-- **Fundación workspace COMPLETA** (ADR
-  [0029](docs/decisiones/0029-workspace-por-investigacion.md), AS-BUILT 2026-06-16; issues
-  [#32](https://github.com/complexluise/bib2graph/issues/32)/
-  [#38](https://github.com/complexluise/bib2graph/issues/38)/
-  [#39](https://github.com/complexluise/bib2graph/issues/39)): una investigación = un **workspace =
-  carpeta** (`workspace.json` + `library.duckdb` + `networks/`/`snapshots/`/`exports/`). Nuevo módulo
-  `src/bib2graph/workspace.py` (`Workspace`, `WorkspaceManifest`; el núcleo NO importa `duckdb`) +
-  **14° subcomando `b2g init`**. Se agregó **`--workspace`** (opcional) con **resolución ambiente**
-  (flag > env `B2G_WORKSPACE` > walk-up del cwd buscando `workspace.json`).
-  `b2g status` suma `workspace: {root, source}`; `b2g build` sella `networks/.corpus_hash`. **422
-  tests verdes**, 14 subcomandos. Flujo: `b2g init <name>` → trabajar **dentro** de la carpeta.
-  **Remanentes cerrados (#32, AS-BUILT 2026-06-17):** `b2g snapshot`/`b2g export` ya
-  resuelven por workspace (`--out-dir` pasó a override opcional → `<workspace>/snapshots|exports/`)
-  y `b2g status` suma `networks_cache_stale: bool` + `warnings`
-  accionable cuando el `networks/.corpus_hash` no coincide con el corpus vivo (**avisa, NO regenera**:
-  invalidación por hash, no build-system). `Workspace` ganó `read_networks_corpus_hash()` /
-  `is_networks_cache_stale()`. Con esto el modelo workspace queda **completo** (no quedan remanentes).
-  **BREAKING (#75, 2026-06-17):** la opción `--store` se **eliminó por completo** del CLI (pasarla da
-  el error estándar de Click `No such option`) y el **modo degenerado dejó de existir** — la carpeta
-  con `workspace.json` es la **única** unidad canónica; un `.duckdb` legacy se adopta con `b2g init .`.
-- **Curación a escala vía CSV** (#22 + #26, 2026-06-16): nuevo **15° subcomando `b2g curate`**
-  (`cli/commands/curate.py`) con dos modos mutuamente excluyentes — **`--dump`** escribe
-  `curacion.csv` (default `<workspace>/exports/`; `--out` override; `--all` para todo el corpus, default
-  solo candidatos) para revisión offline en Excel/Calc, y **`--from-csv`** aplica las decisiones en
-  lote (`accepted`→accept / `rejected`→reject / `undecided`→no-op), **idempotente** (reimportar = mismo
-  `corpus_hash`; `decided_at` inyectado en la frontera, R2) y con **validación accionable** + reporte de
-  **IDs huérfanos** (`not_found_count`, cierra el no-op silencioso). `note` advisory (round-trip,
-  ignorado al importar); `scent_score` best-effort, `cluster` diferido. **Curación transversal** (NO
-  transiciona el `CycleState`). Cierra el hueco de la
-  [Nota 09](docs/Notas/09-sesion-qa-prueba-ecologia-valoraciones.md) B4/B5/P1 (sin dump CSV ni reimport
-  en lote, la curación a escala no era viable). **476 tests verdes**, 15 subcomandos. Ver
-  `docs/API.md` §convenciones CLI.
-- **Ergonomía de `b2g seed` (#14 + #30, 2026-06-16):** **`--max-results INT`** propaga a
-  `OpenAlexSource(max_results=...)` (sin flag = default 200) para explorar con muestras chicas;
-  **`--exclude TEXT`** (repetible) son negaciones quirúrgicas que inyectan cada `AND NOT "<término>"`
-  **dentro** de la única expresión `title_and_abstract.search:((query) AND NOT "<término>")` (el campo
-  **no se repite**; la forma vieja con campo repetido devolvía 0 en OpenAlex, corregido AS-BUILT
-  2026-06-17, fix de #30 validado contra la API real vía test `@pytest.mark.network`) y se **reportan
-  en el `translation_report`** del `SeedResult` (query visible, ignorado con `--native`). Cierra el síntoma
-  B1 de la [Nota 09](docs/Notas/09-sesion-qa-prueba-ecologia-valoraciones.md). **476 tests verdes**.
-  Ver `docs/API.md` §2 + §convenciones CLI.
+- **Qué es hoy (0.16.0):** de una ecuación de búsqueda (o un `.bib`) a redes bibliométricas
+  reproducibles, desde Python **o** desde el CLI `b2g`, sobre una biblioteca viva en DuckDB dentro
+  de un **workspace** (carpeta con `workspace.json`, ADR 0029; `--store` y el modo `.duckdb` suelto
+  no existen, un `.duckdb` legacy se adopta con `b2g init .`).
+- **Superficie CLI (verificable con `b2g --help`):** verbos del ciclo `init`, `seed`, `chain`,
+  `build`, `export`, `status`, `validate` + grupos noun-verb `read {list,stats,show,top}`,
+  `curate {dump,apply,accept,reject,filter}`, `snapshot {create,restore}` + meta `skill add`
+  (ADR 0039/0046) y `schema` (contrato del envelope, ADR 0045). **No quedan aliases deprecados**:
+  los verbos sueltos (`accept`/`reject`/`filter`/`inspect`/`monitor`/`networks`/`enrich`/`restore`/
+  `resolve`) y `--corpus-scope` se retiraron en 0.11.0. Flags: `docs/API.md` §Convenciones CLI.
+- **Multiproveedor con carriles** (ADR [0042](docs/decisiones/0042-semantic-scholar-segundo-motor.md)/
+  [0053](docs/decisiones/0053-multiproveedor-seleccion-coexistencia-identidad.md)): `--source
+  {openalex,s2,doaj}` (default `openalex`; `b2g init --source` fija el de la investigación). Cada
+  proveedor escribe en **su carril** del mismo store; `build`/`export` operan sobre un carril.
+  `doaj` es solo siembra (sin citas). Proveedores y capacidades en `sources/registry.py`.
+- **Identidad y store** (ADR 0036/0053/[0054](docs/decisiones/0054-normalizador-unico-doi-migracion-v4.md)):
+  precedencia `doi:` > `src:` > `tt:` (clave título+año normalizada fuerte); **un solo
+  normalizador de DOI** (`constants.normalize_doi`); **store `schema_version` 4** con migración
+  automática al abrir un store `"1"`–`"3"` (BREAKING para stores viejos); un snapshot `< "4"` se
+  normaliza al leerlo.
+- **Equivalencias sin DOI entre carriles** (ADR
+  [0055](docs/decisiones/0055-equivalencias-papers-sin-doi-entre-carriles.md)): tabla lateral
+  derivada `paper_equivalences` (núcleo puro `equivalence.py`, evidencia título+año+primer autor);
+  la curación se propaga por clase de equivalencia; `read show` muestra los equivalentes.
+- **Scope `active`** (ADR [0056](docs/decisiones/0056-build-excluye-rechazados-scope-active.md)):
+  `build` y `read top` usan por default `--scope active` (todo el carril menos los rechazados);
+  `all` incluye rechazados, `accepted` = semillas + aceptados, `seeds` = cohorte de partida. El build
+  sella su scope y la staleness de `status` compara contra él.
+- **Errores de red tipados** (ADR 0045): el envelope de error suma `error.subcode` opcional
+  (`RATE_LIMITED`, `UPSTREAM_TIMEOUT`, `AUTH_OR_QUOTA`, `FORBIDDEN`); un 401/403 ya no se reporta como error de
+  conexión.
+- **Lazo de forrajeo:** `chain` (backward/forward/both, `--since`, origen acotado con
+  `--ids`/`--top`/`--scope`, `--budget`) materializa candidatos reales; la co-citación sale del
+  forward o de la pasada `cited_by` de `build` (ADR 0048). Normalize + dedup fuzzy corren
+  automáticos en la ingesta (ADR 0031); el thesaurus es `build --thesaurus`. Curación a escala por
+  CSV (`curate dump` → `exports/curacion.csv` → `curate apply`) o por selector
+  (`curate accept|reject --query/--year-gte/…`). Export de redes (GraphML/CSV) y del corpus (Arrow
+  con red tipada, BibTeX; ADR 0050/0052).
+- **GUI local fuera de la librería** (ADR [0040](docs/decisiones/0040-retiro-gui-local.md)): no
+  existen `b2g gui`, `api/`, `frontend/` ni el extra `[gui]`; la capa `service/` se conserva (la usa
+  el CLI).
+- **Historia:** los hitos, ciclos y remediaciones anteriores (Hitos 0–9, R1–R5, #33, #54, #78, #88…)
+  están cerrados; su registro vive en `CHANGELOG.md`, los ADR y `docs/ROADMAP/`, no acá.
 - Toda la información del producto, la arquitectura, los contratos y la secuencia de
   construcción está en `docs/`. **Leer `docs/ROADMAP/` antes de tocar nada**: cada hito declara
   qué historias del PRD §7 cumple, sus criterios de aceptación (DoD) y los tests TDD que se
@@ -264,8 +74,9 @@
   acumula entre corridas, con tablas de procedencia/curación. Es **núcleo**, no extra. El
   **snapshot** (`CorpusSnapshot`: parquet + `manifest.json`) es un **export sellado** derivable
   del estado vivo, no la persistencia en sí; `ParquetStore` es solo formato de export.
-- **OpenAlex es el backbone de datos** (ADR 0007): trae refs + citantes + afiliaciones per-autor.
-  BibTeX es `Source` secundaria. El enricher S2 ya **no es estructural**.
+- **OpenAlex es el proveedor por defecto** (ADR 0007): trae refs + citantes + afiliaciones
+  per-autor. Semantic Scholar (`s2`) y DOAJ (`doaj`) son proveedores alternativos con su propio
+  carril (ADR 0042/0053); BibTeX es `Source` secundaria (`seed --from-bib`).
 - **El CLI es la API para LLM/agentes** (Hito 6). Subprocess + JSON stdout, exit codes
   claros, sin estado entre invocaciones (el estado vive en DuckDB).
 
@@ -400,7 +211,8 @@ El proyecto se gestiona con **uv** (entorno + lockfile + versión de Python). **
 `pip install` ni edites `[project.dependencies]` a mano: uv mantiene `pyproject.toml` y
 `uv.lock` sincronizados. Comandos canónicos (siempre `uv run`, sin activar el venv):
 
-- **Setup dev completo:** `uv sync` (crea `.venv`, instala núcleo + dev-deps desde `uv.lock`)
+- **Setup dev completo:** `uv sync --all-extras` (crea `.venv`, instala núcleo + extras + dev-deps
+  desde `uv.lock`; es lo que necesita el gate local)
   y `uv run pre-commit install`.
 - **Con una capacidad opcional:** `uv sync --extra bibtex` (siembra BibTeX) — el **único extra poblado
   hoy**. Sin dev-deps: `uv sync --no-dev`. *(No hay extra `[gui]`: **se eliminó** al retirar la GUI
@@ -420,14 +232,17 @@ El proyecto se gestiona con **uv** (entorno + lockfile + versión de Python). **
 - **Lint:** `uv run ruff check .` y `uv run ruff format --check .` (así lo corre el CI; `exploracion/` excluido)
 - **Tipos:** `uv run mypy src`
 - **Todo en uno (gate de CI):** `uv run ruff check . && uv run ruff format --check . && uv run mypy src && uv run pytest`
+- **Gate local — prerequisitos:** sincronizá con **`uv sync --all-extras`** antes de gatear: sin el
+  extra `bibtex` fallan ~30 tests (los de `seed --from-bib`/`BibtexSource`). En **Windows**, si la
+  ruta del repo tiene caracteres no ASCII (p. ej. `Investigación`), `uv run mypy src` puede fallar
+  por el lanzador; usá **`uv run python -m mypy src`**.
 
 Regla de Hito 0: el **tooling LOCAL** —uv, linter (`ruff`), tipos (`mypy`), tests
-(`pytest`), hooks (`pre-commit`) y **commitizen** (linter de Conventional Commits +
-`cz bump --dry-run` para previsualizar el bump)— quedó configurado desde el día uno
+(`pytest`), hooks (`pre-commit`) y **commitizen** (linter de Conventional Commits)— quedó configurado desde el día uno
 (ADR 0006/0010). El mismo gate (`ruff` + `mypy` + `pytest`) corre **en CI** en cada push
 a `main`/`dev` y en cada PR (`.github/workflows/ci.yml`). La **automatización de releases
-(`release-please`) YA está conectada** (`.github/workflows/release-please.yml`); falta solo
-la publicación a PyPI (ver §Comandos de release). La versión de Python la fija
+(`release-please`) YA está conectada** (`.github/workflows/release-please.yml`), incluida la
+publicación a PyPI (ver §Comandos de release). La versión de Python la fija
 `.python-version` (3.12; `requires-python >=3.11`).
 
 ## Comandos de release
@@ -436,14 +251,18 @@ la publicación a PyPI (ver §Comandos de release). La versión de Python la fij
 `main` y, cuando llegan commits liberables (vía el merge `dev → main`), abre/actualiza
 **un** PR `chore(main): release X.Y.Z` con el `CHANGELOG.md` + bump de `pyproject.toml`;
 al mergearlo crea el tag `vX.Y.Z` y el **GitHub Release**. Pre-1.0: `feat`→minor,
-`fix`→patch, breaking→minor. **No publica a PyPI** (decisión del PO: solo GitHub Releases
-por ahora). `commitizen` **no** es el publicador: es (a) el linter de Conventional Commits
-(hook de `pre-commit`) y (b) preview del bump con `cz bump --dry-run`.
+`fix`→patch, breaking→minor. Cuando se crea el Release, el job `publish` de ese mismo
+workflow publica a **PyPI** vía Trusted Publishing (`publish-pypi.yml`, OIDC, sin tokens;
+también disparable a mano como fallback). `commitizen` **no** es el publicador: es el linter
+de Conventional Commits (hook `commit-msg` de `pre-commit`).
 
 - **Hacer un commit conventional:** `uv run cz commit` (interactivo, recomendado).
-- **Previsualizar qué versión saldría:** `uv run cz bump --dry-run` (solo preview, no publica).
+- **Previsualizar qué versión saldría:** no te fíes de `uv run cz bump --dry-run`: parte de
+  `[tool.commitizen].version` en `pyproject.toml`, que no sigue a release-please. La versión
+  la decide release-please.
 - **No bumpear/taggear a mano:** lo hace release-please al mergear su PR de release.
-- **Tags publicados en `origin`:** `v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.3.1` (GitHub Releases).
+- **Tags publicados:** uno `vX.Y.Z` por release (GitHub Releases); la lista viva es
+  `git tag -l` / la página de Releases, no este archivo.
 - **Caveat:** el PR de release **no dispara CI** (los commits del `GITHUB_TOKEN` no disparan
   workflows); se mergea con **bypass de admin** hasta que exista el secret `RELEASE_PLEASE_TOKEN`.
 
@@ -533,7 +352,8 @@ src/bib2graph/
                        # fallback LLM
   filters/             # filtros de inclusión/exclusión con conteo PRISMA (núcleo)
   enrichers/           # OpenAlexEnricher opt-in, NÚCLEO (Hito 8 ✅: refs→DOI 8a + co-citación 8b → pobla cited_by_id);
-                       # Enricher Protocol; S2 ([s2]) reservado para señal adicional, NO el Enricher (ADR 0025)
+                       # Enricher Protocol (S2 entra como Source/carril, no como Enricher: ADR 0042/0053)
+  equivalence.py       # equivalencias de papers sin DOI entre carriles → paper_equivalences (núcleo puro, ADR 0055)
   networks/            # Projector, Analyzer, NetworkSpec (resolution + extra="forbid"), load_specs (YAML, Hito 9),
                        # NetworkArtifact, Networks, cluster_table (#31)
   exporters/           # GraphML, CSV
@@ -556,15 +376,11 @@ src/bib2graph/
                        # Neo4jStore ([neo4j], post-V1)
   cli/                 # paquete de 3 capas (Click → run_<cmd>() núcleo → envelope/errores);
                        # _ingest.py = helper normalize_and_dedup (auto-preproc en la ingesta, ADR 0031);
-                       # cli/commands/ = superficie 0.10.0 (ADR 0037/0038/0039/0040): 10 verbos del ciclo + 3 grupos
-                       # noun-verb (read/curate/snapshot) + 1 comando meta (skill add —ADR 0039) + 9 aliases deprecados
-                       # (accept/reject/filter/inspect/monitor/networks/enrich/restore/resolve, retiro 0.11.0).
-                       # chain --since absorbe monitor →MONITORED (#158); enrich absorbido en chain (refs→DOI)
-                       # + build (co-citación) (#162); thesaurus retirado → build --thesaurus (#164);
-                       # _deprecation.py emite avisos a stderr + warnings[] (#165). init scaffold —ADR 0029;
-                       # build --spec absorbe networks —#159. El verbo gui SE RETIRÓ con la GUI local (ADR 0040, #190).
-                       # CLI = API
-                       # para LLM y agentes (Hito 6, ARCHITECTURE.md §6.3). No es un cli.py plano.
+                       # _scope.py = scopes active/all/accepted/seeds (ADR 0056); _options.py = --source/--json;
+                       # cli/commands/ = un módulo por verbo/grupo (ADR 0037/0038): init, seed, chain, build,
+                       # export, status, validate + grupos read/curate/snapshot + meta skill (ADR 0039/0046)
+                       # y schema (ADR 0045). Sin aliases deprecados (retirados en 0.11.0).
+                       # CLI = API para LLM y agentes (ARCHITECTURE.md §6.3). No es un cli.py plano.
   workspace.py         # Workspace (init/open/resolve; snapshots_dir/exports_dir/networks_dir;
                        # read_networks_corpus_hash/is_networks_cache_stale —staleness #32) +
                        # WorkspaceManifest (ADR 0029): la carpeta es la unidad de persistencia;
@@ -653,8 +469,8 @@ SPA vive en `git log` y en `docs/ROADMAP/05-gui.md` (deprecado).
 - Exit codes claros (ver §Manejo de errores).
 - Sin estado entre invocaciones: cada llamada es independiente. El agente orquesta
   orquestando subprocess.
-- Tool schemas JSON y/o servidor MCP son trabajo futuro (post-v0.3). El CLI ya
-  alcanza como frontera programática.
+- `b2g schema` describe el contrato del envelope (JSON-schema, exit codes, subcodes; ADR
+  0045). Un servidor MCP es trabajo futuro; el CLI ya alcanza como frontera programática.
 
 ### Publicar solo lo que existe
 
@@ -730,7 +546,7 @@ Detalle y tabla de ejemplos en [`VERSIONING.md`](VERSIONING.md).
 **Keep a Changelog**. El `CHANGELOG.md` lo **gestiona `release-please`** (ya conectado): su
 PR de release agrega la sección nueva desde los Conventional Commits que llegan a `main`. Las
 secciones por debajo de `[0.3.0]` son el historial previo a la conexión (mantenido a mano); de
-ahí en adelante las gestiona el bot. `cz bump --dry-run` sigue sirviendo como preview local.
+ahí en adelante las gestiona el bot.
 Plantilla en [`docs/RELEASE_TEMPLATE.md`](docs/RELEASE_TEMPLATE.md).
 
 ## Dónde mirar primero según la tarea
@@ -752,7 +568,8 @@ Plantilla en [`docs/RELEASE_TEMPLATE.md`](docs/RELEASE_TEMPLATE.md).
   correspondiente, `docs/Notas/01-lecciones-v0.md` (reglas 1, 3, 5, 6, 7).
 - CLI agente-native → `docs/API.md` §convenciones, `docs/ARCHITECTURE.md` §6.3,
   [ADR 0010](docs/decisiones/0010-agente-native-columna.md) (Hito 6).
-- Capa D / `NetworkSpec` → `docs/API.md` §10, se libera en v0.3+ (Hito 9).
+- Capa D / `NetworkSpec` (`build --spec`) → `docs/API.md` §10.
+- Proveedores / carriles / identidad → `docs/API.md` §2 y §4.0, ADR 0053/0054/0055.
 - Decisiones de dependencias / extras → `docs/decisiones/0005-...`.
 - Cambios al método bibliométrico (qué cuenta como co-citación, umbrales) →
   `docs/Notas/metodología.md`.

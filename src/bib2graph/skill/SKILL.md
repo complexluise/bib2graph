@@ -37,10 +37,13 @@ Antes de la entrevista, verificá que `b2g` sea la última publicada; las versio
 nuevas corrigen bugs y suman comandos que esta skill enseña.
 
 1. Versión instalada: `b2g --version` (anotala como `<v_antes>`).
-2. Última en PyPI, multiplataforma (sin `curl`/`jq`):
-   `uv run python -c "import json,urllib.request as u;print(json.load(u.urlopen('https://pypi.org/pypi/bib2graph/json',timeout=10))['info']['version'])"`
-3. Si PyPI es más nueva: `uv tool upgrade bib2graph`, re-verificá con
-   `b2g --version` y **avisá al usuario del salto** ("actualicé bib2graph
+2. Última en PyPI, multiplataforma (sin `curl`/`jq`; con `python` o `uv run python`):
+   `python -c "import json,urllib.request as u;print(json.load(u.urlopen('https://pypi.org/pypi/bib2graph/json',timeout=10))['info']['version'])"`
+3. Si PyPI es más nueva, actualizá **con el mismo instalador con que se instaló**.
+   Para saberlo: si `uv tool list` muestra `bib2graph`, fue con uv →
+   `uv tool upgrade bib2graph`; si no (o no hay `uv`), fue con pip →
+   `pip install -U bib2graph` (en el mismo entorno donde vive `b2g`). Re-verificá
+   con `b2g --version` y **avisá al usuario del salto** ("actualicé bib2graph
    `<v_antes>` → `<v_ahora>`").
 4. **Version-lock skill==cli:** esta skill viaja dentro del wheel y solo coincide
    con el CLI de su misma versión. Tras actualizar, **reinstalá la skill** con
@@ -70,7 +73,7 @@ Según la respuesta 1, ramificá:
 | Tarea/ensayo rápido | **One-shot.** Una pasada amplia; mostrar el mapa al final. |
 | Mapear un campo | **One-shot amplio** (`chain --depth 1`, `read top`). |
 | Revisión sistemática | **Profundizar:** lazo seed→chain→curate→build→read + `snapshot`. |
-| Monitoreo | One-shot ahora; más adelante `chain --since` (fuera de v1). |
+| Monitoreo | One-shot ahora; más adelante `chain --since 6m` (solo citantes nuevos). |
 
 **Regla de decisión:** si pidió "ya / algo bueno" o la pregunta todavía es difusa
 → **one-shot**. Si pidió exhaustividad/precisión y el tema está acotado →
@@ -201,17 +204,32 @@ Link prellenado (solo si el cuerpo entra en la URL; si queda muy largo, usá el
 bloque copy-paste de arriba):
 `https://github.com/complexluise/bib2graph/issues/new?title=feedback(skill):%20<...>&labels=enhancement&body=<cuerpo-url-encoded>`
 
-## Referencia de comandos (v1)
+## Referencia de comandos
 
-- `seed` — `--equation` · `--from-bib` · `--exclude` · `--min-year/--max-year` ·
-  `--max-results` · `--resolve` · `--source`
-- `init` — `--source {openalex,s2,doaj}` (proveedor por defecto de la investigación)
-- `chain` — `--depth` · `--direction backward|forward` · `--max-candidates` ·
-  `--preview` · `--source`
-- `curate {dump,apply,accept,reject,filter}` — `--ids` · `--language` ·
-  `--min-citations` · `--type` · `--year-gte/--year-lte` · `--scope` · `--source`
-- `build` — `--spec` · `--scope` · `--min-weight` · `--source`
-- `read {list,stats,show,top}` — `--source`
-- `status` · `validate` · `export` · `snapshot create` — `--source`
+`--source {openalex,s2,doaj}` (carril de la invocación) y `--json` valen en todos
+los verbos de trabajo: `seed`, `chain`, `curate`, `build`, `read`, `export`,
+`snapshot create`, `status`, `validate`.
+
+- `init` — `--name` · `--source` (fija el proveedor por defecto de la investigación)
+- `seed` — `--equation` | `--spec equation.yaml` | `--from-bib` · `--preview`
+  (muestra la query sin fetchear) · `--exclude` · `--min-year/--max-year` ·
+  `--max-results` · `--native` · `--resolve` (con `--from-bib`)
+- `chain` — `--direction backward|forward|both` (default `both`) · `--depth` ·
+  `--max-candidates` · `--max-citing` · `--preview` · `--since 90d|6m|1y|AAAA-MM-DD`
+  · origen acotado (excluyentes): `--ids` | `--top N` |
+  `--scope active|all|accepted|seeds` · `--budget N` (tope de llamadas HTTP)
+- `curate dump` (`--scope candidates|seeds|all`, `--out`; escribe
+  `exports/curacion.csv`) · `curate apply <csv>` · `curate accept|reject`
+  (`--ids`, `--query`, `--year-gte/--year-lte`, `--language`, `--type`,
+  `--min-citations`) · `curate filter` (los mismos filtros, sin `--ids`/`--query`)
+- `build` — `--scope active|all|accepted|seeds` (default `active`) · `--spec` ·
+  `--min-weight` · `--max-citing` · `--thesaurus` · `--out-dir`
+- `read list` (`--query`, `--status`, `--seeds|--candidates`, `--year`) ·
+  `read stats --group-by` · `read show --id` · `read top` (`--top N`, `--kind`,
+  `--scope`, default `active`)
+- `export` — `--format graphml|csv|arrow|bibtex` · `--scope` · `--network-type` ·
+  `--no-network` · `--out-dir`
+- `snapshot create` · `snapshot restore --from-corpus` · `status` · `validate` ·
+  `schema` · `skill add`
 
 Para cualquier flag, `b2g <verbo> --help` es la fuente autoritativa.
