@@ -85,8 +85,10 @@ _ENVELOPE_JSON_SCHEMA: dict[str, Any] = {
                 "null si ok=true. Si ok=false: {code, message, subcode?}. "
                 "'subcode' es OPCIONAL y aditivo (ADR 0045 #258): solo se "
                 "puebla cuando code='NETWORK_ERROR' (exit 4), con "
-                "'RATE_LIMITED' (HTTP 429, transitorio) o 'UPSTREAM_TIMEOUT' "
-                "(HTTP 504/timeout, no reintentable sin cambiar la petición)."
+                "'RATE_LIMITED' (HTTP 429, transitorio), 'UPSTREAM_TIMEOUT' "
+                "(HTTP 504/timeout, no reintentable sin cambiar la petición), "
+                "'AUTH_OR_QUOTA' (HTTP 401: key ausente/inválida o cuota) o "
+                "'FORBIDDEN' (HTTP 403: allowlist/proxy/firewall o key)."
             ),
             "properties": {
                 "code": {
@@ -99,7 +101,13 @@ _ENVELOPE_JSON_SCHEMA: dict[str, Any] = {
                 },
                 "subcode": {
                     "type": ["string", "null"],
-                    "enum": ["RATE_LIMITED", "UPSTREAM_TIMEOUT", None],
+                    "enum": [
+                        "RATE_LIMITED",
+                        "UPSTREAM_TIMEOUT",
+                        "AUTH_OR_QUOTA",
+                        "FORBIDDEN",
+                        None,
+                    ],
                     "description": (
                         "Aditivo y opcional (ADR 0045 #258); solo presente "
                         "para code='NETWORK_ERROR'."
@@ -139,8 +147,9 @@ _EXIT_CODES: list[dict[str, Any]] = [
         "name": "NETWORK_ERROR",
         "meaning": (
             "Error de red (httpx.HTTPError / timeout). Puede traer "
-            "error.subcode='RATE_LIMITED' (HTTP 429) o "
-            "'UPSTREAM_TIMEOUT' (HTTP 504/timeout) — ADR 0045 #258."
+            "error.subcode='RATE_LIMITED' (HTTP 429), "
+            "'UPSTREAM_TIMEOUT' (HTTP 504/timeout), 'AUTH_OR_QUOTA' (HTTP 401) "
+            "o 'FORBIDDEN' (HTTP 403) — ADR 0045 #258."
         ),
     },
     {

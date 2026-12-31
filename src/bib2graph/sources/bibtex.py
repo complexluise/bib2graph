@@ -30,7 +30,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from bib2graph.constants import DEFAULT_PROVIDER, Col, CurationStatus, Provider
+from bib2graph.constants import (
+    DEFAULT_PROVIDER,
+    Col,
+    CurationStatus,
+    Provider,
+    normalize_doi,
+)
 from bib2graph.corpus import Corpus, _rows_with_ids
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent
 
@@ -106,15 +112,7 @@ def _entry_to_row(
         except ValueError:
             year = None
 
-    raw_doi = str(entry.get("doi") or "")
-    doi: str | None = None
-    if raw_doi:
-        d = raw_doi.strip()
-        for prefix in ("https://doi.org/", "http://doi.org/"):
-            if d.startswith(prefix):
-                d = d[len(prefix) :]
-                break
-        doi = d.lower() or None
+    doi = normalize_doi(str(entry.get("doi") or ""))
 
     provenance_event = ProvenanceEvent(
         action="seeded",
@@ -184,6 +182,9 @@ class BibtexSource:
                 ``ValueError``.
         """
         self._provider: Provider = Provider(provider)
+        # Entradas del último ``load()`` descartadas por no tener título (H5):
+        # lectura estructurada para la frontera CLI (además del UserWarning).
+        self.skipped_entries: int = 0
 
     def seed(self, query: str) -> SeedResult:
         """No implementado: BibTeX no siembra por ecuación.
@@ -264,6 +265,7 @@ class BibtexSource:
                 continue
             rows.append(row)
 
+        self.skipped_entries = skipped_no_title
         if skipped_no_title > 0:
             warnings.warn(
                 f"{skipped_no_title} entrada(s) del archivo BibTeX '{path}' se omitieron "

@@ -393,8 +393,9 @@ def test_oneshot_readiness_cycle(
     assert maturity["curated"] is False, (
         "Sin curación previa, maturity.curated debe ser False"
     )
-    assert maturity["scope"] == "all", (
-        f"maturity.scope debe ser 'all'; got {maturity['scope']!r}"
+    # Default de build desde 0.16.0 (ADR 0056, #360): ``active`` = todo menos rejected.
+    assert maturity["scope"] == "active", (
+        f"maturity.scope debe ser 'active'; got {maturity['scope']!r}"
     )
     assert maturity["saturated"] is False, (
         "maturity.saturated es siempre False en el ciclo one-shot"

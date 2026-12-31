@@ -15,10 +15,10 @@ def map_scope(scope: str) -> str:
     espera ``seeds_only``.  Los demás valores son idénticos en ambos vocabs.
 
     Args:
-        scope: Valor del flag ``--scope`` (``all`` | ``accepted`` | ``seeds``).
+        scope: Valor del flag ``--scope`` (``active`` | ``all`` | ``accepted`` | ``seeds``).
 
     Returns:
-        Vocabulario interno: ``all`` | ``accepted`` | ``seeds_only``.
+        Vocabulario interno: ``active`` | ``all`` | ``accepted`` | ``seeds_only``.
     """
     if scope == "seeds":
         return "seeds_only"

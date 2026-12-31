@@ -23,6 +23,7 @@ Para cargar un corpus curado desde un parquet sin red, usá ``b2g snapshot resto
 from __future__ import annotations
 
 import json
+import warnings
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,79 @@ from bib2graph.cli._store import (
 )
 from bib2graph.constants import DEFAULT_PROVIDER, Provider
 from bib2graph.sources.registry import Capability, has, make_source, require
+
+
+def _net_new(total_before: int, total_after: int, fetched: int) -> int:
+    """Papers realmente nuevos: delta del corpus del carril, acotado a [0, fetched].
+
+    ``len(fetched)`` cuenta lo traído, incluidos los que ya estaban o colapsan
+    por dedup; el delta del total del carril es lo que de verdad entró (#359).
+    """
+    return max(0, min(fetched, total_after - total_before))
+
+
+def _split_counts(
+    existing_ids: set[str],
+    batch_ids: list[str],
+    total_before: int,
+    total_after: int,
+) -> tuple[int, int, int]:
+    """Parte lo traído en ``(added, existing, duplicated_in_batch)`` (H4, e2e 0.16).
+
+    Invariante: ``added + existing + duplicated_in_batch == len(batch_ids)``.
+
+    - ``added``: delta del total del carril (#359), acotado a lo traído.
+    - ``existing``: ids únicos del lote que ya estaban en el carril antes de sembrar.
+    - ``duplicated_in_batch``: el resto, es decir los colapsados por dedup
+      dentro del mismo lote.
+    """
+    fetched = len(batch_ids)
+    added = _net_new(total_before, total_after, fetched)
+    existing = min(len(set(batch_ids) & existing_ids), fetched - added)
+    return added, existing, fetched - added - existing
+
+
+def _count_untitled(corpus: Any) -> int:
+    """Cuenta registros ingestados sin título (vacío o nulo) (#337)."""
+    from bib2graph.constants import Col
+
+    return sum(1 for t in corpus.to_arrow().column(Col.TITLE).to_pylist() if not t)
+
+
+def _seed_warnings(data: dict[str, Any]) -> list[str]:
+    """Advertencias de ingesta (registros sin título)."""
+    out: list[str] = []
+    n = int(data.get("untitled", 0))
+    if n:
+        out.append(
+            f"{n} registros ingestados sin título; `b2g validate` los reporta "
+            "(rechazalos con `b2g curate reject` si no sirven)."
+        )
+    skipped = int(data.get("skipped_entries", 0))
+    if skipped:
+        out.append(
+            f"{skipped} entrada(s) del .bib se descartaron por no tener título "
+            "(no cuentan en papers_fetched); completá el campo `title` y re-sembrá."
+        )
+    out.extend(str(w) for w in data.get("load_warnings", []))
+    return out
+
+
+def _human_counts(data: dict[str, Any], suffix: str = "") -> None:
+    """Línea humana: nuevos vs ya existentes, más warnings."""
+    emit_human(
+        f"Sembrados {data['papers_added']} papers nuevos{suffix} "
+        f"({data['papers_existing']} ya existían"
+        + (
+            f", {data['papers_duplicated_in_batch']} duplicados en el lote"
+            if data.get("papers_duplicated_in_batch")
+            else ""
+        )
+        + f"; {data['papers_fetched']} traídos)."
+    )
+    for w in _seed_warnings(data):
+        emit_human(f"Advertencia: {w}")
+
 
 # Función núcleo: siembra desde OpenAlex (testeable, sin Click)
 
@@ -123,6 +197,8 @@ def run_seed(
     store = open_store(store_path, provider, workspace_provider or provider)
     try:
         existing = store.load()
+        total_before = len(existing)
+        existing_ids = set(existing.to_arrow().column("id").to_pylist())
 
         # R3 — reseed: si ya había un estado previo, es un re-sembrado.
         current_state = store.backend.loop_state()
@@ -170,8 +246,15 @@ def run_seed(
         ingest_at = datetime.now(UTC)
         merged = existing.merge(result.corpus)
         merged_deduped = normalize_and_dedup(merged, applied_at=ingest_at)
-        papers_added = len(result.corpus)
         total_papers = len(merged_deduped)
+        papers_fetched = len(result.corpus)
+        papers_added, papers_existing, papers_dup = _split_counts(
+            existing_ids,
+            result.corpus.to_arrow().column("id").to_pylist(),
+            total_before,
+            total_papers,
+        )
+        untitled = _count_untitled(result.corpus)
         # Capturá close() del backend CLONADO (merged._backend, no merged_deduped)
         # normalize_and_dedup devuelve un corpus con InMemoryBackend;
         # el clone DuckDB está en merged._backend (fix #93).
@@ -204,6 +287,10 @@ def run_seed(
         "executed_query": result.executed_query,
         "translation_report": result.translation_report,
         "papers_added": papers_added,
+        "papers_fetched": papers_fetched,
+        "papers_existing": papers_existing,
+        "papers_duplicated_in_batch": papers_dup,
+        "untitled": untitled,
         "total_papers": total_papers,
         "round": new_round,
         "reseeded": current_state is not None,
@@ -288,6 +375,8 @@ def run_seed_from_bib(
     resolve_data: dict[str, Any] | None = None
     try:
         existing = store.load()
+        total_before = len(existing)
+        existing_ids = set(existing.to_arrow().column("id").to_pylist())
 
         # R3 — reseed: misma lógica que run_seed.
         current_state = store.backend.loop_state()
@@ -301,7 +390,17 @@ def run_seed_from_bib(
 
         try:
             source = BibtexSource(provider=provider)
-            corpus = source.load(str(resolved_bib))
+            # H5: los avisos del parser (entradas descartadas, archivo vacío) se
+            # capturan y viajan al envelope; no salen crudos por stderr.
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                corpus = source.load(str(resolved_bib))
+            load_warnings = [
+                str(w.message)
+                for w in caught
+                if issubclass(w.category, UserWarning)
+                and "no tener título" not in str(w.message)  # ya va en skipped_entries
+            ]
         except ImportError as exc:
             raise DependencyError(
                 f"bibtexparser no está instalado: {exc}. "
@@ -316,8 +415,15 @@ def run_seed_from_bib(
         ingest_at = datetime.now(UTC)
         merged = existing.merge(corpus)
         merged_deduped = normalize_and_dedup(merged, applied_at=ingest_at)
-        papers_added = len(corpus)
         total_papers = len(merged_deduped)
+        papers_fetched = len(corpus)
+        papers_added, papers_existing, papers_dup = _split_counts(
+            existing_ids,
+            corpus.to_arrow().column("id").to_pylist(),
+            total_before,
+            total_papers,
+        )
+        untitled = _count_untitled(corpus)
         # Capturá close() del backend CLONADO (merged._backend, no merged_deduped)
         # antes de persistir.  normalize_and_dedup devuelve un corpus con
         # InMemoryBackend; el clone DuckDB está en merged._backend (fix #93).
@@ -355,6 +461,12 @@ def run_seed_from_bib(
 
     seed_result: dict[str, Any] = {
         "papers_added": papers_added,
+        "papers_fetched": papers_fetched,
+        "papers_existing": papers_existing,
+        "papers_duplicated_in_batch": papers_dup,
+        "untitled": untitled,
+        "skipped_entries": source.skipped_entries,
+        "load_warnings": load_warnings,
         "total_papers": total_papers,
         "round": new_round,
         "reseeded": current_state is not None,
@@ -462,7 +574,7 @@ def _preview_provider(ctx: click.Context, flag: str | None) -> tuple[Provider, A
     "equation",
     default=None,
     help=(
-        "Ecuación de búsqueda bibliográfica (modo OpenAlex directo). Los términos "
+        "Ecuación de búsqueda bibliográfica (se traduce al proveedor de --source). Los términos "
         "se combinan en AND dentro de title_and_abstract.search: agregar términos "
         "REDUCE los resultados. Usá --preview para ver la query sin gastar la "
         "llamada, o --exclude para AND NOT."
@@ -736,11 +848,11 @@ def seed_cmd(
                 ok=True,
                 data=data,
                 exit_code=0,
-                warnings=ws_warnings or None,
+                warnings=(_seed_warnings(data) + ws_warnings) or None,
             )
             emit(envelope)
         else:
-            emit_human(f"Sembrados {data['papers_added']} papers nuevos desde BibTeX.")
+            _human_counts(data, " desde BibTeX")
             emit_human(f"Total en corpus: {data['total_papers']}")
             if do_resolve and "resolve" in data:
                 r = data["resolve"]
@@ -778,11 +890,13 @@ def seed_cmd(
                 ok=True,
                 data=data,
                 exit_code=0,
-                warnings=list(data.get("translation_report", [])) + ws_warnings,
+                warnings=list(data.get("translation_report", []))
+                + _seed_warnings(data)
+                + ws_warnings,
             )
             emit(envelope)
         else:
-            emit_human(f"Sembrados {data['papers_added']} papers nuevos.")
+            _human_counts(data)
             emit_human(f"Query ejecutada: {data['executed_query']}")
             if data.get("translation_report"):
                 emit_human("Advertencias de traducción:")
@@ -812,11 +926,13 @@ def seed_cmd(
             ok=True,
             data=data,
             exit_code=0,
-            warnings=list(data.get("translation_report", [])) + ws_warnings,
+            warnings=list(data.get("translation_report", []))
+            + _seed_warnings(data)
+            + ws_warnings,
         )
         emit(envelope)
     else:
-        emit_human(f"Sembrados {data['papers_added']} papers nuevos.")
+        _human_counts(data)
         emit_human(f"Query ejecutada: {data['executed_query']}")
         if data.get("translation_report"):
             emit_human("Advertencias de traducción:")

@@ -294,3 +294,33 @@ materializa el corte.
 `skill` + `schema`** (meta). Invariantes intactos: envelope `schema="1"`, exit codes 0–5 y la forma del
 FSM no cambian. AS-BUILT del contrato en [`../API.md`](../API.md) §Convenciones del CLI y §Formas
 canónicas de los verbos retirados.
+
+> **Nota append-only (2026-12-30) — default de `build --scope` (ADR [0056](0056-build-excluye-rechazados-scope-active.md), #360).**
+> P2 queda reemplazado: el default de `build --scope` pasa a **`active`** (todo menos los `rejected`)
+> en 0.16.0; `all` sigue disponible como inclusión explícita. El one-shot sin curar no cambia (sin
+> rechazados, `active` = `all`).
+
+> **Enmienda append-only (2026-12-30) — `chain` consistente ante fallos y refs→DOI incremental (N1/N2, e2e 0.16.0).**
+> La pasada refs→DOI absorbida en `chain` (#162) tenía dos defectos:
+> 1. **No era consistente.** `Corpus.merge` escribe en el mismo `.duckdb` (backend clonado) *antes* de
+>    la pasada; si esta fallaba por red, `chain` salía exit 4 con el carril ya crecido y `loop_state`
+>    en `SEEDED`, y el reintento daba `new_candidates: 0`. **Decisión:** igual que `build` con
+>    `cited_by` (#386), un fallo de red (`NetworkError`/`httpx.HTTPError`) en la pasada **degrada**:
+>    se persisten los papers forrajeados, `loop_state` pasa a `FORAGED`, exit 0, `warnings` accionable y
+>    `enrichment = {"refs_doi_failed": true}`. Los conteos reflejan lo que entró. Un fallo *durante* el
+>    forrajeo (antes de fusionar) sigue siendo error, y el upsert del merge y el reemplazo
+>    (`overwrite_corpus`) corren ahora en **una transacción DuckDB**: no quedan filas sueltas.
+> 2. **No era incremental.** Re-resolvía todas las referencias en cada `chain` (agotaba la cuota sin
+>    key). **Decisión:** el mapeo ya está persistido en `references_doi` (alineado a `references_id`);
+>    una fila con `references_doi` no nulo se considera procesada (un `null` interno = "sin DOI",
+>    ya intentado). Solo se piden las refs de filas aún no procesadas.
+>    `enrichment` suma `refs_requested`, `refs_reused`, `refs_requests` y `refs_pending`.
+> 3. **`--budget` cuenta también estas requests** (un request por lote de 100 ids) y `budget_used` las
+>    incluye (sin `--budget` solo se cuentan). Si el tope se agota la pasada para limpia: las filas con
+>    refs sin intentar quedan intactas (se reintentan enteras en la próxima corrida), `budget_stopped=true`
+>    y warning.
+- **Orden de lotes por paper (e2e final de 0.16.0, F1):** la pasada refs→DOI arma los lotes recorriendo
+  los papers por `id` y sus refs, para completar papers enteros; los completos se persisten aunque
+  `--budget` corte, así que corridas sucesivas siempre reducen `refs_pending`. Limitación conocida: un
+  paper con más refs que las que cubre el budget de una corrida no se completa sin un caché del mapeo
+  parcial (cambio de esquema, diferido a 0.17.0).

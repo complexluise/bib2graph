@@ -147,7 +147,7 @@ def test_migracion_v2_a_v3_fusiona_cafe_y_remapea_external_ids(tmp_path: Path) -
     finally:
         store.close()
     assert _raw(path, "SELECT value FROM store_meta WHERE key='schema_version'") == [
-        ("3",)
+        ("4",)
     ]
     assert (
         _raw(
@@ -203,7 +203,7 @@ def test_snapshot_sella_schema_version_en_metadata_y_es_preferente(
     corpus.snapshot(tmp_path / "snap")
     parquet = tmp_path / "snap" / "corpus.parquet"
     meta = pq.read_schema(str(parquet)).metadata  # type: ignore[no-untyped-call]
-    assert meta[b"bib2graph.schema_version"] == b"3"
+    assert meta[b"bib2graph.schema_version"] == b"4"
     # La metadata gana sobre un manifest que dice "2": no se recalcula.
     accent = _old_tt("Café", 2020)
     t = pa.Table.from_pylist(
@@ -332,7 +332,9 @@ def test_migracion_cadena_v1_a_v3_en_una_apertura(tmp_path: Path) -> None:
     finally:
         store.close()
     assert _raw(path, "SELECT provider FROM corpus") == [("s2",)]
-    assert _raw(path, "SELECT value FROM store_meta") == [("3",)]
+    assert _raw(path, "SELECT value FROM store_meta WHERE key = 'schema_version'") == [
+        ("4",)
+    ]
 
 
 def test_migracion_v2_a_v3_es_transaccional(
@@ -351,7 +353,9 @@ def test_migracion_v2_a_v3_es_transaccional(
             DuckDBBackend(path=path)
     # ROLLBACK: sigue v2 con el id viejo y sin tablas temporales a medias.
     assert _raw(path, "SELECT id FROM corpus") == [(accent,)]
-    assert _raw(path, "SELECT value FROM store_meta") == [("2",)]
+    assert _raw(path, "SELECT value FROM store_meta WHERE key = 'schema_version'") == [
+        ("2",)
+    ]
     assert (
         _raw(
             path,
@@ -361,7 +365,9 @@ def test_migracion_v2_a_v3_es_transaccional(
     )
     # Reintentable.
     DuckDBStore(path, provider=OA).close()
-    assert _raw(path, "SELECT value FROM store_meta") == [("3",)]
+    assert _raw(path, "SELECT value FROM store_meta WHERE key = 'schema_version'") == [
+        ("4",)
+    ]
 
 
 def test_migracion_10k_filas_con_10pct_tt_es_set_based(tmp_path: Path) -> None:

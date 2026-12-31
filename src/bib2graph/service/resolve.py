@@ -28,22 +28,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from bib2graph.constants import DEFAULT_PROVIDER, Col, Provider
-from bib2graph.service.errors import NetworkError, StoreError
-
-# Helper de normalización DOI (espeja el de openalex.py, función pura)
-
-
-def _normalize_doi(raw: str | None) -> str | None:
-    """Quita el prefijo URL del DOI y lo devuelve en minúsculas."""
-    if not raw:
-        return None
-    doi = raw
-    for prefix in ("https://doi.org/", "http://doi.org/"):
-        if doi.startswith(prefix):
-            doi = doi[len(prefix) :]
-            break
-    return doi.lower() or None
+from bib2graph.constants import DEFAULT_PROVIDER, Col, Provider, normalize_doi
+from bib2graph.service.errors import (
+    MSG_SERVER_DISCONNECTED,
+    MSG_UPSTREAM_TIMEOUT,
+    NetworkError,
+    StoreError,
+)
 
 
 def _open_writable(path: Path, provider: Provider | str = DEFAULT_PROVIDER) -> Any:
@@ -130,7 +121,7 @@ def _resolve_dois_on_store(
 
     dois_to_resolve: list[str] = []
     for row in needs_resolve:
-        doi_norm = _normalize_doi(row.get(Col.DOI))
+        doi_norm = normalize_doi(row.get(Col.DOI))
         if doi_norm:
             dois_to_resolve.append(doi_norm)
 
@@ -145,10 +136,24 @@ def _resolve_dois_on_store(
     source = OpenAlexSource(email=email, transport=transport)
     try:
         doi_to_source_id = source.fetch_dois_to_openalex_ids(dois_to_resolve)
+    except (
+        httpx.TimeoutException,
+        httpx.RemoteProtocolError,
+        httpx.ReadError,
+    ) as exc:
+        msg = (
+            MSG_UPSTREAM_TIMEOUT
+            if isinstance(exc, httpx.TimeoutException)
+            else MSG_SERVER_DISCONNECTED
+        )
+        raise NetworkError(
+            f"Resolución de DOIs contra OpenAlex: {msg}",
+            subcode="UPSTREAM_TIMEOUT",
+        ) from exc
     except httpx.HTTPError as exc:
         raise NetworkError(
             f"Error de red al resolver DOIs contra OpenAlex: {exc}. "
-            "Verificá la conexión o reintentá más tarde."
+            "Reintentá más tarde."
         ) from exc
 
     if not doi_to_source_id:
@@ -167,7 +172,7 @@ def _resolve_dois_on_store(
         doi = row.get(Col.DOI)
         if not doi:
             continue
-        doi_norm = _normalize_doi(doi)
+        doi_norm = normalize_doi(doi)
         if doi_norm and doi_norm in doi_to_source_id:
             row[Col.SOURCE_ID] = doi_to_source_id[doi_norm]
             resolved_ids.append(row[Col.ID])

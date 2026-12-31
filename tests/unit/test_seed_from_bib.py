@@ -242,7 +242,18 @@ def test_run_seed_from_bib_devuelve_claves_esperadas(tmp_path: Path) -> None:
 
     data = run_seed_from_bib(store_path, bib_file)
 
-    assert set(data.keys()) == {"papers_added", "total_papers", "round", "reseeded"}
+    assert set(data.keys()) == {
+        "papers_added",
+        "papers_fetched",
+        "papers_existing",
+        "papers_duplicated_in_batch",
+        "untitled",
+        "skipped_entries",
+        "load_warnings",
+        "total_papers",
+        "round",
+        "reseeded",
+    }
     # No deben estar las claves de OpenAlex
     assert "executed_query" not in data
     assert "translation_report" not in data
@@ -275,9 +286,10 @@ def test_run_seed_from_bib_entry_sin_titulo_se_omite(tmp_path: Path) -> None:
     store_path = tmp_path / "test.duckdb"
     bib_file = _make_bib_file(tmp_path, BIB_SIN_TITULO)
 
-    # Contrato R5: avisar (UserWarning), no fallar en silencio.
-    with pytest.warns(UserWarning):
-        data = run_seed_from_bib(store_path, bib_file)
+    # Contrato R5 + H5: avisar de forma estructurada (skipped_entries), sin
+    # UserWarning crudo por stderr; no fallar en silencio.
+    data = run_seed_from_bib(store_path, bib_file)
+    assert data["skipped_entries"] >= 1
 
     # La entrada sin título debe omitirse → 0 papers
     assert data["papers_added"] == 0

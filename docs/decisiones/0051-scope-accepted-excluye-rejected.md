@@ -114,3 +114,9 @@ no-exclusión es **decidida acá**, no pendiente. Si en el futuro apareciera una
   pensado para curación no reflejaría la curación.
 - **Alinear también `seeds_only`** (excluir rejected ahí). Descartada: `seeds_only` es estructural
   ("qué entró"), no de curación; excluir rechazados borraría el numerador PRISMA. Ver §Alcance.
+
+> **Nota append-only (2026-12-30) — scope `active` (ADR [0056](0056-build-excluye-rechazados-scope-active.md), #360).**
+> Se suma el scope `active` = `curation_status != 'rejected'` como **default de `build`/`read top`**.
+> No contradice el descarte de la alternativa (b) de este ADR: aquel argumento era que `accepted`
+> seguía incluyendo rechazados, y eso lo resolvió la opción (a). `active` responde otra pregunta (el
+> default de la red) que ni `all` ni `accepted` describen. `accepted` y `seeds_only` no cambian.

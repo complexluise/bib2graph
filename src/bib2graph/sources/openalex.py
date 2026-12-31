@@ -26,17 +26,23 @@ import json
 import os
 import re
 import time
+import warnings
 from datetime import UTC, date, datetime
 from typing import Any
 
 import httpx
 import pyarrow as pa
 
-from bib2graph.constants import Col, CurationStatus, Provider
+from bib2graph.constants import Col, CurationStatus, Provider, normalize_doi
 from bib2graph.corpus import Corpus, EquationRef, _rows_with_ids
 from bib2graph.foraging.base import CallBudget
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent
 from bib2graph.service.errors import NetworkError
+from bib2graph.sources._http import (
+    HTTP_TIMEOUT,
+    TRANSIENT_ERRORS,
+    timeout_network_error,
+)
 
 from .base import SeedResult
 
@@ -83,40 +89,94 @@ _RETRY_BACKOFF_BASE: float = 1.0  # segundos; duplica por cada intento
 # quemar más cuota.  Se arma con ``_build_rate_limit_message`` para poder
 # incluir el ``Retry-After`` de la respuesta cuando está disponible.
 _MSG_RATE_LIMIT_429 = (
-    "OpenAlex respondió 429 (Too Many Requests): rate-limit / cuota del pool"
-    " anónimo agotada. Remedio primario — declarar tu email mueve la"
-    " petición al polite pool, que tiene un límite más generoso. En el CLI:"
-    " b2g seed --email tu@email.com … En código:"
-    " OpenAlexSource(email='tu@email.com'). Opcional: una api_key mejora el"
-    " límite aún más (variable de entorno OPENALEX_API_KEY). Ver ADR 0012."
-    " Si el límite persiste, esperá el reset de cuota (evitá reintentos en"
-    " loop) o reducí el alcance del forrajeo (--top/--ids acotan cuántos"
-    " papers se piden; ver #309)."
+    "OpenAlex respondió 429 (Too Many Requests): rate-limit / cuota agotada."
+    " Remedio principal: configurá OPENALEX_API_KEY (variable de entorno) con"
+    " una key válida, que da un cupo mucho mayor. El cupo diario gratuito se"
+    " renueva solo (esperá al reset; evitá reintentos en loop) o reducí el"
+    " alcance de la consulta (menos papers por pedido)."
 )
 
 
-def _build_rate_limit_message(retry_after: str | None) -> str:
-    """Arma el mensaje accionable de 429 agregando ``Retry-After`` si vino.
+def _build_rate_limit_message(retry_after: str | None, reset: str | None = None) -> str:
+    """Arma el mensaje accionable de 429 agregando ``Retry-After``/reset si vinieron.
 
     #306: nombra el error como rate-limit/cuota (nunca "conexión") y NO
-    aconseja reintentar sin más — si el upstream declaró un ``Retry-After``
-    (segundos o fecha HTTP), se lo menciona explícitamente para que el
-    remedio sea "esperá ese tiempo", no "reintentá ya".
+    aconseja reintentar sin más.  N4: el remedio principal es
+    ``OPENALEX_API_KEY`` (el polite pool/email no ayuda con el límite diario)
+    y no nombra ningún verbo del CLI (el 429 puede ocurrir en seed, chain...).
 
     Args:
         retry_after: Valor crudo del header ``Retry-After`` de la respuesta
             429, o ``None`` si no vino.
+        reset: Valor crudo del header ``X-RateLimit-Reset``, o ``None``.
 
     Returns:
         El mensaje de ``_MSG_RATE_LIMIT_429``, con una frase adicional sobre
-        el ``Retry-After`` cuando está disponible.
+        ``Retry-After``/``X-RateLimit-Reset`` cuando están disponibles.
     """
+    msg = _MSG_RATE_LIMIT_429
     if retry_after:
-        return (
-            f"{_MSG_RATE_LIMIT_429} OpenAlex indicó Retry-After: {retry_after}"
+        msg += (
+            f" OpenAlex indicó Retry-After: {retry_after}"
             " (esperá ese tiempo antes de volver a consultar)."
         )
-    return _MSG_RATE_LIMIT_429
+    if reset:
+        msg += f" X-RateLimit-Reset: {reset}."
+    return msg
+
+
+def _raise_auth_error(exc: httpx.HTTPStatusError) -> None:
+    """Traduce un 401/403 a ``NetworkError`` tipado (#356); otros status: no-op."""
+    from bib2graph.service.errors import (
+        auth_status_message,
+        response_detail,
+        subcode_for_status,
+    )
+
+    status = exc.response.status_code
+    # H2: el body de OpenAlex dice POR QUÉ (p. ej. "API key required for
+    # cursor paging" vs "API key not found"); se agrega al mensaje.
+    msg = auth_status_message(status, detail=response_detail(exc.response))
+    if msg is not None:
+        raise NetworkError(msg, subcode=subcode_for_status(status)) from exc
+
+
+# Paginación (H2, e2e 0.16): OpenAlex exige api key para paginar con ``cursor``
+# (401 "API key required for cursor paging" desde la 2.ª página).  Sin key se
+# pagina con ``page=N`` (paginación básica), limitada por OpenAlex a
+# ``page * per_page <= 10000`` (verificado: page=101&per_page=100 → 400).
+_BASIC_PAGING_MAX_RESULTS = 10_000
+_PAGE_SIZE = 100
+
+_MSG_BASIC_PAGING_LIMIT = (
+    "OpenAlex limita la paginación sin API key a {limit} resultados (page *"
+    " per_page <= 10000); se cortó con {got} resultados. Para traer más"
+    " configurá OPENALEX_API_KEY (paginación por cursor) o acotá la consulta"
+    " (--max-results más chico, filtros de año)."
+)
+
+
+def _raise_exhausted(last_exc: httpx.HTTPStatusError | httpx.TransportError) -> None:
+    """Traduce el último fallo retryable agotado a ``NetworkError`` tipado.
+
+    429 → ``RATE_LIMITED``; 504 o timeout (H7) → ``UPSTREAM_TIMEOUT``; otro
+    5xx se re-lanza crudo.  Nunca retorna.
+    """
+    if isinstance(last_exc, httpx.TransportError):
+        raise timeout_network_error("OpenAlex", last_exc) from last_exc
+    if last_exc.response.status_code == 429:
+        headers = last_exc.response.headers
+        raise NetworkError(
+            _build_rate_limit_message(
+                headers.get("Retry-After"), headers.get("X-RateLimit-Reset")
+            ),
+            subcode="RATE_LIMITED",
+        ) from last_exc
+    if last_exc.response.status_code == 504:
+        raise NetworkError(
+            _MSG_UPSTREAM_TIMEOUT_504, subcode="UPSTREAM_TIMEOUT"
+        ) from last_exc
+    raise last_exc
 
 
 # Mensaje accionable para 504 (ADR 0045 #258): no es reintentable sin cambiar
@@ -262,35 +322,6 @@ def _reconstruct_abstract(inv_index: dict[str, list[int]] | None) -> str | None:
     return " ".join(out).strip() or None
 
 
-def _normalize_doi(raw: str | None) -> str | None:
-    """Quita el prefijo URL del DOI y lo devuelve en minúsculas.
-
-    Args:
-        raw: DOI crudo (puede ser URL completa o None).
-
-    Returns:
-        DOI normalizado o ``None``.
-    """
-    if not raw:
-        return None
-    # Los DOI cargados a mano (editores de DOAJ, .bib) traen espacios y
-    # prefijos variados: se limpian todos, sin distinguir mayúsculas.
-    doi = raw.strip().lower()
-    for prefix in (
-        "https://doi.org/",
-        "http://doi.org/",
-        "https://dx.doi.org/",
-        "http://dx.doi.org/",
-        "doi.org/",
-        "dx.doi.org/",
-        "doi:",
-    ):
-        if doi.startswith(prefix):
-            doi = doi[len(prefix) :].strip()
-            break
-    return doi or None
-
-
 def _oa_id_short(url: str | None) -> str | None:
     """Extrae el ID corto de OpenAlex de una URL (p. ej. ``W12345``).
 
@@ -350,7 +381,7 @@ def _work_to_row(
         Dict con todas las columnas del schema canónico.
     """
     openalex_id = _oa_id_short(work.get("id"))
-    doi = _normalize_doi(work.get("doi"))
+    doi = normalize_doi(work.get("doi"))
 
     authorships: list[dict[str, Any]] = work.get("authorships") or []
     authors_raw: list[str] = []
@@ -506,12 +537,65 @@ class OpenAlexSource:
                 base_url=self._base_url,
                 headers=headers,
                 params=params,
+                timeout=HTTP_TIMEOUT,
             )
         return httpx.Client(
             base_url=self._base_url,
             headers=headers,
             params=params,
+            timeout=HTTP_TIMEOUT,
         )
+
+    # Paginación: cursor con key, page=N sin key (H2)
+
+    def _first_token(self) -> str:
+        """Token de la 1.ª página: ``"*"`` (cursor, con key) o ``"1"`` (page)."""
+        return "*" if self._api_key else "1"
+
+    def _paging_params(self, token: str) -> dict[str, str | int]:
+        """Parámetro de paginación para ``token`` según haya key o no."""
+        if self._api_key:
+            return {"cursor": token}
+        return {"page": int(token)}
+
+    def _page_size(self, remaining: int) -> int:
+        """Tamaño de página.  Sin key es FIJO (offset = (page-1)*per_page)."""
+        if self._api_key:
+            return min(_PAGE_SIZE, remaining)
+        return _PAGE_SIZE
+
+    def _next_token(
+        self,
+        token: str,
+        works: list[dict[str, Any]],
+        meta: dict[str, Any],
+        per_page: int,
+    ) -> str | None:
+        """Token de la página siguiente, o ``None`` si no hay más.
+
+        Con key: ``meta.next_cursor``.  Sin key: ``page + 1`` mientras la
+        página vino llena, no se haya alcanzado ``meta.count`` y no se exceda
+        el límite de paginación básica (en cuyo caso avisa y corta).
+        """
+        if self._api_key:
+            nxt: str | None = meta.get("next_cursor")
+            return nxt
+        page = int(token)
+        count = meta.get("count")
+        if not works or len(works) < per_page:
+            return None
+        if isinstance(count, int) and page * per_page >= count:
+            return None
+        if (page + 1) * per_page > _BASIC_PAGING_MAX_RESULTS:
+            warnings.warn(
+                _MSG_BASIC_PAGING_LIMIT.format(
+                    limit=_BASIC_PAGING_MAX_RESULTS, got=page * per_page
+                ),
+                UserWarning,
+                stacklevel=2,
+            )
+            return None
+        return str(page + 1)
 
     # Paginación con cursor
 
@@ -530,21 +614,21 @@ class OpenAlexSource:
             fecha ISO de fetch si no viene).
         """
         works: list[dict[str, Any]] = []
-        cursor = "*"
+        cursor = self._first_token()
         openalex_version: str | None = None
         fetched_at = datetime.now(UTC).isoformat()
 
         with self._client() as client:
             while len(works) < self._max_results:
                 remaining = self._max_results - len(works)
-                per_page = min(100, remaining)
+                per_page = self._page_size(remaining)
                 resp = client.get(
                     "/works",
                     params={
                         "filter": filter_str,
                         "select": _FIELDS,
                         "per_page": per_page,
-                        "cursor": cursor,
+                        **self._paging_params(cursor),
                     },
                 )
                 resp.raise_for_status()
@@ -560,7 +644,7 @@ class OpenAlexSource:
                 works.extend(page_works)
 
                 meta: dict[str, Any] = data.get("meta") or {}
-                next_cursor: str | None = meta.get("next_cursor")
+                next_cursor = self._next_token(cursor, page_works, meta, per_page)
                 if not next_cursor or not page_works:
                     break
                 cursor = next_cursor
@@ -698,29 +782,26 @@ class OpenAlexSource:
                 mensaje accionable y ``subcode`` tipado, ADR 0045 #258).
             httpx.HTTPStatusError: Si se agotan los reintentos con otro código retryable.
         """
-        last_exc: httpx.HTTPStatusError | None = None
+        last_exc: httpx.HTTPStatusError | httpx.TransportError | None = None
         for attempt in range(_RETRY_MAX_ATTEMPTS):
             try:
                 return self._fetch_all(filter_str)
+            except TRANSIENT_ERRORS as exc:
+                # H7: ReadTimeout/ConnectTimeout se reintenta como un 5xx.
+                last_exc = exc
+                time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code in _RETRY_STATUS_CODES:
                     last_exc = exc
                     wait = _RETRY_BACKOFF_BASE * (2**attempt)
                     time.sleep(wait)
                 else:
+                    _raise_auth_error(exc)
                     raise  # error no retryable: propagar inmediatamente
         # Se agotaron los reintentos
         assert last_exc is not None
-        if last_exc.response.status_code == 429:
-            retry_after = last_exc.response.headers.get("Retry-After")
-            raise NetworkError(
-                _build_rate_limit_message(retry_after), subcode="RATE_LIMITED"
-            ) from last_exc
-        if last_exc.response.status_code == 504:
-            raise NetworkError(
-                _MSG_UPSTREAM_TIMEOUT_504, subcode="UPSTREAM_TIMEOUT"
-            ) from last_exc
-        raise last_exc
+        _raise_exhausted(last_exc)
+        raise last_exc  # pragma: no cover  (_raise_exhausted nunca retorna)
 
     def fetch_citing(self, openalex_id: str) -> list[dict[str, Any]]:
         """Trae los works que citan al paper con ``openalex_id`` dado.
@@ -825,7 +906,7 @@ class OpenAlexSource:
                 raw_doi = work.get("doi")
                 if raw_id and raw_doi:
                     short_id = _oa_id_short(raw_id)
-                    doi = _normalize_doi(raw_doi)
+                    doi = normalize_doi(raw_doi)
                     if short_id and doi:
                         resultado[short_id] = doi
 
@@ -843,7 +924,7 @@ class OpenAlexSource:
         dois→source_id.  Mismo patrón de batching/select/retry/polite-pool.
 
         Normaliza los DOIs de entrada (minúsculas, sin prefijo URL) con
-        ``_normalize_doi`` antes de armar el filtro.  El dict resultado usa
+        ``normalize_doi`` antes de armar el filtro.  El dict resultado usa
         también el DOI normalizado como clave.
 
         DOIs no encontrados en OpenAlex simplemente no aparecen en el
@@ -859,7 +940,7 @@ class OpenAlexSource:
         if not dois:
             return {}
 
-        normalized_dois = [_normalize_doi(d) for d in dois]
+        normalized_dois = [normalize_doi(d) for d in dois]
         valid_dois = [d for d in normalized_dois if d]
 
         if not valid_dois:
@@ -881,7 +962,7 @@ class OpenAlexSource:
                 raw_doi = work.get("doi")
                 if raw_id and raw_doi:
                     short_id = _oa_id_short(raw_id)
-                    doi_norm = _normalize_doi(raw_doi)
+                    doi_norm = normalize_doi(raw_doi)
                     if short_id and doi_norm:
                         resultado[doi_norm] = short_id
 
@@ -981,7 +1062,7 @@ class OpenAlexSource:
             httpx.HTTPStatusError: Si se agotan los reintentos con otro
                 código retryable.
         """
-        last_exc: httpx.HTTPStatusError | None = None
+        last_exc: httpx.HTTPStatusError | httpx.TransportError | None = None
         for attempt in range(_RETRY_MAX_ATTEMPTS):
             try:
                 with self._client() as client:
@@ -996,25 +1077,21 @@ class OpenAlexSource:
                     resp.raise_for_status()
                     data: dict[str, Any] = resp.json()
                     return data.get("results") or []
+            except TRANSIENT_ERRORS as exc:
+                last_exc = exc  # H7: reintento con backoff
+                time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code in _RETRY_STATUS_CODES:
                     last_exc = exc
                     wait = _RETRY_BACKOFF_BASE * (2**attempt)
                     time.sleep(wait)
                 else:
+                    _raise_auth_error(exc)
                     raise
         assert last_exc is not None
         # #306: mismo tratamiento que _fetch_all_with_retry/_fetch_page_with_retry.
-        if last_exc.response.status_code == 429:
-            retry_after = last_exc.response.headers.get("Retry-After")
-            raise NetworkError(
-                _build_rate_limit_message(retry_after), subcode="RATE_LIMITED"
-            ) from last_exc
-        if last_exc.response.status_code == 504:
-            raise NetworkError(
-                _MSG_UPSTREAM_TIMEOUT_504, subcode="UPSTREAM_TIMEOUT"
-            ) from last_exc
-        raise last_exc
+        _raise_exhausted(last_exc)
+        raise last_exc  # pragma: no cover  (_raise_exhausted nunca retorna)
 
     def _fetch_citing_pages(
         self,
@@ -1068,7 +1145,7 @@ class OpenAlexSource:
             if since is not None:
                 filter_str += f",from_publication_date:{since.isoformat()}"
 
-            cursor: str = "*"
+            cursor: str = self._first_token()
             # #309: bandera de corte por budget agotado — el volcado del lote
             # (parcial hasta este punto) sigue ocurriendo abajo del ``with``;
             # solo se detiene la iteración de MÁS lotes tras este.
@@ -1094,7 +1171,7 @@ class OpenAlexSource:
                             cursor=cursor,
                             call_budget=call_budget,
                         )
-                    except httpx.HTTPStatusError:
+                    except (httpx.HTTPStatusError, httpx.TransportError):
                         # #309: si el budget se agotó a mitad de un fallo
                         # retryable (429/5xx), _fetch_page_with_retry deja de
                         # reintentar y propaga — acá se traduce en "parar
@@ -1330,7 +1407,7 @@ class OpenAlexSource:
                 ``_fetch_citing_pages`` captura para parar limpio (parcial), sin
                 reintentar ni llegar al CLI—.
         """
-        last_exc: httpx.HTTPStatusError | None = None
+        last_exc: httpx.HTTPStatusError | httpx.TransportError | None = None
         for attempt in range(_RETRY_MAX_ATTEMPTS):
             try:
                 if call_budget is not None:
@@ -1340,16 +1417,24 @@ class OpenAlexSource:
                     params={
                         "filter": filter_str,
                         "select": _FIELDS,
-                        "per_page": per_page,
-                        "cursor": cursor,
+                        "per_page": self._page_size(per_page),
+                        **self._paging_params(cursor),
                     },
                 )
                 resp.raise_for_status()
                 data: dict[str, Any] = resp.json()
                 works: list[dict[str, Any]] = data.get("results") or []
                 meta: dict[str, Any] = data.get("meta") or {}
-                next_cursor: str | None = meta.get("next_cursor")
+                next_cursor = self._next_token(
+                    cursor, works, meta, self._page_size(per_page)
+                )
                 return works, next_cursor
+            except TRANSIENT_ERRORS as exc:
+                # H7: ReadTimeout se reintenta con backoff como un 5xx.
+                last_exc = exc
+                if call_budget is not None and call_budget.exhausted:
+                    raise
+                time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code in _RETRY_STATUS_CODES:
                     last_exc = exc
@@ -1364,6 +1449,7 @@ class OpenAlexSource:
                     wait = _RETRY_BACKOFF_BASE * (2**attempt)
                     time.sleep(wait)
                 else:
+                    _raise_auth_error(exc)
                     raise
         assert last_exc is not None
         # #306: traducir 429/504 agotados a NetworkError accionable con
@@ -1373,16 +1459,8 @@ class OpenAlexSource:
         # con el except genérico de red y lo reportaba como "error de
         # conexión... reintentá", un misdiagnóstico peligroso para un agente
         # ante un rate-limit account-wide (induce a reintentar en loop).
-        if last_exc.response.status_code == 429:
-            retry_after = last_exc.response.headers.get("Retry-After")
-            raise NetworkError(
-                _build_rate_limit_message(retry_after), subcode="RATE_LIMITED"
-            ) from last_exc
-        if last_exc.response.status_code == 504:
-            raise NetworkError(
-                _MSG_UPSTREAM_TIMEOUT_504, subcode="UPSTREAM_TIMEOUT"
-            ) from last_exc
-        raise last_exc
+        _raise_exhausted(last_exc)
+        raise last_exc  # pragma: no cover  (_raise_exhausted nunca retorna)
 
     def load(self, path: str) -> Corpus:
         """Carga un export JSON de OpenAlex como ``Corpus``.

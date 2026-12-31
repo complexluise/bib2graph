@@ -44,6 +44,7 @@ from bib2graph.cli._options import (
     resolve_provider,
     source_option,
 )
+from bib2graph.cli._scope import map_scope
 from bib2graph.cli._store import (
     resolve_workspace,
     workspace_echo,
@@ -276,6 +277,12 @@ def show_cmd(
         emit_human(f"source_id:        {data.get('source_id')}")
         emit_human(f"curation_status:  {data.get('curation_status')}")
         emit_human(f"is_seed:          {data.get('is_seed')}")
+        equivalents = data.get("equivalents") or []
+        if equivalents:
+            listed = ", ".join(
+                f"{e['id']} ({', '.join(e['providers'])})" for e in equivalents
+            )
+            emit_human(f"Equivalentes:     {listed}")
         abstract = data.get("abstract") or ""
         emit_human(
             f"abstract:         {abstract[:120]}{'…' if len(abstract) > 120 else ''}"
@@ -304,6 +311,19 @@ _NETWORK_KIND_CHOICES: list[str] = [nk.value for nk in NetworkKind]
     type=click.Choice(_NETWORK_KIND_CHOICES),
     help="Tipo de red para el bloque de nodos centrales.",
 )
+@click.option(
+    "--scope",
+    "scope",
+    type=click.Choice(["active", "all", "accepted", "seeds"]),
+    default="active",
+    show_default=True,
+    help=(
+        "Subconjunto del corpus sobre el que se calcula la red (igual que "
+        "'b2g build --scope'). 'active' (default) = todo menos los rechazados; "
+        "'all' = incluye rechazados; 'accepted' = semillas + aceptados, sin "
+        "rechazados; 'seeds' = solo semillas."
+    ),
+)
 @source_option
 @json_option
 @click.pass_context
@@ -312,6 +332,7 @@ def top_cmd(
     ctx: click.Context,
     n: int,
     kind: str,
+    scope: str,
     source: str | None,
     json_output: bool,
 ) -> None:
@@ -335,7 +356,7 @@ def top_cmd(
 
     ws = resolve_workspace(ctx.obj)
     provider, origin = resolve_provider(source, ws)
-    data = get_top(ws, n=n, kind=kind, provider=provider)
+    data = get_top(ws, n=n, kind=kind, provider=provider, scope=map_scope(scope))
     data["workspace"] = workspace_echo(ws)
     data["provider"] = provider_echo(provider, origin)
 

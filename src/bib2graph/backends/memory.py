@@ -304,6 +304,9 @@ def _merge_rows(
             )
         elif key in LIST_COLUMNS:
             result[key] = _merge_list_field(val_a, val_b)
+        elif key == Col.IS_SEED:
+            # OR en todo merge (ADR 0054 §Enmienda): una vez semilla, siempre semilla.
+            result[key] = bool(val_a) or bool(val_b)
         else:
             result[key] = _merge_scalar(val_a, val_b)
     return result

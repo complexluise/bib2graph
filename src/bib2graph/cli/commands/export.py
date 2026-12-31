@@ -279,7 +279,7 @@ def _export_corpus(
                 ):
                     raise DataError(
                         "--network-type cocitation requires cited_by_id to be "
-                        "populated in the corpus (run 'b2g enrich' to populate "
+                        "populated in the corpus (run 'b2g chain --direction forward' to populate "
                         "it from the accepted seeds)."
                     )
                 else:
@@ -587,12 +587,13 @@ def run_export(
 @click.option(
     "--scope",
     "scope",
-    type=click.Choice(["all", "accepted", "seeds"]),
+    type=click.Choice(["active", "all", "accepted", "seeds"]),
     default=None,
     help=(
         "Filtra el corpus antes de exportar. Solo aplica a --format arrow|bibtex "
         "(ADR 0050 D4); se IGNORA con --format graphml|csv (esas redes ya vienen "
         "scopeadas por 'b2g build --scope'). 'all' = corpus completo (default); "
+        "'active' = todo menos rechazados; "
         "'accepted' = semillas + aceptados; 'seeds' = solo semillas."
     ),
 )

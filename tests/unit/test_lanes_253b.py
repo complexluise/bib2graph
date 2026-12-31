@@ -127,7 +127,7 @@ def test_source_ajeno_en_store_v1_no_migra_a_otro_carril(
     assert "openalex" in _legacy_sibling_providers(ws.library_path)
     assert _legacy_sibling_providers(ws.library_path) <= {"openalex", "s2"}
     assert _old_sibling_rows_providers(ws.library_path) == {"openalex"}
-    assert _meta(ws.library_path)["schema_version"] == "3"
+    assert _meta(ws.library_path)["schema_version"] == "4"
 
 
 # Envelope: data.provider = {name, origin}
@@ -247,12 +247,15 @@ def test_status_stale_contra_carril_sellado(tmp_path: Path) -> None:
         data = _json(_run(ws, "status", "--json", *extra))["data"]
         assert data["networks_cache_stale"] is False
 
-    # Cambiar el carril sellado sí.
+    # Cambiar el carril sellado: stale solo al mirar ESE carril (#357); al mirar
+    # otro carril el aviso no aplica y no se menciona la red de openalex.
     _put(ws, OA, _lane_rows("openalex", ["d"]))
-    for extra in ([], ["--source", "s2"]):
-        result = _run(ws, "status", "--json", *extra)
-        assert _json(result)["data"]["networks_cache_stale"] is True
-        assert any("openalex" in w for w in _json(result)["warnings"])
+    result = _run(ws, "status", "--json")
+    assert _json(result)["data"]["networks_cache_stale"] is True
+    assert any("openalex" in w for w in _json(result)["warnings"])
+    other = _run(ws, "status", "--json", "--source", "s2")
+    assert _json(other)["data"]["networks_cache_stale"] is False
+    assert not any("openalex" in w for w in (_json(other).get("warnings") or []))
 
 
 def test_status_cache_sin_sello_es_del_carril_de_la_investigacion(
@@ -421,3 +424,17 @@ def test_resolve_dois_provider_sin_capacidad_no_migra_store_v1(tmp_path: Path) -
     finally:
         con.close()
     assert "provider" not in cols  # sigue siendo esquema v1
+
+
+def test_get_workspace_stale_solo_para_el_carril_sellado(tmp_path: Path) -> None:
+    """D2: reads.get_workspace aplica la misma regla que `b2g status` (#357)."""
+    from bib2graph.service.reads import get_workspace
+
+    ws = _two_lane_ws(tmp_path)
+    assert _run(ws, "build", "--json").exit_code == 0  # sella openalex
+    _put(ws, OA, _lane_rows("openalex", ["d"]))  # cambia el carril sellado
+
+    assert get_workspace(ws)["networks_cache_stale"] is True
+    assert get_workspace(ws, OA)["networks_cache_stale"] is True
+    # Otro carril: el sello es ajeno, no aplica (antes daba falso stale).
+    assert get_workspace(ws, S2)["networks_cache_stale"] is False

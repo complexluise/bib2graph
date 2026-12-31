@@ -55,7 +55,9 @@ dependencies = [
     "tqdm>=4.66",
     # progreso
     "duckdb>=0.10,<2",  # DuckDB 2 cambió la semántica de resultados abiertos; migración en 0.18
-    # biblioteca viva, persistencia por defecto (ADR 0009)
+    # biblioteca viva, persistencia por defecto (ADR 0009); techo <2: DuckDB 2
+    # cambió la semántica de resultados abiertos (ResourceInUseException);
+    # migración prevista en 0.18
     "httpx>=0.27",
     # cliente OpenAlex backbone; testeable con MockTransport (ADR 0007)
     "python-louvain>=0.16",
@@ -234,15 +236,9 @@ exclude_lines = [
 
 [tool.commitizen]
 name = "cz_conventional_commits"
-version = "0.3.0"
-version_files = [
-    "pyproject.toml:version",
-]
+# Commitizen solo valida mensajes (hook commit-msg). La versión y el CHANGELOG los
+# escribe release-please: se lee [project].version y no se configura bump.
+version_provider = "pep621"
 tag_format = "v$version"
-changelog_file = "CHANGELOG.md"
-# Mapeo de tipos a secciones del CHANGELOG (Keep a Changelog style).
-update_changelog_on_bump = true
-# Mensaje de bump cuando hay BREAKING.
-bump_message = "bump: version $current_version → $new_version"
 # Conventional Commits en español: tipos y descripciones.
 # commitizen los acepta en inglés igual; los defaults son razonables.

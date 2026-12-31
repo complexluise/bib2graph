@@ -28,7 +28,7 @@ from bib2graph.backends.memory import (
     compute_corpus_hash,
     table_providers,
 )
-from bib2graph.constants import DEFAULT_PROVIDER, Col, CurationStatus
+from bib2graph.constants import DEFAULT_PROVIDER, Col, CurationStatus, normalize_doi
 from bib2graph.schemas import (
     CORPUS_SCHEMA,
     SCHEMA_VERSION,
@@ -114,7 +114,24 @@ def read_corpus_parquet(
     table = table.select(CORPUS_SCHEMA.names).cast(CORPUS_SCHEMA)
     if pre_v3 or _is_pre_v3(schema_version):
         table = _recompute_tt_ids(table)
+    # ADR 0054: la columna ``doi`` se normaliza SIEMPRE (también en un parquet
+    # v4: puede haberlo escrito otra herramienta) y los ids ``doi:`` se
+    # recalculan en consecuencia; ``_recompute_doi_ids`` es pura e idempotente.
+    table = _recompute_doi_ids(
+        table, reanchor="changed" if _is_at_least_v4(sealed, schema_version) else "all"
+    )
     return table
+
+
+def _is_at_least_v4(sealed: bytes | None, schema_version: str | None) -> bool:
+    """``True`` si la versión conocida del snapshot es ``>= "4"`` (ADR 0054)."""
+    version = sealed.decode("utf-8") if sealed is not None else schema_version
+    if version is None:
+        return False
+    try:
+        return int(version) >= 4
+    except ValueError:
+        return False
 
 
 def _lib_version() -> str:
@@ -199,7 +216,9 @@ def _compute_id(
     vacío o ``None``) se usa la clave previa ``title.lower().strip()``.  Las ramas ``doi`` y ``src`` no cambian.
 
     Args:
-        doi: DOI del paper (con o sin prefijo URL; se normaliza).
+        doi: DOI del paper.  Se normaliza con ``constants.normalize_doi`` (ADR 0054);
+            si no es un DOI válido (``n/a``) se ignora y la precedencia sigue a
+            ``src``/``tt``.
         source_id: ID del motor de extracción (p. ej. ``W...`` de OpenAlex).
         title: Título del paper.
         year: Año de publicación.
@@ -207,10 +226,9 @@ def _compute_id(
     Returns:
         ``id`` con prefijo ``doi:``, ``src:`` o ``tt:``.
     """
+    doi = normalize_doi(doi)
     if doi:
-        valor = (
-            doi.lower().removeprefix("https://doi.org/").removeprefix("http://doi.org/")
-        )
+        valor = doi
         prefix = "doi"
     elif source_id:
         valor = source_id
@@ -220,6 +238,70 @@ def _compute_id(
         prefix = "tt"
     digest = hashlib.sha256(valor.encode()).hexdigest()[:16]
     return f"{prefix}:{digest}"
+
+
+def _recompute_doi_ids(
+    table: pa.Table, *, reanchor: Literal["all", "changed", "none"] = "all"
+) -> pa.Table:
+    """Normaliza la columna ``doi`` y recalcula los ids ``doi:`` (ADR 0054).
+
+    Pura.  ``doi`` pasa por ``normalize_doi`` en todas las filas; las filas con id
+    ``doi:`` recalculan su id con ``_compute_id`` (un DOI basura cae a
+    ``src:``/``tt:``).  Las ``src:``/``tt:`` no se re-anclan.  Si dos filas del
+    mismo carril colapsan al mismo ``id`` se fusionan con ``_merge_rows``
+    (``is_seed`` = OR), en la posición de la primera.
+
+    Args:
+        table: Tabla con ``CORPUS_SCHEMA``.
+        reanchor: ``"all"`` recalcula todo id ``doi:`` (snapshots pre-v4);
+            ``"changed"`` solo los de filas cuyo ``doi`` cambió al normalizar
+            (snapshots >= v4: se confía en ids ya consistentes);  ``"none"``
+            solo normaliza la columna ``doi`` (``Corpus.from_arrow``: los ids
+            ya los calculó la fuente con ``_compute_id``).
+
+    Returns:
+        Tabla normalizada (la misma ``table`` si nada cambia).
+    """
+    dois = table.column(Col.DOI).to_pylist()
+    new_dois = [normalize_doi(d) for d in dois]
+    ids = table.column(Col.ID).to_pylist()
+    sids = table.column(Col.SOURCE_ID).to_pylist()
+    titles = table.column(Col.TITLE).to_pylist()
+    years = table.column(Col.YEAR).to_pylist()
+    # Solo se re-ancla si la columna ``doi`` tenía valor (``doi:`` con columna
+    # NULL no da base para recalcular: se conserva el id).
+    new_ids = [
+        _compute_id(nd, sid, t or "", y)
+        if reanchor != "none"
+        and (reanchor == "all" or nd != od)
+        and i is not None
+        and i.startswith("doi:")
+        and od is not None
+        else i
+        for i, od, nd, sid, t, y in zip(
+            ids, dois, new_dois, sids, titles, years, strict=True
+        )
+    ]
+    if new_ids == ids and new_dois == dois:
+        return table
+    table = table.set_column(
+        table.schema.get_field_index(Col.DOI),
+        CORPUS_SCHEMA.field(Col.DOI),
+        pa.array(new_dois, type=pa.string()),
+    ).set_column(
+        table.schema.get_field_index(Col.ID),
+        CORPUS_SCHEMA.field(Col.ID),
+        pa.array(new_ids, type=pa.string()),
+    )
+    providers = table.column(Col.PROVIDER).to_pylist()
+    keys = list(zip(new_ids, providers, strict=True))
+    if len(set(keys)) == len(keys):
+        return table
+    merged: dict[tuple[str, str], dict[str, object]] = {}
+    for row in table.to_pylist():
+        key = (row[Col.ID], row[Col.PROVIDER])
+        merged[key] = _merge_rows(merged[key], row) if key in merged else row
+    return pa.Table.from_pylist(list(merged.values()), schema=CORPUS_SCHEMA)
 
 
 def _recompute_tt_ids(table: pa.Table) -> pa.Table:
@@ -433,6 +515,9 @@ class Corpus:
             SchemaError: Si la tabla no cumple el schema canónico.
         """
         validate_table(table)
+        if backend is None:
+            # ADR 0054: normalizador único también en la ingesta directa.
+            table = _recompute_doi_ids(table, reanchor="none")
         resolved_backend: TabularBackend = (
             backend if backend is not None else InMemoryBackend(table)
         )
@@ -514,12 +599,14 @@ class Corpus:
           AND ``curation_status != 'rejected'`` (issue #307): un paper rechazado
           queda excluido de ``accepted`` aunque sea semilla — la curación PRISMA
           debe reflejarse en el scope "aceptado", incluso sobre semillas.
+        - ``'active'``: ``curation_status != 'rejected'`` (ADR 0056): semillas,
+          candidatos y aceptados; todo menos los rechazados.
         - ``'seeds_only'``: ``is_seed == True``. NOTA(#307): este scope NO
           excluye rejected; una semilla rechazada sigue apareciendo acá. Ver
           ADR pendiente del architect para evaluar si conviene alinearlo.
 
         Args:
-            scope: Uno de ``'all'``, ``'accepted'``, ``'seeds_only'``.
+            scope: Uno de ``'all'``, ``'active'``, ``'accepted'``, ``'seeds_only'``.
 
         Returns:
             Nuevo ``Corpus`` con el subconjunto de filas.
@@ -534,7 +621,15 @@ class Corpus:
 
         table = self._backend.to_arrow()
 
-        if scope == "seeds_only":
+        if scope == "active":
+            filtered = table.filter(
+                pc.invert(  # type: ignore[attr-defined]
+                    pc.equal(  # type: ignore[attr-defined]
+                        table.column(Col.CURATION_STATUS), CurationStatus.REJECTED
+                    )
+                )
+            )
+        elif scope == "seeds_only":
             # NOTA(#307): seeds_only no excluye rejected; una semilla
             # rechazada sigue apareciendo acá. Ver ADR pendiente del
             # architect para evaluar si conviene alinear este scope con
@@ -556,7 +651,7 @@ class Corpus:
             filtered = table.filter(mask)
         else:
             raise ValueError(
-                f"scope '{scope}' no reconocido. Use: all, accepted, seeds_only."
+                f"scope '{scope}' no reconocido. Use: all, active, accepted, seeds_only."
             )
 
         new_backend = InMemoryBackend(filtered)

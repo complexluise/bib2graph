@@ -47,7 +47,8 @@ def run_validate(
             lo migra (``workspace.json.source``).  ``None`` = ``provider``.
 
     Returns:
-        Dict con ``valid``, ``total_papers``, ``issues`` (lista de problemas).
+        Dict con ``valid``, ``total_papers``, ``issues`` (lista de problemas) y
+        ``warnings`` (inconsistencias en papers ``rejected``, no bloqueantes).
 
     Raises:
         DataError: Si el schema es inválido o hay inconsistencias.
@@ -81,18 +82,32 @@ def run_validate(
             f"Schema del corpus inválido: {exc}. Verificá la integridad del store."
         ) from exc
 
-    issues = []
+    issues: list[str] = []
+    warnings: list[str] = []
     rows = table.to_pylist()
 
-    null_ids = [i for i, r in enumerate(rows) if not r.get(Col.ID)]
-    if null_ids:
-        issues.append(f"{len(null_ids)} papers con id nulo (filas: {null_ids[:5]}...)")
+    # #337: rechazar no borra. Las inconsistencias de contenido (id/título
+    # nulos) en papers ``rejected`` se reportan como advertencia, no error:
+    # el investigador ya los descartó. El resto (status inválido) sigue siendo
+    # error: un status fuera de dominio no puede ser "rejected" por definición.
+    def _split(label: str, pred: Any) -> None:
+        bad = [(i, r) for i, r in enumerate(rows) if pred(r)]
+        live = [
+            i for i, r in bad if r.get(Col.CURATION_STATUS) != CurationStatus.REJECTED
+        ]
+        rej = [
+            i for i, r in bad if r.get(Col.CURATION_STATUS) == CurationStatus.REJECTED
+        ]
+        if live:
+            issues.append(f"{len(live)} papers {label} (filas: {live[:5]}...)")
+        if rej:
+            warnings.append(
+                f"{len(rej)} papers rechazados {label} (filas: {rej[:5]}...); "
+                "no se tratan como error"
+            )
 
-    null_titles = [i for i, r in enumerate(rows) if not r.get(Col.TITLE)]
-    if null_titles:
-        issues.append(
-            f"{len(null_titles)} papers sin título (filas: {null_titles[:5]}...)"
-        )
+    _split("con id nulo", lambda r: not r.get(Col.ID))
+    _split("sin título", lambda r: not r.get(Col.TITLE))
 
     _valid_statuses = {
         CurationStatus.CANDIDATE,
@@ -115,6 +130,7 @@ def run_validate(
         "valid": True,
         "total_papers": len(table),
         "issues": [],
+        "warnings": warnings,
     }
 
 
@@ -146,8 +162,11 @@ def validate_cmd(
             ok=True,
             data=data,
             exit_code=0,
-            warnings=workspace_walkup_warning(ws) or None,
+            warnings=(list(data.get("warnings", [])) + workspace_walkup_warning(ws))
+            or None,
         )
         emit(envelope)
     else:
         emit_human(f"Store válido. Total papers: {data['total_papers']}")
+        for w in data.get("warnings", []):
+            emit_human(f"Advertencia: {w}")

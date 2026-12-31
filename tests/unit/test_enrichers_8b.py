@@ -183,7 +183,9 @@ def _make_enricher(
     from bib2graph.enrichers.openalex import OpenAlexEnricher
     from bib2graph.sources.openalex import OpenAlexSource
 
-    source = OpenAlexSource(email="test@example.com", transport=transport)
+    source = OpenAlexSource(
+        email="test@example.com", api_key="test-key", transport=transport
+    )
     return OpenAlexEnricher(source, max_citing_per_paper=max_citing_per_paper)
 
 

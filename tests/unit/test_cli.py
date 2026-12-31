@@ -490,9 +490,18 @@ def test_exit_code_4_seed_remote_protocol_error(tmp_path: Path) -> None:
     transport = httpx.MockTransport(remote_protocol_handler)
     store_path = tmp_path / "test_rpe.duckdb"
 
-    # run_seed propaga httpx.RemoteProtocolError (subclase de httpx.HTTPError).
-    with pytest.raises(httpx.RemoteProtocolError):
+    # N3: se reintenta con backoff y, agotado, se traduce a NetworkError (exit 4)
+    # con subcode UPSTREAM_TIMEOUT.
+    from unittest.mock import patch
+
+    from bib2graph.service.errors import NetworkError
+
+    with (
+        patch("bib2graph.sources.openalex.time.sleep"),
+        pytest.raises(NetworkError) as exc_info,
+    ):
         run_seed(store_path, "unequal exchange", transport=transport)
+    assert exc_info.value.subcode == "UPSTREAM_TIMEOUT"
 
 
 @pytest.mark.unit

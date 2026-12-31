@@ -110,6 +110,51 @@ def _open_lane(ws: Workspace, provider: Provider | str | None) -> Any:
     return _open_readonly(ws.library_path, provider or ws.provider, ws.provider)
 
 
+def networks_cache_staleness(
+    ws: Workspace, provider: Provider | str | None = None
+) -> tuple[bool, Provider | None]:
+    """Staleness de la cache ``networks/`` — regla única para status y reads.
+
+    La cache es de UN carril (``networks/.provider``, ADR 0053 D2.3/R5) y se
+    selló con un scope (``networks/.scope``, ADR 0056 D2).  Solo se evalúa si
+    el carril consultado ES el sellado, y contra el scope sellado: comparar el
+    hash de otro carril contra el sello ajeno daría un falso stale.
+
+    Args:
+        ws: Workspace resuelto.
+        provider: Carril consultado (``None`` = por defecto de la investigación).
+
+    Returns:
+        ``(stale, sealed_lane)``.  ``sealed_lane`` es ``None`` si no hay cache
+        sellada (sin ``.corpus_hash``); ``stale`` es ``False`` cuando el carril
+        consultado no es el sellado.
+
+    Raises:
+        DataError: Si ``networks/.provider`` es ilegible.
+    """
+    from bib2graph.backends.memory import compute_corpus_hash
+
+    if ws.read_networks_corpus_hash() is None:
+        return False, None
+    try:
+        sealed_lane = ws.read_networks_provider()
+    except ValueError as exc:
+        raise DataError(
+            f"networks/.provider ilegible: {exc}. Regenerá la cache con 'b2g build'."
+        ) from exc
+    queried = provider or ws.provider
+    if str(sealed_lane) != str(queried):
+        return False, sealed_lane
+    store = _open_lane(ws, sealed_lane)
+    try:
+        live_hash = compute_corpus_hash(
+            store.load().scoped(ws.read_networks_scope()).to_arrow()
+        )
+    finally:
+        store.close()
+    return ws.is_networks_cache_stale(live_hash), sealed_lane
+
+
 def get_workspace(
     ws: Workspace, provider: Provider | str | None = None
 ) -> dict[str, Any]:
@@ -131,7 +176,6 @@ def get_workspace(
     Raises:
         StoreError: Si el store no existe o está bloqueado.
     """
-    from bib2graph.backends.memory import compute_corpus_hash
     from bib2graph.constants import Col
     from bib2graph.cycle import CURATION_ACTIONS, available_transitions
 
@@ -152,9 +196,8 @@ def get_workspace(
 
     total = sum(counts.values())
 
-    corpus = store.load()
-    live_hash = compute_corpus_hash(corpus.to_arrow())
-    networks_cache_stale = ws.is_networks_cache_stale(live_hash)
+    # ADR 0056 D2 / ADR 0053 R5: regla compartida con ``b2g status``.
+    networks_cache_stale, _sealed = networks_cache_staleness(ws, provider)
 
     transitions = available_transitions(loop_state)
     curation = list(CURATION_ACTIONS)
@@ -288,6 +331,8 @@ def get_paper(
         "references_id": row.get(Col.REFERENCES_ID),
         "cited_by_id": row.get(Col.CITED_BY_ID),
         "provenance": provenance,
+        # ADR 0055 D5: ids equivalentes en otros carriles (lista siempre presente).
+        "equivalents": store.backend.equivalents_of(str(row.get(Col.ID))),
     }
 
 
@@ -401,7 +446,10 @@ _VALID_KINDS: frozenset[str] = frozenset(
 
 
 def get_network(
-    ws: Workspace, kind: str, provider: Provider | str | None = None
+    ws: Workspace,
+    kind: str,
+    provider: Provider | str | None = None,
+    scope: str = "active",
 ) -> dict[str, Any]:
     """Devuelve la red de la ronda viva para el kind dado.
 
@@ -416,6 +464,8 @@ def get_network(
     Args:
         ws: Workspace resuelto.
         kind: Tipo de red (``NetworkKind`` como string).
+        provider: Carril; ``None`` = el de la investigación.
+        scope: Scope interno del corpus (``active`` default, ADR 0056 D4).
 
     Returns:
         Dict con:
@@ -440,7 +490,7 @@ def get_network(
         )
 
     store = _open_lane(ws, provider)
-    corpus = store.load()
+    corpus = store.load().scoped(scope)
 
     try:
         nk = NetworkKind(kind)
@@ -766,6 +816,7 @@ def get_top(
     n: int = 10,
     kind: str = "bibliographic_coupling",
     provider: Provider | str | None = None,
+    scope: str = "active",
 ) -> dict[str, Any]:
     """Devuelve los nodos más centrales de la red ``kind`` y los pares de co-citación.
 
@@ -792,6 +843,8 @@ def get_top(
             (default ``bibliographic_coupling``).
         provider: Carril del que salen el corpus y las redes (ADR 0053 D1);
             ``None`` = carril por defecto de la investigación.
+        scope: Scope interno del corpus (``active`` default, ADR 0056 D4);
+            ``maturity.scope`` refleja este valor.
 
     Returns:
         Dict con:
@@ -831,7 +884,7 @@ def get_top(
     }
 
     # Bloque "central": top N nodos por degree_centrality en --kind
-    central_net = get_network(ws, kind, provider)
+    central_net = get_network(ws, kind, provider, scope)
     sorted_nodes = sorted(
         central_net["nodes"],
         key=lambda node: node["degree_centrality"],
@@ -857,7 +910,7 @@ def get_top(
     coc_net = (
         central_net
         if kind == NetworkKind.COCITATION
-        else get_network(ws, NetworkKind.COCITATION, provider)
+        else get_network(ws, NetworkKind.COCITATION, provider, scope)
     )
 
     sorted_edges = sorted(
@@ -911,13 +964,13 @@ def get_top(
             result["reason"] = coc_entry["reason"]
             result["fix_command"] = coc_entry["fix_command"]
 
-    # Maturity (#160): siempre presente en read top (scope="all", redes vacías inferidas).
+    # Maturity (#160): siempre presente en read top (scope del corpus, redes vacías inferidas).
     from bib2graph.service.maturity import compute_maturity
 
     empty_network_kinds = ["cocitation"] if coc_is_empty else []
     result["maturity"] = compute_maturity(
         corpus,
-        scope="all",
+        scope="seeds" if scope == "seeds_only" else scope,
         empty_network_kinds=empty_network_kinds,
     )
 

@@ -51,3 +51,21 @@ jobs:
         run: uv sync --all-extras --dev
       - name: Pytest
         run: uv run pytest -q
+
+  # Resuelve las versiones MÁS NUEVAS permitidas por pyproject.toml ignorando
+  # uv.lock (sin commitearlo): detecta lo que vería un usuario que instala el
+  # paquete desde PyPI (p. ej. un mayor nuevo de DuckDB). Requerido.
+  test-latest-deps:
+    name: test-latest-deps
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - name: Sync con dependencias más nuevas (ignora uv.lock)
+        run: uv sync --upgrade --all-extras --dev
+      - name: Pytest (sin red)
+        run: uv run pytest -q -m "not network"

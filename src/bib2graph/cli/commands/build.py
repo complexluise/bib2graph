@@ -11,7 +11,7 @@ Modos de operación (ADR 0038, #159):
     ``b2g networks``, pero con transición de FSM y sellado de hash (D1).
 
 En AMBOS modos:
-  - ``--scope`` pre-filtra el corpus (``all`` / ``accepted`` / ``seeds``).
+  - ``--scope`` pre-filtra el corpus (``active`` / ``all`` / ``accepted`` / ``seeds``).
   - ``--min-weight`` filtra aristas con peso < N (default 1 = sin filtro).
   - Se transiciona a BUILT y se sella ``networks/.corpus_hash``.
   - Se diagnostican redes vacías en build-time, reusando ``predict_build_preview``
@@ -36,12 +36,14 @@ from __future__ import annotations
 
 import csv as _csv
 import json
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import click
+import httpx
 
 from bib2graph.cli._enrich import enrich_corpus
 from bib2graph.cli._envelope import build_envelope, emit, emit_human
@@ -61,7 +63,8 @@ from bib2graph.cli._store import (
     workspace_echo,
     workspace_walkup_warning,
 )
-from bib2graph.constants import DEFAULT_PROVIDER, Provider
+from bib2graph.constants import DEFAULT_PROVIDER, NetworkKind, Provider
+from bib2graph.service.errors import NetworkError
 from bib2graph.sources.registry import Capability, has, make_source
 
 if TYPE_CHECKING:
@@ -70,6 +73,13 @@ if TYPE_CHECKING:
 
 
 # Helper compartido: carga de specs YAML + construcción de artefactos
+_MSG_CITED_BY_NO_API_KEY = (
+    "La pasada cited_by usa la red (OpenAlex) y OPENALEX_API_KEY no está"
+    " configurada: la cuota gratis puede agotarse y OpenAlex responderá 401/429."
+    " Configurá OPENALEX_API_KEY para evitarlo."
+)
+
+
 def _build_from_spec_file(
     corpus: Corpus,
     spec_path: str | Path,
@@ -289,11 +299,34 @@ def _apply_thesaurus_and_persist(
 
 
 # Función núcleo (testeable, sin Click)
+def _enrich_failure_warning(exc: BaseException) -> str:
+    """Warning accionable cuando la pasada cited_by falla por red (H7)."""
+    reason = str(exc) or type(exc).__name__
+    if isinstance(exc, httpx.TimeoutException):
+        reason = "el servidor tardó demasiado en responder (timeout)"
+    elif isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError)):
+        reason = "el servidor cortó la conexión sin responder"
+    from bib2graph.service.errors import is_auth_or_quota_failure
+
+    cause = (
+        "por autenticación/cuota del proveedor (no es la conexión)"
+        if is_auth_or_quota_failure(exc)
+        else "por red"
+    )
+    return (
+        f"La pasada cited_by falló {cause} y se omitió; las redes se "
+        "construyeron con los datos ya almacenados (la co-citación puede "
+        f"quedar incompleta o vacía). Causa: {reason} "
+        "Reintentá `b2g build` más tarde (la pasada es idempotente) o "
+        "poblá cited_by con `b2g chain --direction forward`."
+    )
+
+
 def run_build(
     store_path: str | Path,
     *,
     out_dir: str | Path | None = None,
-    corpus_scope: str = "all",
+    corpus_scope: str = "active",
     spec_path: str | Path | None = None,
     min_weight: int = 1,
     scope_cli_token: str | None = None,
@@ -328,7 +361,7 @@ def run_build(
 
     Args:
         store_path: Ruta al archivo ``.duckdb``.
-        out_dir: Directorio base de salida. Default: ``<store_dir>/networks/``.
+        out_dir: Directorio base de salida. Default: ``<workspace>/networks/``.
         corpus_scope: Filtro de curación aplicado antes de construir las redes.
             ``'all'`` (default) = corpus completo; ``'accepted'`` = semillas +
             aceptados; ``'seeds_only'`` = solo semillas.
@@ -395,7 +428,7 @@ def run_build(
         # (ADR 0038 §enrich).  Solo si hay seeds aceptadas; si no, no-op graceful
         # (→ 4 redes en vez de 5, sin error).  Persiste el corpus enriquecido para
         # que la co-citación quede disponible en runs posteriores (idempotente).
-        from bib2graph.constants import Col, CurationStatus
+        from bib2graph.constants import COCITATION_HINT, Col, CurationStatus
 
         _rows = corpus_full.to_arrow().to_pylist()
         _has_accepted_seeds = any(
@@ -407,22 +440,42 @@ def run_build(
         # Pasadas omitidas por capacidad faltante del proveedor (ADR 0053 D1.4):
         # se reportan como warnings, nunca en silencio.
         enrich_warnings: list[str] = []
+        if (
+            _has_accepted_seeds
+            and provider == Provider.OPENALEX
+            and not os.environ.get("OPENALEX_API_KEY")
+        ):
+            # #356: la pasada cited_by consume muchas llamadas; sin API key la
+            # cuota gratis se agota y OpenAlex responde 401/429.
+            enrich_warnings.append(_MSG_CITED_BY_NO_API_KEY)
         if _has_accepted_seeds:
             _source = make_source(provider, email=email, transport=transport)
-            corpus_full, enrich_metrics = enrich_corpus(
-                corpus_full,
-                _source,
-                max_citing=max_citing,
-                pass_name="cited_by",
-                provider=provider,
-                warnings=enrich_warnings,
-            )
-            store.persist_replace(corpus_full)
-            # #141: persistir EnricherRef (cited_by) para que manifest.enrichers sobreviva.
-            store.backend.persist_enricher_refs(corpus_full.manifest.enrichers)
-            # ADR 0053 Corte 2: source_id → external_ids[engine].
-            # Idempotente y al final: si algo falla antes, la próxima ingesta lo rellena.
-            store.register_external_ids(corpus_full)
+            try:
+                _enriched, _metrics = enrich_corpus(
+                    corpus_full,
+                    _source,
+                    max_citing=max_citing,
+                    pass_name="cited_by",
+                    provider=provider,
+                    warnings=enrich_warnings,
+                )
+            except (NetworkError, httpx.HTTPError) as exc:
+                # H7 (e2e 0.16): las redes NO necesitan red; si la pasada
+                # cited_by falla por red, se degrada: se construyen las redes
+                # con lo que hay en el store (corpus_full intacto: el
+                # enriquecimiento es en memoria y no se persistió nada) y se
+                # avisa de forma accionable.  Sin esto un ReadTimeout tumbaba
+                # el build entero.
+                enrich_warnings.append(_enrich_failure_warning(exc))
+                enrich_metrics = {"cited_by_failed": True}
+            else:
+                corpus_full, enrich_metrics = _enriched, _metrics
+                store.persist_replace(corpus_full)
+                # #141: persistir EnricherRef (cited_by) para que manifest.enrichers sobreviva.
+                store.backend.persist_enricher_refs(corpus_full.manifest.enrichers)
+                # ADR 0053 Corte 2: source_id → external_ids[engine].
+                # Idempotente y al final: si algo falla antes, la próxima ingesta lo rellena.
+                store.register_external_ids(corpus_full)
 
         # #287 fricción #5: si hay semillas pero ninguna aceptada y cited_by_id
         # está vacío, la red de cocitación saldrá vacía y el gate (accepted,
@@ -438,12 +491,7 @@ def run_build(
             and not _any_cited_by
             and has(provider, Capability.FORWARD)
         ):
-            cocitation_hint = (
-                "Red de cocitación vacía: no hay semillas aceptadas, así que la "
-                "pasada cited_by se saltó. Poblá la cocitación SIN aceptar en masa "
-                "con `b2g chain forward` (puebla cited_by_id, ADR 0048); o aceptá "
-                "semillas con `b2g curate accept` si querés la pasada de build."
-            )
+            cocitation_hint = "Red de cocitación vacía: " + COCITATION_HINT
 
         # Filtrar el corpus según el scope ANTES de construir redes (#56).
         # El corpus filtrado también es el que se pasa a _write_artifacts para que
@@ -477,6 +525,7 @@ def run_build(
             artifacts_dir.mkdir(parents=True, exist_ok=True)
             (artifacts_dir / ".corpus_hash").write_text("", encoding="utf-8")
             (artifacts_dir / ".provider").write_text(provider.value, encoding="utf-8")
+            (artifacts_dir / ".scope").write_text(corpus_scope, encoding="utf-8")
             store.backend.set_loop_state(new_state, cycle_round=new_round)
             _scope_display_empty = (
                 scope_cli_token if scope_cli_token is not None else corpus_scope
@@ -573,6 +622,32 @@ def run_build(
             # (p. ej. "0 papers"); esto mantiene la compat con tests pre-0.10.0
             # que verifican data["warnings"] == [] cuando el corpus no está vacío.
 
+        # N5: contrato único — la co-citación vacía SIEMPRE figura en
+        # ``empty_networks`` (con reason + fix_command), se construya el
+        # artefacto o no.  ``Networks.quick`` la omite si ningún paper tiene
+        # ``cited_by_id``; sin esto el agente veía ``empty_networks: []``.
+        if spec_path is None and not any(
+            str(a.spec.kind) == str(NetworkKind.COCITATION) for a in artifacts
+        ):
+            coc_prev = preview_by_kind.get(str(NetworkKind.COCITATION))
+            coc_reason = (
+                str(coc_prev["reason"])
+                if coc_prev and coc_prev["reason"]
+                else "Red de cocitación omitida (sin cited_by_id)"
+            )
+            coc_fix = (
+                str(coc_prev["fix_command"])
+                if coc_prev and coc_prev["fix_command"]
+                else None
+            )
+            empty_networks.append(
+                {
+                    "kind": str(NetworkKind.COCITATION),
+                    "reason": coc_reason,
+                    "fix_command": coc_fix,
+                }
+            )
+
         # ADR 0029 — sellar con corpus_hash del corpus FILTRADO (no del vivo completo).
         # D1: en AMBOS modos (quick y spec) transicionar + sellar (ADR 0038).
         from bib2graph.backends.memory import compute_corpus_hash
@@ -583,6 +658,8 @@ def run_build(
         hash_file.write_text(corpus_hash, encoding="utf-8")
         # ADR 0053 D2.3/R5: la cache es de UN carril; status/export lo comparan.
         (artifacts_dir / ".provider").write_text(provider.value, encoding="utf-8")
+        # ADR 0056 D2: sellar el scope; status compara contra ese subconjunto.
+        (artifacts_dir / ".scope").write_text(corpus_scope, encoding="utf-8")
 
         store.backend.set_loop_state(new_state, cycle_round=new_round)
 
@@ -627,22 +704,22 @@ def run_build(
 @click.option(
     "--out-dir",
     default=None,
-    help=(
-        "Directorio base de artefactos "
-        "(default: <workspace>/networks/ o <store_dir>/networks/)."
-    ),
+    help=("Directorio base de artefactos (default: <workspace>/networks/)."),
 )
 @click.option(
     "--scope",
     "scope",
-    type=click.Choice(["all", "accepted", "seeds"]),
-    default="all",
+    type=click.Choice(["active", "all", "accepted", "seeds"]),
+    default="active",
     show_default=True,
     help=(
         "Filtra el corpus antes de construir las redes. "
-        "'all' = corpus completo (default); "
-        "'accepted' = semillas (is_seed=True) + papers aceptados; "
-        "'seeds' = solo semillas (is_seed=True). "
+        "'active' (default) = todo el carril menos los rechazados. "
+        "'all' = todo el carril, incluidos los rechazados. "
+        "'accepted' = semillas + aceptados, sin los rechazados (una semilla "
+        "rechazada queda fuera). "
+        "'seeds' = solo las semillas, incluidas las rechazadas (la cohorte de "
+        "partida). "
         "Si el scope deja 0 papers, termina con exit 0 y un warning accionable."
     ),
 )
@@ -714,8 +791,8 @@ def build_cmd(
 ) -> None:
     """Computa redes bibliométricas y escribe artefactos.
 
-    Sin ``--spec``: usa Networks.quick (4-5 redes principales).
-    Con ``--spec``: carga el YAML y construye cada red con Networks.build.
+    Sin --spec: usa Networks.quick (4-5 redes principales).
+    Con --spec: carga el YAML y construye cada red con Networks.build.
 
     En ambos modos transiciona a BUILT y sella networks/.corpus_hash.
     """

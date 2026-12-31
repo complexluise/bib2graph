@@ -54,11 +54,15 @@ from typing import Any
 import httpx
 import pyarrow as pa
 
-from bib2graph.constants import Col, CurationStatus, Provider
+from bib2graph.constants import Col, CurationStatus, Provider, normalize_doi
 from bib2graph.corpus import Corpus, EquationRef, _rows_with_ids
 from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent, SourceKind
 from bib2graph.service.errors import NetworkError
-from bib2graph.sources.openalex import _normalize_doi
+from bib2graph.sources._http import (
+    HTTP_TIMEOUT,
+    TRANSIENT_ERRORS,
+    timeout_network_error,
+)
 
 from .base import SeedResult
 
@@ -191,7 +195,7 @@ def _paper_to_row(
         Dict con todas las columnas del schema canónico.
     """
     external_ids: dict[str, Any] = paper.get("externalIds") or {}
-    doi = _normalize_doi(external_ids.get("DOI"))
+    doi = normalize_doi(external_ids.get("DOI"))
     source_id = paper.get("paperId")
 
     authors_list: list[dict[str, Any]] = paper.get("authors") or []
@@ -229,7 +233,7 @@ def _paper_to_row(
         ref_id = ref.get("paperId")
         if ref_id:
             references_id.append(ref_id)
-        ref_doi = _normalize_doi((ref.get("externalIds") or {}).get("DOI"))
+        ref_doi = normalize_doi((ref.get("externalIds") or {}).get("DOI"))
         if ref_doi:
             references_doi.append(ref_doi)
 
@@ -355,8 +359,11 @@ class SemanticScholarSource:
                 transport=self._transport,
                 base_url=self._base_url,
                 headers=headers,
+                timeout=HTTP_TIMEOUT,
             )
-        return httpx.Client(base_url=self._base_url, headers=headers)
+        return httpx.Client(
+            base_url=self._base_url, headers=headers, timeout=HTTP_TIMEOUT
+        )
 
     # Request con retry/backoff (compartido por seed, batch y citations)
 
@@ -380,12 +387,17 @@ class SemanticScholarSource:
             httpx.HTTPStatusError: Código no retryable (propaga de inmediato) o
                 retryable 5xx distinto de 504 agotado.
         """
-        last_exc: httpx.HTTPStatusError | None = None
+        last_exc: httpx.HTTPStatusError | httpx.TransportError | None = None
         for attempt in range(_RETRY_MAX_ATTEMPTS):
             try:
                 resp = client.request(method, path, params=params, json=json)
                 resp.raise_for_status()
                 return resp
+            except TRANSIENT_ERRORS as exc:
+                # H7: un ReadTimeout se reintenta con backoff como un 5xx.
+                last_exc = exc
+                if attempt < _RETRY_MAX_ATTEMPTS - 1:
+                    time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code not in _RETRY_STATUS_CODES:
                     raise
@@ -393,6 +405,8 @@ class SemanticScholarSource:
                 if attempt < _RETRY_MAX_ATTEMPTS - 1:
                     time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
         assert last_exc is not None
+        if isinstance(last_exc, httpx.TransportError):
+            raise timeout_network_error("Semantic Scholar", last_exc) from last_exc
         status = last_exc.response.status_code
         endpoint = "/paper/{id}/citations" if path.endswith("/citations") else path
         if status == 429:

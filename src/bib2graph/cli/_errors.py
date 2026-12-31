@@ -44,6 +44,8 @@ import httpx
 from bib2graph.backends.base import ProviderMismatchError
 from bib2graph.cli._options import json_mode as _resolve_json_mode
 from bib2graph.service.errors import (
+    MSG_SERVER_DISCONNECTED,
+    MSG_UPSTREAM_TIMEOUT,
     B2GError,
     DataError,
     DependencyError,
@@ -100,6 +102,10 @@ def _emit_error_envelope(
         emit(envelope)
     else:
         print(f"Error: {message}", file=sys.stderr)
+
+
+#: Cortes de conexión del servidor (N3): transitorios, no son problema local.
+_TRANSIENT_DISCONNECTS = (httpx.RemoteProtocolError, httpx.ReadError)
 
 
 def handle_errors(command: str) -> Callable[[F], F]:
@@ -192,10 +198,37 @@ def handle_errors(command: str) -> Callable[[F], F]:
                 # en loop y quema más cuota ante un 429 account-wide.
                 if subcode == "RATE_LIMITED":
                     msg = _rate_limit_fallback_message(exc)
+                elif subcode in ("AUTH_OR_QUOTA", "FORBIDDEN"):
+                    from bib2graph.service.errors import (
+                        auth_status_message,
+                        response_detail,
+                    )
+
+                    auth_msg = auth_status_message(
+                        401 if subcode == "AUTH_OR_QUOTA" else 403,
+                        _host_of_http_error(exc),
+                        response_detail(getattr(exc, "response", None)),
+                    )
+                    assert auth_msg is not None
+                    msg = auth_msg
+                elif subcode == "UPSTREAM_TIMEOUT":
+                    msg = (
+                        MSG_SERVER_DISCONNECTED
+                        if isinstance(exc, _TRANSIENT_DISCONNECTS)
+                        else MSG_UPSTREAM_TIMEOUT
+                    )
+                elif isinstance(exc, httpx.ConnectError):
+                    # Solo un fallo de conexión real (DNS / sin red) justifica
+                    # apuntar a la conectividad local (N3).
+                    msg = (
+                        f"No se pudo conectar ({type(exc).__name__}): {exc}. "
+                        "Verificá tu conexión a internet y reintentá."
+                    )
                 else:
                     msg = (
                         f"Error de red ({type(exc).__name__}): {exc}. "
-                        "Verificá tu conexión a internet y reintentá."
+                        "Puede ser transitorio del servidor; reintentá en unos "
+                        "minutos."
                     )
                 _emit_error_envelope(
                     command,
@@ -210,6 +243,18 @@ def handle_errors(command: str) -> Callable[[F], F]:
         return wrapper  # type: ignore[return-value]
 
     return decorator
+
+
+def _host_of_http_error(exc: httpx.HTTPError) -> str | None:
+    """Host de la request fallida (para mensajes conscientes del proveedor)."""
+    response = getattr(exc, "response", None)
+    if response is None:
+        return None
+    try:
+        return str(response.request.url.host)
+    except (RuntimeError, AttributeError):
+        # httpx lanza RuntimeError si la response no tiene request asociada.
+        return None
 
 
 def _subcode_for_http_error(exc: httpx.HTTPError) -> str | None:
@@ -235,7 +280,7 @@ def _subcode_for_http_error(exc: httpx.HTTPError) -> str | None:
         status_code = getattr(response, "status_code", None)
         if status_code is not None:
             return subcode_for_status(int(status_code))
-    if isinstance(exc, httpx.TimeoutException):
+    if isinstance(exc, (httpx.TimeoutException, *_TRANSIENT_DISCONNECTS)):
         return "UPSTREAM_TIMEOUT"
     return None
 
@@ -272,7 +317,7 @@ def _rate_limit_fallback_message(exc: httpx.HTTPError) -> str:
     if retry_after:
         msg += f" OpenAlex indicó Retry-After: {retry_after}."
     msg += (
-        " Esperá el reset de cuota, o reducí el alcance del forrajeo"
-        " (--top/--ids acotan cuántos papers se piden; ver #309)."
+        " Esperá el reset de cuota, o reducí el alcance de la consulta"
+        " (menos papers por pedido)."
     )
     return msg

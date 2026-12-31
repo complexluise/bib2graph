@@ -334,8 +334,8 @@ class TestOpenAlexRateLimitMessage306:
         assert "Retry-After" not in msg
 
     def test_mensaje_429_sugiere_reducir_alcance(self) -> None:
-        """El mensaje sugiere reducir el alcance del forrajeo (--top/--ids,
-        #309) como alternativa a esperar el reset (#306 DoD)."""
+        """El mensaje sugiere reducir el alcance de la consulta como
+        alternativa a esperar el reset (#306 DoD)."""
         from bib2graph.service.errors import NetworkError
 
         def handler_siempre_429(request: httpx.Request) -> httpx.Response:
@@ -351,8 +351,8 @@ class TestOpenAlexRateLimitMessage306:
             source.fetch_citing_batch(["W1"])
 
         msg = str(exc_info.value)
-        assert "--top" in msg or "--ids" in msg
-        assert "#309" in msg
+        # Genérico: el source no conoce el verbo (no nombra flags de chain en seed).
+        assert "reducí el alcance" in msg
 
 
 class TestEnvelopeErrorSubcode:
@@ -554,8 +554,19 @@ class TestWorkspaceEchoHelpers:
         monkeypatch.chdir(ws_dir)
         monkeypatch.delenv("B2G_WORKSPACE", raising=False)
 
+        # #382: cwd == raíz del workspace -> no se subió: sin warning.
         ws = resolve_workspace({"workspace": None})
         assert ws.source == "cwd"
+        assert ws.walked_up is False
+        assert workspace_walkup_warning(ws) == []
+
+        # cwd = subdirectorio -> se subió de directorio: con warning.
+        sub = ws_dir / "networks" / "sub"
+        sub.mkdir(parents=True)
+        monkeypatch.chdir(sub)
+        ws = resolve_workspace({"workspace": None})
+        assert ws.source == "cwd"
+        assert ws.walked_up is True
         assert workspace_walkup_warning(ws) == [WORKSPACE_WALKUP_WARNING]
 
 
@@ -696,12 +707,22 @@ class TestCicloCommandsWorkspaceEcho:
         from bib2graph.cli._store import WORKSPACE_WALKUP_WARNING
 
         ws_dir = self._init_ws_with_store(tmp_path)
-        monkeypatch.chdir(ws_dir)
         monkeypatch.delenv("B2G_WORKSPACE", raising=False)
-
         runner = CliRunner()
-        result = runner.invoke(b2g, ["status", "--json"])
 
+        # #382: en la raíz del workspace no hay walk-up real -> sin warning.
+        monkeypatch.chdir(ws_dir)
+        result = runner.invoke(b2g, ["status", "--json"])
+        assert result.exit_code == 0
+        envelope = json.loads(result.output)
+        assert envelope["data"]["workspace"]["source"] == "cwd"
+        assert WORKSPACE_WALKUP_WARNING not in envelope["warnings"]
+
+        # Desde un subdirectorio sí se subió: warning accionable.
+        sub = ws_dir / "networks"
+        sub.mkdir(exist_ok=True)
+        monkeypatch.chdir(sub)
+        result = runner.invoke(b2g, ["status", "--json"])
         assert result.exit_code == 0
         envelope = json.loads(result.output)
         assert envelope["data"]["workspace"]["source"] == "cwd"
