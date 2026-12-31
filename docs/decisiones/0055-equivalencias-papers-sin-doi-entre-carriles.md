@@ -234,3 +234,14 @@ derivada, la sincronización por clase, la población inicial y `read show`.
   - `corpus_hash` de un carril sin cambios de curación es idéntico con y sin la tabla.
 - `test_read_show_equivalents` (`--json`: lista vacía y con un elemento; modo humano).
 - `test_no_sql_crudo_sobre_corpus_fuera_de_backends` sigue verde.
+
+## Notas de implementación (2026-12-30)
+
+- **Conflicto humano** se evalúa como "las decisiones humanas de la clase tienen estados efectivos
+  distintos". Dos `accepted` humanos más un `candidate` **no** son conflicto (la lectura literal
+  anterior lo descartaba sin motivo).
+- La población inicial se sella con `store_meta.equivalences_version = "1"` (sin subir
+  `schema_version`); `store_meta` deja de tener una sola clave.
+- Tras recalcular, se sincronizan también los ids de clases nuevas o cambiadas, no solo los escritos.
+- El recálculo es O(n) en Python sobre todo el carril en cada escritura multi-carril; su costo a
+  escala se mide en la tanda de rendimiento de 0.17.0.

@@ -110,6 +110,8 @@ _DDL_CORPUS = _DDL_CORPUS_TEMPLATE.format(name="corpus")
 
 # ADR 0053 D2.4: versión del esquema del store.  Ausente = "1" (pre-#253).
 _STORE_SCHEMA_VERSION = "4"
+# ADR 0055 D4: sello de la población inicial de ``paper_equivalences``.
+_EQUIVALENCES_VERSION = "1"
 _DDL_STORE_META = """
 CREATE TABLE IF NOT EXISTS store_meta (
     key   VARCHAR PRIMARY KEY,
@@ -156,6 +158,17 @@ CREATE TABLE IF NOT EXISTS external_ids (
     engine   VARCHAR NOT NULL,
     id       VARCHAR NOT NULL,
     PRIMARY KEY (paper_id, engine)
+)
+"""
+
+# ADR 0055 D1: tabla lateral DERIVADA (se recalcula entera desde ``corpus`` con
+# ``equivalence.compute_equivalences``).  Solo ids en clases de >= 2 ids.  No viaja
+# en el snapshot ni entra en el ``corpus_hash``; perderla no pierde información.
+_DDL_PAPER_EQUIVALENCES = """
+CREATE TABLE IF NOT EXISTS paper_equivalences (
+    id       VARCHAR PRIMARY KEY,
+    class_id VARCHAR NOT NULL,
+    evidence VARCHAR NOT NULL
 )
 """
 
@@ -465,7 +478,9 @@ def _dedup_merge_table(table: pa.Table) -> pa.Table:
 
 
 # SQL de sincronización de curación entre carriles (ADR 0053 D2.2).
-# Fold de ``_merge_curation_status`` sobre las N filas de un mismo ``id``:
+# ADR 0055 D3: la partición es por CLASE de equivalencia
+# (``COALESCE(class_id, id)``); un id sin clase es su propia clase.
+# Fold de ``_merge_curation_status`` sobre las N filas de un mismo grupo:
 # gana la decisión humana más reciente por ``decided_at`` (las filas sin decisión
 # humana pierden contra las que la tienen); desempate por prioridad
 # accepted > rejected > candidate.  Es el orden lexicográfico
@@ -473,34 +488,45 @@ def _dedup_merge_table(table: pa.Table) -> pa.Table:
 # Set-based: una sola sentencia UPDATE, solo para ids tocados que existen en más
 # de un carril, y solo escribe las filas cuyo estado difiere del efectivo.
 _SYNC_CURATION_SQL = """
-UPDATE corpus SET curation_status = winner.status
+UPDATE corpus SET curation_status = members.status
 FROM (
-    SELECT id, curation_status AS status
+    SELECT DISTINCT g.id, winner.status
     FROM (
-        SELECT id, curation_status,
-               ROW_NUMBER() OVER (
-                   PARTITION BY id
-                   ORDER BY ts DESC NULLS LAST, prio DESC
-               ) AS rn
+        SELECT c.id, COALESCE(e.class_id, c.id) AS grp
+        FROM corpus c LEFT JOIN paper_equivalences e ON e.id = c.id
+    ) AS g
+    JOIN (
+        SELECT grp, curation_status AS status
         FROM (
-            SELECT id, curation_status,
-                   _latest_human_decided_at_udf(provenance) AS ts,
-                   CASE curation_status
-                       WHEN 'accepted' THEN 2
-                       WHEN 'rejected' THEN 1
-                       ELSE 0
-                   END AS prio
-            FROM corpus
-            WHERE id IN (
-                SELECT id FROM corpus
-                WHERE id IN (SELECT id FROM _sync_ids)
-                GROUP BY id HAVING COUNT(*) > 1
-            )
-        ) AS touched
-    ) AS ranked
-    WHERE rn = 1
-) AS winner
-WHERE corpus.id = winner.id AND corpus.curation_status <> winner.status
+            SELECT grp, curation_status,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY grp
+                       ORDER BY ts DESC NULLS LAST, prio DESC
+                   ) AS rn
+            FROM (
+                SELECT t.grp, c.curation_status,
+                       _latest_human_decided_at_udf(c.provenance) AS ts,
+                       CASE c.curation_status
+                           WHEN 'accepted' THEN 2
+                           WHEN 'rejected' THEN 1
+                           ELSE 0
+                       END AS prio
+                FROM (
+                    SELECT c2.id, COALESCE(e2.class_id, c2.id) AS grp
+                    FROM corpus c2 LEFT JOIN paper_equivalences e2 ON e2.id = c2.id
+                ) AS t
+                JOIN corpus c ON c.id = t.id
+                WHERE t.grp IN (
+                    SELECT COALESCE(e3.class_id, s.id)
+                    FROM _sync_ids s
+                    LEFT JOIN paper_equivalences e3 ON e3.id = s.id
+                )
+            ) AS touched
+        ) AS ranked
+        WHERE rn = 1
+    ) AS winner ON winner.grp = g.grp
+) AS members
+WHERE corpus.id = members.id AND corpus.curation_status <> members.status
 """
 
 # Columnas v1 (sin ``provider``) de las hermanas que la migración reconstruye.
@@ -519,6 +545,7 @@ _DATA_TABLES = (
     "filter_log",
     "enricher_log",
     "equations",
+    "paper_equivalences",
 )
 
 
@@ -670,6 +697,7 @@ class DuckDBBackend:
         self._con.execute(_DDL_FILTER_LOG)
         self._con.execute(_DDL_ENRICHER_LOG)
         self._con.execute(_DDL_EQUATIONS)
+        self._con.execute(_DDL_PAPER_EQUIVALENCES)
         self._register_udfs()
         if not had_corpus:
             self._con.execute(
@@ -693,6 +721,7 @@ class DuckDBBackend:
             "CREATE OR REPLACE TEMP VIEW corpus_lane AS "
             f"SELECT * FROM main.corpus WHERE provider = '{self._provider.value}'"
         )
+        self._ensure_equivalences()
 
     def _migrate(self, version: str) -> None:
         """Migra el store a la versión vigente en UNA transacción (ADR 0053 D2.4/D3).
@@ -1208,6 +1237,107 @@ class DuckDBBackend:
         finally:
             self._con.unregister("_sync_ids")
 
+    def _multi_lane(self) -> bool:
+        """``True`` si el store tiene filas de más de un carril (``LIMIT 1``)."""
+        row = self._con.execute(
+            "SELECT 1 FROM corpus "
+            "WHERE provider <> (SELECT provider FROM corpus LIMIT 1) LIMIT 1"
+        ).fetchone()
+        return row is not None
+
+    def _rebuild_equivalences(self) -> list[str]:
+        """Recalcula ``paper_equivalences`` entera desde ``corpus`` (ADR 0055 D4).
+
+        Lee TODOS los carriles (segundo método del backend que cruza carriles,
+        junto a ``lane_counts``).  Con un solo carril no llama a la función pura:
+        solo vacía la tabla si quedaba algo.  Idempotente.
+
+        Returns:
+            Ids cuya clase es nueva o cambió (para expandir la sincronización).
+        """
+        old = dict(
+            self._con.execute("SELECT id, class_id FROM paper_equivalences").fetchall()
+        )
+        if not self._multi_lane():
+            if old:
+                self._con.execute("DELETE FROM paper_equivalences")
+            return []
+        from bib2graph.equivalence import compute_equivalences
+
+        source = self._con.execute(
+            "SELECT id, provider, title, year, authors_raw, curation_status, "
+            "provenance FROM corpus"
+        ).to_arrow_table()
+        result = compute_equivalences(source)
+        if not old and len(result) == 0:
+            return []
+        self._con.execute("DELETE FROM paper_equivalences")
+        if len(result) > 0:
+            self._con.register("_equiv_new", result)
+            try:
+                self._con.execute(
+                    "INSERT INTO paper_equivalences "
+                    "SELECT id, class_id, evidence FROM _equiv_new"
+                )
+            finally:
+                self._con.unregister("_equiv_new")
+        pairs = zip(
+            result.column("id").to_pylist(),
+            result.column("class_id").to_pylist(),
+            strict=True,
+        )
+        return [i for i, c in pairs if old.get(i) != c]
+
+    def _ensure_equivalences(self) -> None:
+        """Población inicial (ADR 0055 D4): una vez por store, sella la versión."""
+        row = self._con.execute(
+            "SELECT value FROM store_meta WHERE key = 'equivalences_version'"
+        ).fetchone()
+        if row is not None and row[0] == _EQUIVALENCES_VERSION:
+            return
+        changed = self._rebuild_equivalences()
+        if changed:
+            self._sync_curation_across_lanes(changed)
+        self._con.execute(
+            "INSERT OR REPLACE INTO store_meta (key, value) "
+            "VALUES ('equivalences_version', ?)",
+            [_EQUIVALENCES_VERSION],
+        )
+
+    def _after_write(self, ids: pa.Array | list[str]) -> None:
+        """Recalcula equivalencias y sincroniza la curación (ADR 0055 D4)."""
+        written = ids.to_pylist() if isinstance(ids, pa.Array) else list(ids)
+        self._sync_curation_across_lanes([*written, *self._rebuild_equivalences()])
+
+    def equivalents_of(self, paper_id: str) -> list[dict[str, Any]]:
+        """Ids equivalentes a ``paper_id`` según ``paper_equivalences`` (ADR 0055 D5).
+
+        Returns:
+            ``[{"id", "providers": [carriles], "evidence"}]`` ordenado por id;
+            ``[]`` si el id no está en ninguna clase.
+        """
+        rows = self._con.execute(
+            "SELECT e2.id, e2.evidence FROM paper_equivalences e1 "
+            "JOIN paper_equivalences e2 ON e1.class_id = e2.class_id "
+            "WHERE e1.id = ? AND e2.id <> ? ORDER BY e2.id",
+            [paper_id, paper_id],
+        ).fetchall()
+        if not rows:
+            return []
+        lanes: dict[str, list[str]] = {}
+        for id_, provider in self._con.execute(
+            "SELECT DISTINCT id, provider FROM corpus "
+            "WHERE id IN (SELECT e2.id FROM paper_equivalences e1 "
+            "JOIN paper_equivalences e2 ON e1.class_id = e2.class_id "
+            "WHERE e1.id = ?) ORDER BY id, provider",
+            [paper_id],
+        ).fetchall():
+            lanes.setdefault(str(id_), []).append(str(provider))
+        return [
+            {"id": str(i), "providers": lanes.get(str(i), []), "evidence": str(ev)}
+            for i, ev in rows
+        ]
+
     def _upsert_table(self, table: pa.Table) -> None:
         """Hace upsert de todas las filas de ``table`` en la base de datos.
 
@@ -1260,7 +1390,7 @@ class DuckDBBackend:
             self._con.execute(_BULK_INSERT_NEW_SQL, [start])
         finally:
             self._con.unregister("_incoming_upsert")
-        self._sync_curation_across_lanes(table.column(Col.ID).combine_chunks())
+        self._after_write(table.column(Col.ID).combine_chunks())
 
     def _clone(self) -> DuckDBBackend:
         """Crea una nueva instancia apuntando al mismo archivo (path compartido).
@@ -1347,7 +1477,7 @@ class DuckDBBackend:
         seq: int = int(result[0]) + 1 if result else 1
         params = [*_row_to_params(row), seq]
         new_backend._con.execute(_UPSERT_SQL, params)
-        new_backend._sync_curation_across_lanes([str(row[Col.ID])])
+        new_backend._after_write([str(row[Col.ID])])
         return new_backend
 
     def merge(self, other_table: pa.Table) -> DuckDBBackend:
@@ -1947,6 +2077,7 @@ class DuckDBBackend:
             "DELETE FROM corpus WHERE provider = ?", [self._provider.value]
         )
         if len(table) == 0:
+            self._rebuild_equivalences()
             return
         table = _dedup_merge_table(table)
         # Tras DELETE la tabla está vacía: INSERT directo sin filtro NOT IN
@@ -1960,7 +2091,7 @@ class DuckDBBackend:
             self._con.execute(_SIMPLE_INSERT_SQL)
         finally:
             self._con.unregister("_incoming_upsert")
-        self._sync_curation_across_lanes(table.column(Col.ID).combine_chunks())
+        self._after_write(table.column(Col.ID).combine_chunks())
 
     def query(self, sql: str) -> pa.Table:
         """Ejecuta una consulta SQL sobre el backend y devuelve tabla Arrow.

@@ -353,7 +353,9 @@ def test_migracion_v2_a_v3_es_transaccional(
             DuckDBBackend(path=path)
     # ROLLBACK: sigue v2 con el id viejo y sin tablas temporales a medias.
     assert _raw(path, "SELECT id FROM corpus") == [(accent,)]
-    assert _raw(path, "SELECT value FROM store_meta") == [("2",)]
+    assert _raw(path, "SELECT value FROM store_meta WHERE key = 'schema_version'") == [
+        ("2",)
+    ]
     assert (
         _raw(
             path,

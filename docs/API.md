@@ -526,8 +526,8 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   resolución que `curate accept`/`reject`, ADR 0049). El DOI de entrada pasa por `normalize_doi` antes
   de comparar: `https://doi.org/10.1/X` resuelve igual que `10.1/x` (0.16.0, ADR
   [0054](decisiones/0054-normalizador-unico-doi-migracion-v4.md)). `data` = la fila completa del corpus (~14 campos)
-  más **`equivalents`** (0.16.0, ADR [0055](decisiones/0055-equivalencias-papers-sin-doi-entre-carriles.md);
-  en implementación): lista **siempre presente** (vacía si no hay), aditiva, de los ids que §1.1
+  más **`equivalents`** (0.16.0, ADR [0055](decisiones/0055-equivalencias-papers-sin-doi-entre-carriles.md)):
+  lista **siempre presente** (vacía si no hay), aditiva, de los ids que §1.1
   *Equivalencias* da por el mismo trabajo en otros carriles, cada uno `{id, providers: [<carril>…],
   evidence}`. El modo humano suma la línea `Equivalentes: <id> (<carriles>)`.
   `--id` sin match → `DataError` exit 2.
@@ -1251,7 +1251,7 @@ cae en `src:`, que es distinto en cada proveedor. Su curación viaja entre carri
 **equivalencias**, no por `id` (abajo).
 
 **Equivalencias entre carriles** (0.16.0, ADR
-[0055](decisiones/0055-equivalencias-papers-sin-doi-entre-carriles.md), #351; en implementación). Tabla
+[0055](decisiones/0055-equivalencias-papers-sin-doi-entre-carriles.md), #351). Tabla
 lateral **derivada** `paper_equivalences(id PK, class_id, evidence)` que agrupa ids distintos de
 carriles distintos que son el mismo trabajo, **sin cambiar ids ni fusionar registros**. Solo sirve
 para que la curación viaje (§4.0). La calcula la función pura
@@ -2068,7 +2068,7 @@ que sale de ella (`load()`, `to_arrow()`, `query`) es de ese carril
   aceptado en un carril **entra aceptado** en otro, y `curate filter` en un carril no rechaza lo que
   otro aceptó (ADR 0044). `is_seed` **sí** es por carril.
   **Por clase de equivalencia** (0.16.0, ADR
-  [0055](decisiones/0055-equivalencias-papers-sin-doi-entre-carriles.md); en implementación): la
+  [0055](decisiones/0055-equivalencias-papers-sin-doi-entre-carriles.md)): la
   sentencia particiona por `COALESCE(paper_equivalences.class_id, id)` y expande los ids tocados a sus
   clases, así que la curación también viaja entre ids distintos que §1.1 *Equivalencias* da por el
   mismo trabajo (papers sin DOI). `paper_equivalences` se recalcula al final de `_upsert_table`,

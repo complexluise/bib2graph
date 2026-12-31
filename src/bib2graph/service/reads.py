@@ -289,6 +289,8 @@ def get_paper(
         "references_id": row.get(Col.REFERENCES_ID),
         "cited_by_id": row.get(Col.CITED_BY_ID),
         "provenance": provenance,
+        # ADR 0055 D5: ids equivalentes en otros carriles (lista siempre presente).
+        "equivalents": store.backend.equivalents_of(str(row.get(Col.ID))),
     }
 
 
