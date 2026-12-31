@@ -434,7 +434,7 @@ def test_build_hint_cocitacion_apunta_a_chain_forward(tmp_path: Path) -> None:
     data = run_build(db_path, out_dir=out_dir, corpus_scope="all", transport=transport)
 
     hints = " ".join(data["warnings"])
-    assert "chain forward" in hints, (
+    assert "chain --direction forward" in hints, (
         f"Debe apuntar a `chain forward` (ADR 0048); warnings={data['warnings']!r}"
     )
 
@@ -464,7 +464,7 @@ def test_build_sin_hint_cuando_cited_by_ya_poblado(tmp_path: Path) -> None:
     data = run_build(db_path, out_dir=out_dir, corpus_scope="all", transport=transport)
 
     hints = " ".join(data["warnings"])
-    assert "chain forward" not in hints, (
+    assert "chain --direction forward" not in hints, (
         f"Con cited_by_id poblado no debe sugerir chain forward; got {data['warnings']!r}"
     )
 

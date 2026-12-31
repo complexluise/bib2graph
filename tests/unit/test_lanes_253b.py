@@ -424,3 +424,17 @@ def test_resolve_dois_provider_sin_capacidad_no_migra_store_v1(tmp_path: Path) -
     finally:
         con.close()
     assert "provider" not in cols  # sigue siendo esquema v1
+
+
+def test_get_workspace_stale_solo_para_el_carril_sellado(tmp_path: Path) -> None:
+    """D2: reads.get_workspace aplica la misma regla que `b2g status` (#357)."""
+    from bib2graph.service.reads import get_workspace
+
+    ws = _two_lane_ws(tmp_path)
+    assert _run(ws, "build", "--json").exit_code == 0  # sella openalex
+    _put(ws, OA, _lane_rows("openalex", ["d"]))  # cambia el carril sellado
+
+    assert get_workspace(ws)["networks_cache_stale"] is True
+    assert get_workspace(ws, OA)["networks_cache_stale"] is True
+    # Otro carril: el sello es ajeno, no aplica (antes daba falso stale).
+    assert get_workspace(ws, S2)["networks_cache_stale"] is False

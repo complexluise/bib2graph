@@ -518,7 +518,7 @@ class TestDoajCli:
             "institution_collab" not in nets or nets["institution_collab"]["edges"] == 0
         )
         # Sin sugerir `chain forward` (DOAJ no lo soporta).
-        assert not any("chain forward" in w for w in data["warnings"])
+        assert not any("chain --direction forward" in w for w in data["warnings"])
         assert (tmp_path / "nets" / ".provider").read_text("utf-8") == "doaj"
 
 

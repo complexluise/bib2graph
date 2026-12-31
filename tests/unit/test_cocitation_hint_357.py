@@ -26,7 +26,9 @@ def test_tres_caminos_sugieren_el_mismo_comando(tmp_path: Path) -> None:
     # 1) fix_command (status / read top / envelope --json)
     preview = predict_build_preview(_make_corpus(*rows))
     coc = next(e for e in preview if e["kind"] == str(NetworkKind.COCITATION))
-    assert coc["fix_command"] == COCITATION_FIX_COMMAND == "b2g chain forward"
+    assert (
+        coc["fix_command"] == COCITATION_FIX_COMMAND == "b2g chain --direction forward"
+    )
 
     # 2) chain --preview
     store_path = tmp_path / "lib.duckdb"
@@ -39,3 +41,36 @@ def test_tres_caminos_sugieren_el_mismo_comando(tmp_path: Path) -> None:
     # 3) build (semillas sin aceptar → no corre la pasada cited_by)
     build = run_build(store_path)
     assert any(COCITATION_FIX_COMMAND in w for w in build["warnings"])
+
+
+def _assert_invocable(command: str) -> None:
+    """Resuelve ``b2g <args>`` contra el grupo Click real (falla si no existe)."""
+    import shlex
+
+    import click
+
+    from bib2graph.cli import b2g as cli
+
+    parts = shlex.split(command)
+    assert parts[0] == "b2g"
+    ctx = click.Context(cli, info_name="b2g")
+    # Resolver subcomando y parsear sus opciones/argumentos sin ejecutarlo.
+    cmd_name, cmd, rest = cli.resolve_command(ctx, parts[1:])
+    assert cmd is not None
+    sub_ctx = cmd.make_context(
+        cmd_name, list(rest), parent=ctx, resilient_parsing=False
+    )
+    del sub_ctx
+
+
+def test_fix_command_es_invocable_contra_el_grupo_click_real() -> None:
+    _assert_invocable(COCITATION_FIX_COMMAND)
+
+
+def test_fix_commands_del_preview_son_invocables() -> None:
+    rows = [_row("P1", source_id="W1", references_id=["R1"], cited_by_id=None)]
+    preview = predict_build_preview(_make_corpus(*rows))
+    cmds = [e["fix_command"] for e in preview if e["fix_command"]]
+    assert cmds
+    for cmd in cmds:
+        _assert_invocable(str(cmd))

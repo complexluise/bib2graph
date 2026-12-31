@@ -110,6 +110,51 @@ def _open_lane(ws: Workspace, provider: Provider | str | None) -> Any:
     return _open_readonly(ws.library_path, provider or ws.provider, ws.provider)
 
 
+def networks_cache_staleness(
+    ws: Workspace, provider: Provider | str | None = None
+) -> tuple[bool, Provider | None]:
+    """Staleness de la cache ``networks/`` — regla única para status y reads.
+
+    La cache es de UN carril (``networks/.provider``, ADR 0053 D2.3/R5) y se
+    selló con un scope (``networks/.scope``, ADR 0056 D2).  Solo se evalúa si
+    el carril consultado ES el sellado, y contra el scope sellado: comparar el
+    hash de otro carril contra el sello ajeno daría un falso stale.
+
+    Args:
+        ws: Workspace resuelto.
+        provider: Carril consultado (``None`` = por defecto de la investigación).
+
+    Returns:
+        ``(stale, sealed_lane)``.  ``sealed_lane`` es ``None`` si no hay cache
+        sellada (sin ``.corpus_hash``); ``stale`` es ``False`` cuando el carril
+        consultado no es el sellado.
+
+    Raises:
+        DataError: Si ``networks/.provider`` es ilegible.
+    """
+    from bib2graph.backends.memory import compute_corpus_hash
+
+    if ws.read_networks_corpus_hash() is None:
+        return False, None
+    try:
+        sealed_lane = ws.read_networks_provider()
+    except ValueError as exc:
+        raise DataError(
+            f"networks/.provider ilegible: {exc}. Regenerá la cache con 'b2g build'."
+        ) from exc
+    queried = provider or ws.provider
+    if str(sealed_lane) != str(queried):
+        return False, sealed_lane
+    store = _open_lane(ws, sealed_lane)
+    try:
+        live_hash = compute_corpus_hash(
+            store.load().scoped(ws.read_networks_scope()).to_arrow()
+        )
+    finally:
+        store.close()
+    return ws.is_networks_cache_stale(live_hash), sealed_lane
+
+
 def get_workspace(
     ws: Workspace, provider: Provider | str | None = None
 ) -> dict[str, Any]:
@@ -131,7 +176,6 @@ def get_workspace(
     Raises:
         StoreError: Si el store no existe o está bloqueado.
     """
-    from bib2graph.backends.memory import compute_corpus_hash
     from bib2graph.constants import Col
     from bib2graph.cycle import CURATION_ACTIONS, available_transitions
 
@@ -152,10 +196,8 @@ def get_workspace(
 
     total = sum(counts.values())
 
-    corpus = store.load()
-    # ADR 0056 D2: el hash vivo se calcula sobre el subconjunto que sembró build.
-    live_hash = compute_corpus_hash(corpus.scoped(ws.read_networks_scope()).to_arrow())
-    networks_cache_stale = ws.is_networks_cache_stale(live_hash)
+    # ADR 0056 D2 / ADR 0053 R5: regla compartida con ``b2g status``.
+    networks_cache_stale, _sealed = networks_cache_staleness(ws, provider)
 
     transitions = available_transitions(loop_state)
     curation = list(CURATION_ACTIONS)

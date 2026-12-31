@@ -31,7 +31,7 @@ from typing import Any
 import click
 
 from bib2graph.cli._envelope import build_envelope, emit, emit_human
-from bib2graph.cli._errors import DataError, handle_errors
+from bib2graph.cli._errors import handle_errors
 from bib2graph.cli._options import (
     json_mode,
     json_option,
@@ -268,35 +268,15 @@ def status_cmd(
     # ADR 0045 (#259): warning accionable si el workspace se resolvió por
     # walk-up implícito del cwd (source=="cwd").
     warnings: list[str] = list(workspace_walkup_warning(ws))
-    from bib2graph.backends.memory import compute_corpus_hash
+    from bib2graph.service.reads import networks_cache_staleness
 
-    stale = False
-    if ws.read_networks_corpus_hash() is not None:
-        try:
-            sealed_lane = ws.read_networks_provider()
-        except ValueError as exc:
-            raise DataError(
-                f"networks/.provider ilegible: {exc}. Regenerá la cache con "
-                "'b2g build'."
-            ) from exc
-        # #357: la cache es de UN carril; si se consulta otro (``--source``), el
-        # aviso de staleness no aplica a ese carril y se omite (no avisar de
-        # ``openalex`` al mirar ``doaj``).
-        if sealed_lane == provider:
-            _store = open_store_readonly(store_path, sealed_lane, ws.provider)
-            try:
-                live_hash = compute_corpus_hash(
-                    _store.load().scoped(ws.read_networks_scope()).to_arrow()
-                )
-            finally:
-                _store.close()
-            stale = ws.is_networks_cache_stale(live_hash)
-        if stale:
-            warnings.append(
-                f"La cache de redes (networks/, carril '{sealed_lane.value}') está "
-                "desactualizada: el corpus cambió desde el último build. Ejecutá "
-                f"'b2g build --source {sealed_lane.value}' para regenerarla."
-            )
+    stale, sealed_lane = networks_cache_staleness(ws, provider)
+    if stale and sealed_lane is not None:
+        warnings.append(
+            f"La cache de redes (networks/, carril '{sealed_lane.value}') está "
+            "desactualizada: el corpus cambió desde el último build. Ejecutá "
+            f"'b2g build --source {sealed_lane.value}' para regenerarla."
+        )
 
     data["networks_cache_stale"] = stale
 
@@ -315,7 +295,9 @@ def status_cmd(
             f"curación contradictorias en {len(v4_conflicts)} paper(s): {shown}{more}. "
             "Revisalos con 'b2g read show --id <id>' y re-decidí con 'b2g curate'."
         )
-    data["migration_v4_conflicts"] = v4_conflicts
+    # Tope de 10 también en el envelope (ADR 0054); el total va aparte (aditivo).
+    data["migration_v4_conflicts"] = v4_conflicts[:10]
+    data["migration_v4_conflicts_total"] = len(v4_conflicts)
 
     if json_mode(json_output):
         envelope = build_envelope(
