@@ -821,11 +821,8 @@ def test_seed_429_levanta_network_error_accionable(
 
     msg = str(exc_info.value)
     assert "429" in msg
-    assert "email" in msg.lower()
-    assert "polite" in msg.lower()
-    assert "OPENALEX_API_KEY" in msg
-    assert "ADR 0012" in msg
-    assert "api_key" in msg  # la api_key se nombra como opcional en el mensaje
+    assert "OPENALEX_API_KEY" in msg  # N4: remedio principal
+    assert "b2g seed" not in msg
 
 
 @pytest.mark.unit

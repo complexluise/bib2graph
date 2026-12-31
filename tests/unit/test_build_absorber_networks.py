@@ -375,6 +375,22 @@ class TestMinWeight:
         # Con min_weight=1 debe ser idéntico al default
         assert data_mw1["networks_built"] == data_default["networks_built"]
 
+    def test_cocitacion_omitida_aparece_en_empty_networks(self, tmp_path: Path) -> None:
+        """N5: sin ningún cited_by_id la cocitación se omite pero se reporta."""
+        from bib2graph.cli.commands.build import run_build
+
+        store_path = tmp_path / "lib.duckdb"
+        _seed_store(store_path, _rows_con_referencias())
+
+        data = run_build(store_path, out_dir=tmp_path / "nets")
+
+        assert all(n["kind"] != "cocitation" for n in data["networks"])
+        coc = [en for en in data["empty_networks"] if en["kind"] == "cocitation"]
+        assert len(coc) == 1
+        assert coc[0]["reason"]
+        assert coc[0]["fix_command"] == "b2g chain --direction forward"
+        assert "cocitation" in data["maturity"]["empty_networks"]
+
     def test_min_weight_alto_produce_redes_vacias(self, tmp_path: Path) -> None:
         """min_weight=999 filtra todas las aristas → redes vacías con warning."""
         from bib2graph.cli.commands.build import run_build

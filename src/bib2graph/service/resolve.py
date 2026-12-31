@@ -29,7 +29,12 @@ from pathlib import Path
 from typing import Any
 
 from bib2graph.constants import DEFAULT_PROVIDER, Col, Provider, normalize_doi
-from bib2graph.service.errors import MSG_UPSTREAM_TIMEOUT, NetworkError, StoreError
+from bib2graph.service.errors import (
+    MSG_SERVER_DISCONNECTED,
+    MSG_UPSTREAM_TIMEOUT,
+    NetworkError,
+    StoreError,
+)
 
 
 def _open_writable(path: Path, provider: Provider | str = DEFAULT_PROVIDER) -> Any:
@@ -131,15 +136,24 @@ def _resolve_dois_on_store(
     source = OpenAlexSource(email=email, transport=transport)
     try:
         doi_to_source_id = source.fetch_dois_to_openalex_ids(dois_to_resolve)
-    except httpx.TimeoutException as exc:
+    except (
+        httpx.TimeoutException,
+        httpx.RemoteProtocolError,
+        httpx.ReadError,
+    ) as exc:
+        msg = (
+            MSG_UPSTREAM_TIMEOUT
+            if isinstance(exc, httpx.TimeoutException)
+            else MSG_SERVER_DISCONNECTED
+        )
         raise NetworkError(
-            f"Resolución de DOIs contra OpenAlex: {MSG_UPSTREAM_TIMEOUT}",
+            f"Resolución de DOIs contra OpenAlex: {msg}",
             subcode="UPSTREAM_TIMEOUT",
         ) from exc
     except httpx.HTTPError as exc:
         raise NetworkError(
             f"Error de red al resolver DOIs contra OpenAlex: {exc}. "
-            "Verificá la conexión o reintentá más tarde."
+            "Reintentá más tarde."
         ) from exc
 
     if not doi_to_source_id:

@@ -574,7 +574,7 @@ def _preview_provider(ctx: click.Context, flag: str | None) -> tuple[Provider, A
     "equation",
     default=None,
     help=(
-        "Ecuación de búsqueda bibliográfica (modo OpenAlex directo). Los términos "
+        "Ecuación de búsqueda bibliográfica (se traduce al proveedor de --source). Los términos "
         "se combinan en AND dentro de title_and_abstract.search: agregar términos "
         "REDUCE los resultados. Usá --preview para ver la query sin gastar la "
         "llamada, o --exclude para AND NOT."
