@@ -424,3 +424,31 @@ def test_opcion_desconocida_humano_via_cli_runner() -> None:
     )
     # Click ya imprimió el usage en stderr → exit 2
     assert result.exit_code == 2
+
+
+# ---------------------------------------------------------------------------
+# H8 (#381): ``command`` del envelope = ruta completa en grupos noun-verb
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("argv", "esperado"),
+    [
+        (["curate", "reject", "--bad-flag", "--json"], "curate reject"),
+        (["curate", "accept", "--bad-flag", "--json"], "curate accept"),
+        (["read", "list", "--bad-flag", "--json"], "read list"),
+        (["read", "top", "--bad-flag", "--json"], "read top"),
+        (["snapshot", "create", "--bad-flag", "--json"], "snapshot create"),
+        (["snapshot", "nope", "--json"], "snapshot nope"),
+        (["build", "--bad-flag", "--json"], "build"),
+        (["monitor", "--json"], "monitor"),
+    ],
+)
+def test_command_del_envelope_usa_ruta_completa(argv: list[str], esperado: str) -> None:
+    with _invoke_main_capture(["b2g", *argv]) as (code, out, _err):
+        pass
+    assert code == 2
+    envelope = json.loads(out)
+    assert envelope["error"]["code"] == "USAGE_ERROR"
+    assert envelope["command"] == esperado

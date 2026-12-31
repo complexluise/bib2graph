@@ -127,11 +127,13 @@ class Workspace:
         library_path: Path,
         manifest: WorkspaceManifest | None,
         source: str,
+        walked_up: bool = False,
     ) -> None:
         self._root = root
         self._library_path = library_path
         self._manifest = manifest
         self._source = source
+        self._walked_up = walked_up
 
     @property
     def root(self) -> Path:
@@ -170,6 +172,15 @@ class Workspace:
         Valores posibles: ``"flag"``, ``"env"``, ``"cwd"``, ``"init"``.
         """
         return self._source
+
+    @property
+    def walked_up(self) -> bool:
+        """``True`` si la resolución subió de directorio desde el cwd (#382).
+
+        Solo es ``True`` con ``source == "cwd"`` cuando ``workspace.json`` no
+        estaba en el cwd mismo sino en un ancestro.
+        """
+        return self._walked_up
 
     @property
     def provider(self) -> Provider:
@@ -233,12 +244,15 @@ class Workspace:
         )
 
     @classmethod
-    def open(cls, path: Path, *, source: str = "flag") -> Workspace:
+    def open(
+        cls, path: Path, *, source: str = "flag", walked_up: bool = False
+    ) -> Workspace:
         """Abre un workspace existente desde su carpeta raíz.
 
         Args:
             path: Carpeta raíz del workspace (debe contener ``workspace.json``).
             source: Etiqueta de origen para diagnóstico.
+            walked_up: Si la resolución subió de directorio desde el cwd.
 
         Returns:
             Workspace resuelto.
@@ -261,6 +275,7 @@ class Workspace:
             library_path=library_path,
             manifest=manifest,
             source=source,
+            walked_up=walked_up,
         )
 
     @classmethod
@@ -309,7 +324,7 @@ class Workspace:
 
         found = _walk_up(cwd)
         if found is not None:
-            return cls.open(found, source="cwd")
+            return cls.open(found, source="cwd", walked_up=found != cwd.resolve())
 
         raise WorkspaceNotFoundError()
 

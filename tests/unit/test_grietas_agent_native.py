@@ -554,8 +554,19 @@ class TestWorkspaceEchoHelpers:
         monkeypatch.chdir(ws_dir)
         monkeypatch.delenv("B2G_WORKSPACE", raising=False)
 
+        # #382: cwd == raíz del workspace -> no se subió: sin warning.
         ws = resolve_workspace({"workspace": None})
         assert ws.source == "cwd"
+        assert ws.walked_up is False
+        assert workspace_walkup_warning(ws) == []
+
+        # cwd = subdirectorio -> se subió de directorio: con warning.
+        sub = ws_dir / "networks" / "sub"
+        sub.mkdir(parents=True)
+        monkeypatch.chdir(sub)
+        ws = resolve_workspace({"workspace": None})
+        assert ws.source == "cwd"
+        assert ws.walked_up is True
         assert workspace_walkup_warning(ws) == [WORKSPACE_WALKUP_WARNING]
 
 
@@ -696,12 +707,22 @@ class TestCicloCommandsWorkspaceEcho:
         from bib2graph.cli._store import WORKSPACE_WALKUP_WARNING
 
         ws_dir = self._init_ws_with_store(tmp_path)
-        monkeypatch.chdir(ws_dir)
         monkeypatch.delenv("B2G_WORKSPACE", raising=False)
-
         runner = CliRunner()
-        result = runner.invoke(b2g, ["status", "--json"])
 
+        # #382: en la raíz del workspace no hay walk-up real -> sin warning.
+        monkeypatch.chdir(ws_dir)
+        result = runner.invoke(b2g, ["status", "--json"])
+        assert result.exit_code == 0
+        envelope = json.loads(result.output)
+        assert envelope["data"]["workspace"]["source"] == "cwd"
+        assert WORKSPACE_WALKUP_WARNING not in envelope["warnings"]
+
+        # Desde un subdirectorio sí se subió: warning accionable.
+        sub = ws_dir / "networks"
+        sub.mkdir(exist_ok=True)
+        monkeypatch.chdir(sub)
+        result = runner.invoke(b2g, ["status", "--json"])
         assert result.exit_code == 0
         envelope = json.loads(result.output)
         assert envelope["data"]["workspace"]["source"] == "cwd"

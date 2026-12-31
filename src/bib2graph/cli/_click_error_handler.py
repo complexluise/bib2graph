@@ -44,22 +44,28 @@ def extract_command_from_usage_error(exc: click.exceptions.UsageError) -> str:
         exc: La excepción ``click.exceptions.UsageError`` capturada.
 
     Returns:
-        El nombre del verb intentado (``"monitor"``, ``"build"``, …) o
+        La ruta del verb intentado (``"monitor"``, ``"curate reject"``, …) o
         ``""`` si no se puede determinar. Esto es **best-effort**: para
         ``NoSuchCommand`` parseamos el ``message``; para el resto usamos
         ``exc.ctx.command.name``.
     """
     msg = exc.message or ""
+    ctx = exc.ctx
+    # Ruta de grupos padres sin el nombre del programa raíz (#381):
+    # ``b2g curate`` -> ``curate``; en el raíz queda vacío.
+    prefix = ""
+    if ctx is not None:
+        prefix = " ".join(ctx.command_path.split()[1:])
     m = _NO_SUCH_COMMAND_RE.search(msg)
     if m is not None:
-        return m.group(1)
-    ctx = exc.ctx
+        return f"{prefix} {m.group(1)}".strip()
     if ctx is not None:
         command = getattr(ctx, "command", None)
         if command is not None:
             name = getattr(command, "name", None)
             if isinstance(name, str) and name:
-                return name
+                # ``command_path`` ya incluye el nombre del comando de ctx.
+                return prefix or name
     return ""
 
 

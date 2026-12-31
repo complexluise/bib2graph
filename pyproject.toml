@@ -54,8 +54,10 @@ dependencies = [
     # CLI agente-native (ADR 0010)
     "tqdm>=4.66",
     # progreso
-    "duckdb>=0.10",
-    # biblioteca viva, persistencia por defecto (ADR 0009)
+    "duckdb>=0.10,<2",  # DuckDB 2 cambió la semántica de resultados abiertos; migración en 0.18
+    # biblioteca viva, persistencia por defecto (ADR 0009); techo <2: DuckDB 2
+    # cambió la semántica de resultados abiertos (ResourceInUseException);
+    # migración prevista en 0.18
     "httpx>=0.27",
     # cliente OpenAlex backbone; testeable con MockTransport (ADR 0007)
     "python-louvain>=0.16",
