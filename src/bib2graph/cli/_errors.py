@@ -317,7 +317,7 @@ def _rate_limit_fallback_message(exc: httpx.HTTPError) -> str:
     if retry_after:
         msg += f" OpenAlex indicó Retry-After: {retry_after}."
     msg += (
-        " Esperá el reset de cuota, o reducí el alcance del forrajeo"
-        " (--top/--ids acotan cuántos papers se piden; ver #309)."
+        " Esperá el reset de cuota, o reducí el alcance de la consulta"
+        " (menos papers por pedido)."
     )
     return msg

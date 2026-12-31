@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -291,3 +292,90 @@ class TestBudgetCuentaRefsDoi:
         # La fila no quedó procesada (tenía refs sin intentar): se reintenta entera.
         assert len(_dois_calls(calls)) == 3
         assert again["enrichment"]["refs_pending"] == 0
+
+
+class TestF1ReanudacionAvanza:
+    """F1 (e2e 0.16): corridas sucesivas con budget chico siempre reducen refs_pending."""
+
+    def test_budget_chico_sucesivo_llega_a_cero(self, tmp_path: Path) -> None:
+        from bib2graph.cli.commands.chain import run_chain
+
+        path = tmp_path / "lib.duckdb"
+        # 6 papers x 60 refs disjuntas = 360 refs = 4 lotes de 100.
+        rows = [
+            _row(
+                f"P{i}",
+                source_id=f"W{i}",
+                references_id=[f"R{i}_{j}" for j in range(60)],
+            )
+            for i in range(6)
+        ]
+        _seed_store_with_rows(path, rows)
+
+        pendings: list[int] = []
+        for _ in range(20):
+            calls: list[str] = []
+            result = run_chain(
+                path, direction="backward", budget=1, transport=_transport(calls=calls)
+            )
+            pendings.append(result["enrichment"]["refs_pending"])
+            if pendings[-1] == 0:
+                break
+        assert pendings[-1] == 0
+        # Cada corrida con trabajo pendiente persiste al menos una fila completa.
+        assert all(b < a for a, b in pairwise(pendings))
+
+    def test_filas_completas_se_persisten_y_se_reusan(self, tmp_path: Path) -> None:
+        from bib2graph.cli.commands.chain import run_chain
+
+        path = tmp_path / "lib.duckdb"
+        rows = [
+            _row(
+                f"P{i}",
+                source_id=f"W{i}",
+                references_id=[f"R{i}_{j}" for j in range(50)],
+            )
+            for i in range(4)
+        ]
+        _seed_store_with_rows(path, rows)
+        run_chain(path, direction="backward", budget=1, transport=_transport(calls=[]))
+        calls: list[str] = []
+        again = run_chain(
+            path, direction="backward", budget=1, transport=_transport(calls=calls)
+        )
+        # La 1ª corrida completó P0 y P1 (100 refs): la 2ª las reusa.
+        assert again["enrichment"]["refs_reused"] >= 100
+
+
+class TestF5BudgetUsedSinBudget:
+    def test_sin_budget_cuenta_forrajeo_mas_refs(self, tmp_path: Path) -> None:
+        from bib2graph.cli.commands.chain import run_chain
+
+        path = tmp_path / "lib.duckdb"
+        _seed_store_with_rows(path, [_row("P1", source_id="W1", references_id=["R1"])])
+        calls: list[str] = []
+        result = run_chain(
+            path,
+            direction="both",
+            transport=_transport(
+                calls=calls, citing=[_citing_work("C1", cites_ids=["W1"])]
+            ),
+        )
+        assert result["budget_used"] == len(calls)
+        assert result["budget_used"] >= 2
+        assert result["budget_stopped"] is False
+
+
+class TestF2WarningNeutro:
+    def test_warning_auth_no_dice_red(self) -> None:
+        from bib2graph.cli.commands.chain import _refs_doi_failure_warning
+        from bib2graph.service.errors import AUTH_OR_QUOTA, NetworkError
+
+        w = _refs_doi_failure_warning(NetworkError("401 x", subcode=AUTH_OR_QUOTA))
+        assert "por red" not in w
+        assert "autenticación" in w
+
+    def test_warning_red_sigue_diciendo_red(self) -> None:
+        from bib2graph.cli.commands.chain import _refs_doi_failure_warning
+
+        assert "por red" in _refs_doi_failure_warning(httpx.ConnectError("dns"))

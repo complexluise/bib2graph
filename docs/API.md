@@ -240,10 +240,10 @@ loop_state, round, enrichment, budget_used, budget_stopped, workspace, provider}
     **`data["budget_used"]`** (llamadas realizadas). `budget_used` **incluye** las requests de la pasada
     refs→DOI posterior (un request por lote de 100 referencias aún sin resolver; ADR 0038 enmienda N1/N2):
     comparten el mismo tope y, si se agota, la pasada para limpia (`enrichment.refs_pending > 0`,
-    `budget_stopped=true`). La pasada es **incremental**: solo pide las refs de filas sin `references_doi`
+    `budget_stopped=true`). La pasada es **incremental** y arma los lotes recorriendo las filas en orden de `id` (cada corrida cortada persiste las filas completas; una fila con más refs que las cubribles por un budget no se completa): solo pide las refs de filas sin `references_doi`
     (`enrichment.refs_requested`/`refs_reused`/`refs_requests`). Si falla por red, `chain` degrada: persiste
     lo forrajeado, `loop_state=FORAGED`, exit 0, `enrichment={"refs_doi_failed": true}` + `warnings`.
-    Sin `--budget`: sin tope (`budget_used` = solo requests realizadas, `budget_stopped=false`). Ver `CallBudget` en §5. **Solo `openalex`:**
+    Sin `--budget`: sin tope (`budget_used` = requests realizadas de forrajeo + refs→DOI, `budget_stopped=false`). Ver `CallBudget` en §5. **Solo `openalex`:**
     `--budget` con otro proveedor → `UsageError` exit 1 (no se ignora en silencio).
 
 - **`chain` con otro proveedor (§`--source`).** La dirección pide capacidades: `forward`/`both` exige
@@ -769,7 +769,7 @@ no aplica, el campo **no aparece** (no se emite `subcode: null`). Es **aditivo**
 **horas**): un agente que lo sigue al pie de la letra reintenta en loop y quema más cuota. Por eso el
 `message` de un 429 **NO** usa el genérico *"Error de red… Verificá tu conexión… reintentá"*; nombra el
 error como **rate-limit / cuota**, incluye el **`Retry-After`** si el upstream lo declaró, y sugiere
-**esperar el reset** o **reducir el alcance del forrajeo** (`chain --top N`/`--ids`, ver §5 y #309). El
+**esperar el reset** o **reducir el alcance de la consulta** (texto genérico, sin flags: el mismo mensaje sirve a `seed` —`--max-results`— y a `chain` —`--top`/`--ids`/`--budget`—). El
 subcode `RATE_LIMITED` sigue siendo la señal para ramificar sin parsear texto; el mensaje solo deja de
 misdiagnosticar el caso humano. Aplica tanto al 429 traducido por `OpenAlexSource`
 (`sources/openalex.py::_build_rate_limit_message`) como al 429 crudo que llegue al borde CLI

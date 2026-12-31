@@ -303,4 +303,7 @@ class TestHandleErrorsEnvelopeRateLimit306:
         printed = mock_print.call_args_list[0].args[0]
         envelope = json.loads(printed)
         msg = envelope["error"]["message"]
-        assert "--top" in msg or "--ids" in msg
+        # F4: genérico, sin flags de un verbo ajeno (en seed --top no existe).
+        assert "alcance de la consulta" in msg
+        assert "--top" not in msg
+        assert "--ids" not in msg

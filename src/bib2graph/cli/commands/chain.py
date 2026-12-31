@@ -347,7 +347,9 @@ def run_chain(
         # corpus ANTES de tocar la red. None = comportamiento actual (todas
         # las semillas), sin cambios.
         origin_ids = _resolve_origin_ids(corpus, ids=ids, top=top, scope=scope)
-        call_budget = CallBudget(budget) if budget is not None else None
+        # F5 (e2e 0.16): el contador existe siempre (limit=None sin --budget) para
+        # que budget_used cuente forrajeo + refs con o sin tope.
+        call_budget = CallBudget(budget)
 
         source = make_source(provider, email=email, transport=transport)
 
@@ -413,7 +415,7 @@ def run_chain(
         # Capacidad faltante (p. ej. S2): la pasada se omite CON warning.
         # N2: la pasada cuenta sus requests (un lote de 100 ids = 1) contra el
         # mismo --budget del forrajeo; sin --budget solo se cuentan.
-        refs_budget = call_budget if call_budget is not None else CallBudget(None)
+        refs_budget = call_budget
         used_before_refs = refs_budget.used
         try:
             enriched_deduped, enrich_metrics = enrich_corpus(
@@ -439,8 +441,9 @@ def run_chain(
         if enrich_metrics.get("refs_pending"):
             chain_warnings.append(
                 f"--budget agotado: quedaron {enrich_metrics['refs_pending']} "
-                "referencias sin resolver a DOI; se completan en la próxima "
-                "corrida (la pasada es incremental)."
+                "referencias sin resolver a DOI; la próxima corrida retoma "
+                "donde quedó (la pasada es incremental y avanza por papers "
+                "completos)."
             )
 
         total_papers = len(merged_deduped)
@@ -499,8 +502,15 @@ def _refs_doi_failure_warning(exc: BaseException) -> str:
     reason = str(exc) or type(exc).__name__
     if isinstance(exc, httpx.TimeoutException):
         reason = "el servidor tardó demasiado en responder (timeout)"
+    from bib2graph.service.errors import is_auth_or_quota_failure
+
+    cause = (
+        "por autenticación/cuota del proveedor (no es la conexión)"
+        if is_auth_or_quota_failure(exc)
+        else "por red"
+    )
     return (
-        "La pasada refs→DOI falló por red y se omitió; los papers forrajeados "
+        f"La pasada refs→DOI falló {cause} y se omitió; los papers forrajeados "
         "SÍ quedaron guardados y el estado pasó a FORAGED. Las referencias "
         "quedan sin DOI hasta que la pasada corra de nuevo: reintentá "
         "`b2g chain` (es incremental e idempotente; solo pide lo que falta). "

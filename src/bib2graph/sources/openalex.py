@@ -93,7 +93,7 @@ _MSG_RATE_LIMIT_429 = (
     " Remedio principal: configurá OPENALEX_API_KEY (variable de entorno) con"
     " una key válida, que da un cupo mucho mayor. El cupo diario gratuito se"
     " renueva solo (esperá al reset; evitá reintentos en loop) o reducí el"
-    " alcance del forrajeo (--top/--ids acotan cuántos papers se piden)."
+    " alcance de la consulta (menos papers por pedido)."
 )
 
 

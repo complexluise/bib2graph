@@ -306,8 +306,15 @@ def _enrich_failure_warning(exc: BaseException) -> str:
         reason = "el servidor tardó demasiado en responder (timeout)"
     elif isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError)):
         reason = "el servidor cortó la conexión sin responder"
+    from bib2graph.service.errors import is_auth_or_quota_failure
+
+    cause = (
+        "por autenticación/cuota del proveedor (no es la conexión)"
+        if is_auth_or_quota_failure(exc)
+        else "por red"
+    )
     return (
-        "La pasada cited_by falló por red y se omitió; las redes se "
+        f"La pasada cited_by falló {cause} y se omitió; las redes se "
         "construyeron con los datos ya almacenados (la co-citación puede "
         f"quedar incompleta o vacía). Causa: {reason} "
         "Reintentá `b2g build` más tarde (la pasada es idempotente) o "

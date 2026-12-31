@@ -319,3 +319,8 @@ canónicas de los verbos retirados.
 >    incluye (sin `--budget` solo se cuentan). Si el tope se agota la pasada para limpia: las filas con
 >    refs sin intentar quedan intactas (se reintentan enteras en la próxima corrida), `budget_stopped=true`
 >    y warning.
+- **Orden de lotes por paper (e2e final de 0.16.0, F1):** la pasada refs→DOI arma los lotes recorriendo
+  los papers por `id` y sus refs, para completar papers enteros; los completos se persisten aunque
+  `--budget` corte, así que corridas sucesivas siempre reducen `refs_pending`. Limitación conocida: un
+  paper con más refs que las que cubre el budget de una corrida no se completa sin un caché del mapeo
+  parcial (cambio de esquema, diferido a 0.17.0).
