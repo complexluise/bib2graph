@@ -515,8 +515,8 @@ class TestReadTopMaturity:
         assert "maturity" in result, "result debe tener clave 'maturity'"
         _assert_maturity_shape(result["maturity"])
 
-    def test_read_top_maturity_scope_all(self, tmp_path: Path) -> None:
-        """read top: maturity.scope='all'."""
+    def test_read_top_maturity_scope_active(self, tmp_path: Path) -> None:
+        """read top: maturity.scope='active' por default (ADR 0056)."""
         from bib2graph.service.reads import get_top
 
         ws = _init_workspace(tmp_path)
@@ -524,7 +524,7 @@ class TestReadTopMaturity:
 
         result = get_top(ws, n=3, kind="bibliographic_coupling")
 
-        assert result["maturity"]["scope"] == "all"
+        assert result["maturity"]["scope"] == "active"
 
     def test_read_top_maturity_cocitacion_vacia_en_empty_networks(
         self, tmp_path: Path

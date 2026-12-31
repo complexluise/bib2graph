@@ -168,3 +168,17 @@ del ciclo. Emite el envelope estándar con `data` auto-descriptivo.
   exactamente el *hop* débil que la grieta señala — el agente en frío no debería salir del canal de
   invocación para conocer el contrato. `llms.txt` (0041) **complementa**, no reemplaza, la
   introspección por el mismo canal.
+
+## Enmienda (2026-12-30, #356): subcodes `AUTH_OR_QUOTA` y `FORBIDDEN`
+
+El enum de `error.subcode` (grieta 3a) suma dos valores **aditivos**, con el mismo criterio de no
+reportar como "conexión a internet" lo que no lo es:
+
+- **`AUTH_OR_QUOTA`** — HTTP 401. Sin `OPENALEX_API_KEY` la cuota gratis se agota y OpenAlex responde
+  401 (no solo 429). El mensaje pide configurar la key o esperar el reset.
+- **`FORBIDDEN`** — HTTP 403. Típico de sandbox/proxy con allowlist de dominios (#266 punto 3). El
+  mensaje sugiere revisar allowlist/proxy/firewall.
+
+`code` sigue `NETWORK_ERROR` y exit 4. `b2g schema` lista los valores. Además, `b2g build` emite un
+`warning` cuando va a usar la red (pasada `cited_by` con semillas aceptadas) sin `OPENALEX_API_KEY`.
+DOAJ y S2 aún no traducen 401/403 en su retry propio; lo unifica #352.

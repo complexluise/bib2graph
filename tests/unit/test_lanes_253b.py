@@ -247,12 +247,15 @@ def test_status_stale_contra_carril_sellado(tmp_path: Path) -> None:
         data = _json(_run(ws, "status", "--json", *extra))["data"]
         assert data["networks_cache_stale"] is False
 
-    # Cambiar el carril sellado sí.
+    # Cambiar el carril sellado: stale solo al mirar ESE carril (#357); al mirar
+    # otro carril el aviso no aplica y no se menciona la red de openalex.
     _put(ws, OA, _lane_rows("openalex", ["d"]))
-    for extra in ([], ["--source", "s2"]):
-        result = _run(ws, "status", "--json", *extra)
-        assert _json(result)["data"]["networks_cache_stale"] is True
-        assert any("openalex" in w for w in _json(result)["warnings"])
+    result = _run(ws, "status", "--json")
+    assert _json(result)["data"]["networks_cache_stale"] is True
+    assert any("openalex" in w for w in _json(result)["warnings"])
+    other = _run(ws, "status", "--json", "--source", "s2")
+    assert _json(other)["data"]["networks_cache_stale"] is False
+    assert not any("openalex" in w for w in (_json(other).get("warnings") or []))
 
 
 def test_status_cache_sin_sello_es_del_carril_de_la_investigacion(

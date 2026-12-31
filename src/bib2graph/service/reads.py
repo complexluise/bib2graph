@@ -153,7 +153,8 @@ def get_workspace(
     total = sum(counts.values())
 
     corpus = store.load()
-    live_hash = compute_corpus_hash(corpus.to_arrow())
+    # ADR 0056 D2: el hash vivo se calcula sobre el subconjunto que sembró build.
+    live_hash = compute_corpus_hash(corpus.scoped(ws.read_networks_scope()).to_arrow())
     networks_cache_stale = ws.is_networks_cache_stale(live_hash)
 
     transitions = available_transitions(loop_state)
@@ -403,7 +404,10 @@ _VALID_KINDS: frozenset[str] = frozenset(
 
 
 def get_network(
-    ws: Workspace, kind: str, provider: Provider | str | None = None
+    ws: Workspace,
+    kind: str,
+    provider: Provider | str | None = None,
+    scope: str = "active",
 ) -> dict[str, Any]:
     """Devuelve la red de la ronda viva para el kind dado.
 
@@ -418,6 +422,8 @@ def get_network(
     Args:
         ws: Workspace resuelto.
         kind: Tipo de red (``NetworkKind`` como string).
+        provider: Carril; ``None`` = el de la investigación.
+        scope: Scope interno del corpus (``active`` default, ADR 0056 D4).
 
     Returns:
         Dict con:
@@ -442,7 +448,7 @@ def get_network(
         )
 
     store = _open_lane(ws, provider)
-    corpus = store.load()
+    corpus = store.load().scoped(scope)
 
     try:
         nk = NetworkKind(kind)
@@ -768,6 +774,7 @@ def get_top(
     n: int = 10,
     kind: str = "bibliographic_coupling",
     provider: Provider | str | None = None,
+    scope: str = "active",
 ) -> dict[str, Any]:
     """Devuelve los nodos más centrales de la red ``kind`` y los pares de co-citación.
 
@@ -794,6 +801,8 @@ def get_top(
             (default ``bibliographic_coupling``).
         provider: Carril del que salen el corpus y las redes (ADR 0053 D1);
             ``None`` = carril por defecto de la investigación.
+        scope: Scope interno del corpus (``active`` default, ADR 0056 D4);
+            ``maturity.scope`` refleja este valor.
 
     Returns:
         Dict con:
@@ -833,7 +842,7 @@ def get_top(
     }
 
     # Bloque "central": top N nodos por degree_centrality en --kind
-    central_net = get_network(ws, kind, provider)
+    central_net = get_network(ws, kind, provider, scope)
     sorted_nodes = sorted(
         central_net["nodes"],
         key=lambda node: node["degree_centrality"],
@@ -859,7 +868,7 @@ def get_top(
     coc_net = (
         central_net
         if kind == NetworkKind.COCITATION
-        else get_network(ws, NetworkKind.COCITATION, provider)
+        else get_network(ws, NetworkKind.COCITATION, provider, scope)
     )
 
     sorted_edges = sorted(
@@ -913,13 +922,13 @@ def get_top(
             result["reason"] = coc_entry["reason"]
             result["fix_command"] = coc_entry["fix_command"]
 
-    # Maturity (#160): siempre presente en read top (scope="all", redes vacías inferidas).
+    # Maturity (#160): siempre presente en read top (scope del corpus, redes vacías inferidas).
     from bib2graph.service.maturity import compute_maturity
 
     empty_network_kinds = ["cocitation"] if coc_is_empty else []
     result["maturity"] = compute_maturity(
         corpus,
-        scope="all",
+        scope="seeds" if scope == "seeds_only" else scope,
         empty_network_kinds=empty_network_kinds,
     )
 

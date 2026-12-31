@@ -17,7 +17,7 @@ Esta guía es una receta para llegar a una ecuación acotada, testeada, sin ruid
 !!! tip "Antes de sembrar: API key de OpenAlex"
     Cuando pases de testear la ecuación a sembrar con `b2g seed`, conviene tener configurada tu
     **API key de OpenAlex** (`OPENALEX_API_KEY`) y pasar `--email` para el polite pool — sin eso, el
-    tier gratis se agota y aparecen errores `429`. Cómo hacerlo:
+    tier gratis se agota y aparecen errores `429` o `401` (`AUTH_OR_QUOTA`). Cómo hacerlo:
     [Quickstart → conseguí tu API key](../getting-started/quickstart.md#antes-de-empezar-consegui-tu-api-key-de-openalex).
 
 !!! note "Esta guía asume OpenAlex (el proveedor por defecto)"
