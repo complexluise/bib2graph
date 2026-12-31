@@ -276,6 +276,12 @@ def show_cmd(
         emit_human(f"source_id:        {data.get('source_id')}")
         emit_human(f"curation_status:  {data.get('curation_status')}")
         emit_human(f"is_seed:          {data.get('is_seed')}")
+        equivalents = data.get("equivalents") or []
+        if equivalents:
+            listed = ", ".join(
+                f"{e['id']} ({', '.join(e['providers'])})" for e in equivalents
+            )
+            emit_human(f"Equivalentes:     {listed}")
         abstract = data.get("abstract") or ""
         emit_human(
             f"abstract:         {abstract[:120]}{'…' if len(abstract) > 120 else ''}"
