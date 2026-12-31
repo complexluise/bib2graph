@@ -779,7 +779,8 @@ misdiagnosticar el caso humano. Aplica tanto al 429 traducido por `OpenAlexSourc
 resuelven un workspace ecoan `data["workspace"] = {"root": <str|null>, "source": <str>}` (antes solo lo
 hacía `status`). `source` ∈ {`flag`, `env`, `cwd`, `init`}, según la precedencia de resolución (ADR 0029;
 la precedencia **no cambió**). Cuando `source == "cwd"` (resolución implícita por walk-up del cwd, sin
-`--workspace`/`B2G_WORKSPACE`) se anexa a `warnings` el mensaje literal (constante
+`--workspace`/`B2G_WORKSPACE`) **y se subió de directorio** (`Workspace.walked_up`; si el cwd es la raíz
+con `workspace.json` no hay warning, #382) se anexa a `warnings` el mensaje literal (constante
 `WORKSPACE_WALKUP_WARNING`, `cli/_store.py`):
 
 ```text
@@ -797,7 +798,8 @@ decorador `@handle_errors` (que cubre el camino de errores de dominio) nunca los
 - **Modo JSON** (`--json` flag local **o** env `B2G_JSON` truthy): stdout recibe **una línea** envelope
   con `schema="1"`, `ok=false`, `error.code='USAGE_ERROR'`, `error.message=<click message>`,
   `exit_code=2`, y `command` best-effort (parseado del mensaje para `NoSuchCommand`, de
-  `exc.ctx.command.name` para el resto; `""` si no se puede determinar). `stderr` queda vacío.
+  `exc.ctx.command_path` para el resto; es la **ruta completa** sin el programa raíz, p. ej.
+  `curate reject` en un grupo noun-verb, #381; `""` si no se puede determinar). `stderr` queda vacío.
 - **Modo humano** (sin flag ni env): comportamiento previo intacto — texto a `stderr` + exit 2.
 
 **`--json` en argv antes del parseo (fix post-0.15.0).** Click aborta en el primer token inválido y

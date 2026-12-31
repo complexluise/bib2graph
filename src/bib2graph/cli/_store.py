@@ -197,8 +197,10 @@ def workspace_walkup_warning(ws: Any) -> list[str]:
         ws: El ``Workspace`` devuelto por ``resolve_workspace``.
 
     Returns:
-        Lista con el warning si ``ws.source == "cwd"``; lista vacía si no.
+        Lista con el warning si ``ws.source == "cwd"`` y se subió de directorio
+        (``ws.walked_up``, #382); lista vacía si no.
     """
-    if ws.source == "cwd":
+    # #382: solo si realmente se subió de directorio (no si el cwd es la raíz).
+    if ws.source == "cwd" and ws.walked_up:
         return [WORKSPACE_WALKUP_WARNING]
     return []
