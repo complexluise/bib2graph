@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -1304,6 +1305,18 @@ class DuckDBBackend:
             [_EQUIVALENCES_VERSION],
         )
 
+    @contextlib.contextmanager
+    def _transaction(self) -> Iterator[None]:
+        """Transacción DuckDB (BEGIN/COMMIT, ROLLBACK ante cualquier excepción)."""
+        self._con.execute("BEGIN TRANSACTION")
+        try:
+            yield
+        except BaseException:
+            self._con.execute("ROLLBACK")
+            raise
+        else:
+            self._con.execute("COMMIT")
+
     def _after_write(self, ids: pa.Array | list[str]) -> None:
         """Recalcula equivalencias y sincroniza la curación (ADR 0055 D4)."""
         written = ids.to_pylist() if isinstance(ids, pa.Array) else list(ids)
@@ -1386,11 +1399,14 @@ class DuckDBBackend:
         )
         self._con.register("_incoming_upsert", table_with_idx)
         try:
-            self._con.execute(_BULK_UPDATE_EXISTING_SQL)
-            self._con.execute(_BULK_INSERT_NEW_SQL, [start])
+            # N1: UPDATE + INSERT + sync en UNA transacción: un fallo a mitad no
+            # deja filas actualizadas/sueltas en el archivo.
+            with self._transaction():
+                self._con.execute(_BULK_UPDATE_EXISTING_SQL)
+                self._con.execute(_BULK_INSERT_NEW_SQL, [start])
+                self._after_write(table.column(Col.ID).combine_chunks())
         finally:
             self._con.unregister("_incoming_upsert")
-        self._after_write(table.column(Col.ID).combine_chunks())
 
     def _clone(self) -> DuckDBBackend:
         """Crea una nueva instancia apuntando al mismo archivo (path compartido).
@@ -2073,25 +2089,26 @@ class DuckDBBackend:
                 Debe cumplir ``CORPUS_SCHEMA``.
         """
         self._assert_lane(table)
-        self._con.execute(
-            "DELETE FROM corpus WHERE provider = ?", [self._provider.value]
-        )
-        if len(table) == 0:
-            self._rebuild_equivalences()
-            return
-        table = _dedup_merge_table(table)
-        # Tras DELETE la tabla está vacía: INSERT directo sin filtro NOT IN
-        # (más eficiente que _BULK_INSERT_NEW_SQL para el caso de tabla limpia)
-        table_with_idx = table.append_column(
-            "_row_idx",
-            pa.array(range(len(table)), type=pa.int64()),
-        )
-        self._con.register("_incoming_upsert", table_with_idx)
-        try:
-            self._con.execute(_SIMPLE_INSERT_SQL)
-        finally:
-            self._con.unregister("_incoming_upsert")
-        self._after_write(table.column(Col.ID).combine_chunks())
+        with self._transaction():
+            self._con.execute(
+                "DELETE FROM corpus WHERE provider = ?", [self._provider.value]
+            )
+            if len(table) == 0:
+                self._rebuild_equivalences()
+                return
+            table = _dedup_merge_table(table)
+            # Tras DELETE la tabla está vacía: INSERT directo sin filtro NOT IN
+            # (más eficiente que _BULK_INSERT_NEW_SQL para el caso de tabla limpia)
+            table_with_idx = table.append_column(
+                "_row_idx",
+                pa.array(range(len(table)), type=pa.int64()),
+            )
+            self._con.register("_incoming_upsert", table_with_idx)
+            try:
+                self._con.execute(_SIMPLE_INSERT_SQL)
+            finally:
+                self._con.unregister("_incoming_upsert")
+            self._after_write(table.column(Col.ID).combine_chunks())
 
     def query(self, sql: str) -> pa.Table:
         """Ejecuta una consulta SQL sobre el backend y devuelve tabla Arrow.

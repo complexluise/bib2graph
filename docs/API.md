@@ -236,9 +236,13 @@ loop_state, round, enrichment, budget_used, budget_stopped, workspace, provider}
   - **`--budget N`** topa las **llamadas HTTP** del forward chaining; al alcanzarlo el forrajeo **para
     limpio, sin reintentar** (nunca reintenta en loop sobre 429, complemento de #306). El resultado
     queda **parcial pero consistente** y marcado con **`data["budget_stopped"] = true`** +
-    **`data["budget_used"]`** (llamadas realizadas). `budget_used` **no** cuenta las llamadas de la
-    pasada refs→DOI posterior (acotada, fuera de alcance del budget). Sin `--budget`: sin tope
-    (`budget_used=0`, `budget_stopped=false`). Ver `CallBudget` en §5. **Solo `openalex`:**
+    **`data["budget_used"]`** (llamadas realizadas). `budget_used` **incluye** las requests de la pasada
+    refs→DOI posterior (un request por lote de 100 referencias aún sin resolver; ADR 0038 enmienda N1/N2):
+    comparten el mismo tope y, si se agota, la pasada para limpia (`enrichment.refs_pending > 0`,
+    `budget_stopped=true`). La pasada es **incremental**: solo pide las refs de filas sin `references_doi`
+    (`enrichment.refs_requested`/`refs_reused`/`refs_requests`). Si falla por red, `chain` degrada: persiste
+    lo forrajeado, `loop_state=FORAGED`, exit 0, `enrichment={"refs_doi_failed": true}` + `warnings`.
+    Sin `--budget`: sin tope (`budget_used` = solo requests realizadas, `budget_stopped=false`). Ver `CallBudget` en §5. **Solo `openalex`:**
     `--budget` con otro proveedor → `UsageError` exit 1 (no se ignora en silencio).
 
 - **`chain` con otro proveedor (§`--source`).** La dirección pide capacidades: `forward`/`both` exige
