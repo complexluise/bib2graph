@@ -206,8 +206,8 @@ def run_status(
                 "ready": False,
                 "reason": (
                     f"0/{total_seeds_count} seeds tienen source_id: "
-                    "ejecutá 'b2g seed --resolve' para obtener IDs de OpenAlex "
-                    "necesarios para el forrajeo."
+                    "ejecutá 'b2g hydrate' (busca cada paper por DOI en OpenAlex "
+                    "y le pone source_id) para poder forrajear."
                 ),
             }
         else:

@@ -22,6 +22,7 @@ import pyarrow as pa
 from bib2graph.constants import (
     COCITATION_FIX_COMMAND,
     COCITATION_HINT,
+    EMPTY_CORPUS_FIX_COMMAND,
     Col,
     NetworkKind,
 )
@@ -463,15 +464,23 @@ def predict_build_preview(
     Args:
         corpus: Corpus a diagnosticar.
         can_resolve: ``False`` si el proveedor activo no declara ``resolve_doi``:
-            no se sugiere ``b2g seed --resolve`` (daría exit 3).
+            no se sugiere ``b2g hydrate`` (daría exit 3).
         has_citations: ``False`` si el proveedor no tiene grafo de citas
             (sin ``backward``/``forward``): no se sugiere ``b2g build`` como arreglo
-            de co-citación, ni ``seed --resolve`` para el acoplamiento.
+            de co-citación, ni ``hydrate`` para el acoplamiento.
     """
     table = corpus.to_arrow()
     rows: list[dict[str, object]] = table.to_pylist()
     total = len(rows)
     total_seeds = sum(1 for r in rows if r.get(Col.IS_SEED))
+
+    def _hydrate_fix(n_with: int, field: str) -> str | None:
+        # ADR 0076: el arreglo de un campo faltante es ``b2g hydrate`` (busca por
+        # source_id o DOI); ``seed --resolve`` solo existe con --from-bib. Si
+        # todos los papers ya tienen el campo, traerlo de nuevo no cambia nada.
+        if not can_resolve or n_with >= total:
+            return None
+        return f"b2g hydrate --missing {field}"
 
     preview: list[dict[str, object]] = []
 
@@ -496,8 +505,8 @@ def predict_build_preview(
             "would_be_empty": bc_empty,
             "reason": bc_reason,
             "fix_command": (
-                "b2g seed --resolve"
-                if bc_empty and can_resolve and has_citations
+                _hydrate_fix(n_refs_any, "references")
+                if bc_empty and has_citations
                 else None
             ),
         }
@@ -523,7 +532,7 @@ def predict_build_preview(
             "kind": str(NetworkKind.AUTHOR_COLLAB),
             "would_be_empty": ac_empty,
             "reason": ac_reason,
-            "fix_command": "b2g seed --resolve" if ac_empty and can_resolve else None,
+            "fix_command": _hydrate_fix(n_authors_any, "authors") if ac_empty else None,
         }
     )
 
@@ -546,7 +555,9 @@ def predict_build_preview(
             "kind": str(NetworkKind.INSTITUTION_COLLAB),
             "would_be_empty": ic_empty,
             "reason": ic_reason,
-            "fix_command": "b2g seed --resolve" if ic_empty and can_resolve else None,
+            "fix_command": (
+                _hydrate_fix(n_inst_any, "institutions") if ic_empty else None
+            ),
         }
     )
 
@@ -569,7 +580,7 @@ def predict_build_preview(
         kw_fix: str | None = (
             "b2g build --thesaurus <archivo>"
             if n_kw_raw > 0 and n_kw_any == 0
-            else ("b2g seed --resolve" if can_resolve else None)
+            else _hydrate_fix(n_kw_raw, "keywords")
         )
     else:
         kw_reason = None
@@ -611,6 +622,11 @@ def predict_build_preview(
         }
     )
 
+    if total == 0:
+        # ADR 0076: con el carril vacío lo único que arregla cualquier red es
+        # sembrar (antes sugería ``seed --resolve``, que exige --from-bib).
+        for entry in preview:
+            entry["fix_command"] = EMPTY_CORPUS_FIX_COMMAND
     return preview
 
 

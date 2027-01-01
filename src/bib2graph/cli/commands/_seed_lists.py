@@ -30,6 +30,7 @@ from bib2graph.sources.roster import (
     authors_filter,
     institution_filter,
     load_author_roster,
+    parse_institutions,
 )
 
 __all__ = [
@@ -204,7 +205,29 @@ def resolve_reference_list(
             else "no se reconoció DOI, arXiv, id de OpenAlex ni título"
         )
         unresolved.append({**_entry_echo(e), "reason": reason, "best_candidate": None})
+    mark_duplicates(resolved)
     return {"resolved": resolved, "unresolved": unresolved}
+
+
+def mark_duplicates(resolved: list[dict[str, Any]]) -> int:
+    """Marca ``duplicate_of_line`` en las entradas que resuelven a un id ya visto.
+
+    Dos líneas de la lista pueden ser el mismo trabajo (la misma cita repetida,
+    DOI y título del mismo paper): se siembra una sola vez, y se dice.
+
+    Returns:
+        Cuántas entradas repiten un id anterior.
+    """
+    first: dict[str, int] = {}
+    dup = 0
+    for r in sorted(resolved, key=lambda x: int(x["line"])):
+        oa = r["openalex_id"]
+        if oa in first:
+            r["duplicate_of_line"] = first[oa]
+            dup += 1
+        else:
+            first[oa] = int(r["line"])
+    return dup
 
 
 def parsed_only(entries: list[RefEntry]) -> list[dict[str, Any]]:
@@ -247,24 +270,34 @@ def compile_author_roster(
     y nombres quedan pendientes sin candidatos.
 
     Returns:
-        ``{"ids": [...], "from_roster": n, "by_orcid": n, "pending": [...]}``;
+        ``{"ids": [...], "from_roster": n, "by_orcid": n, "split_profiles":
+        [...], "pending": [...]}``; ``split_profiles`` lista los ORCID que
+        OpenAlex tiene partidos en varios perfiles (se siembran todos, del de
+        más obras al de menos);
         cada pendiente trae ``line``, ``name``, ``orcid``, ``reason`` y
         ``candidates`` (``id``, ``display_name``, ``orcid``, ``works_count``,
         ``cited_by_count``, ``institutions``).
     """
     ids: list[str] = [e.openalex_id for e in entries if e.openalex_id]
     orcids = [e.orcid for e in entries if e.orcid and not e.openalex_id]
-    orcid_map: dict[str, str] = (
+    orcid_map: dict[str, list[str]] = (
         source.authors_by_orcid(orcids) if (source is not None and orcids) else {}
     )
     by_orcid = 0
+    split: list[dict[str, Any]] = []
     pending: list[dict[str, Any]] = []
     for e in entries:
         if e.openalex_id:
             continue
-        if e.orcid and e.orcid in orcid_map:
-            ids.append(orcid_map[e.orcid])
+        if e.orcid and orcid_map.get(e.orcid):
+            profiles = orcid_map[e.orcid]
+            # ADR 0076: un ORCID partido en varios perfiles siembra TODOS.
+            ids.extend(profiles)
             by_orcid += 1
+            if len(profiles) > 1:
+                split.append(
+                    {"line": e.line, "name": e.name, "orcid": e.orcid, "ids": profiles}
+                )
             continue
         reason = (
             f"ORCID {e.orcid} sin perfil en OpenAlex"
@@ -290,6 +323,7 @@ def compile_author_roster(
         "ids": list(dict.fromkeys(ids)),
         "from_roster": sum(1 for e in entries if e.openalex_id),
         "by_orcid": by_orcid,
+        "split_profiles": split,
         "pending": pending,
     }
 
@@ -324,25 +358,60 @@ def anchored_query(
     if institutions:
         try:
             clauses.append(institution_filter(list(institutions)))
+            kind, parsed = parse_institutions(list(institutions))
         except ValueError as exc:
             raise UsageError(str(exc)) from exc
+        _check_institutions_exist(source, kind, parsed)
     if authors_path is not None and block is not None and not block["ids"]:
         return None, block
     return ",".join(clauses), block
 
 
+def _check_institutions_exist(source: Any | None, kind: str, values: list[str]) -> None:
+    """Falla si alguna institución no existe en OpenAlex (ADR 0076).
+
+    Sin esto, un ROR mal tipeado daba un universo de 0 sin explicación.
+    ``source=None`` (``--offline``) no verifica.
+
+    Raises:
+        DataError: Con la lista de valores que OpenAlex no conoce.
+    """
+    if source is None or not hasattr(source, "institutions_found"):
+        return
+    found = source.institutions_found(kind, values)
+    norm = [v.lower() if kind == "ror" else v.upper() for v in values]
+    missing = [v for v, n in zip(values, norm, strict=True) if n not in found]
+    if missing:
+        shown = ", ".join(m.removeprefix("https://ror.org/") for m in missing)
+        raise DataError(
+            f"--institution: OpenAlex no conoce {shown}. Verificá el ROR en "
+            "https://ror.org (o usá el id I… de OpenAlex); sin esto la siembra "
+            "daría 0 papers."
+        )
+
+
 def authors_warnings(block: dict[str, Any] | None) -> list[str]:
-    """Aviso de autores pendientes de confirmar (no se sembraron)."""
-    if not block or not block["pending"]:
+    """Avisos del roster: ORCID con perfiles partidos y autores pendientes."""
+    if not block:
         return []
+    out: list[str] = []
+    for sp in block.get("split_profiles") or []:
+        out.append(
+            f"ORCID {sp['orcid']} (L{sp['line']}) tiene {len(sp['ids'])} perfiles en "
+            f"OpenAlex ({', '.join(sp['ids'])}): se siembran todos. Si alguno no es "
+            "de esa persona, escribí en el roster solo el id correcto."
+        )
+    if not block["pending"]:
+        return out
     names = ", ".join(str(p["name"] or p["orcid"]) for p in block["pending"][:5])
     more = len(block["pending"]) - 5
-    return [
+    out.append(
         f"{len(block['pending'])} autor(es) del roster sin id de OpenAlex no se "
         f"sembraron ({names}{f' y {more} más' if more > 0 else ''}). Revisá "
         "`data.authors.pending[].candidates` (ORCID, afiliación, obras), escribí el "
         "id correcto en la columna openalex_id del roster y volvé a sembrar."
-    ]
+    )
+    return out
 
 
 def list_warnings(data: dict[str, Any]) -> list[str]:
@@ -358,6 +427,13 @@ def list_warnings(data: dict[str, Any]) -> list[str]:
             "`data.unresolved`. Agregales DOI o id de OpenAlex, o bajá "
             "--min-confidence si el candidato es el correcto."
         )
+    dups = [r for r in data.get("resolved") or [] if r.get("duplicate_of_line")]
+    if dups:
+        pairs = ", ".join(f"L{r['line']}=L{r['duplicate_of_line']}" for r in dups[:10])
+        out.append(
+            f"{len(dups)} línea(s) de la lista son el mismo trabajo que otra "
+            f"({pairs}{'…' if len(dups) > 10 else ''}): se siembra una sola vez."
+        )
     ambiguous = [r for r in data.get("resolved") or [] if r.get("alternatives")]
     if ambiguous:
         out.append(
@@ -371,9 +447,12 @@ def list_warnings(data: dict[str, Any]) -> list[str]:
 def render_list_human(data: dict[str, Any]) -> None:
     """Resumen humano de la resolución de la lista (con o sin siembra)."""
     summary = data["list"]
+    dups = sum(1 for r in data.get("resolved") or [] if r.get("duplicate_of_line"))
+    distinct = f" ({summary['resolved'] - dups} distintas)" if dups else ""
     emit_human(
-        f"Lista: {summary['entries']} referencias → {summary['resolved']} resueltas, "
-        f"{summary['unresolved']} sin resolver (umbral {summary['min_confidence']:.2f})."
+        f"Lista: {summary['entries']} referencias → {summary['resolved']} resueltas"
+        f"{distinct}, {summary['unresolved']} sin resolver (umbral "
+        f"{summary['min_confidence']:.2f})."
     )
     if summary.get("by_method"):
         emit_human(
@@ -385,6 +464,12 @@ def render_list_human(data: dict[str, Any]) -> None:
             emit_human(
                 f"  L{r['line']:<4} {r['openalex_id']:<12} confianza "
                 f"{r['confidence']:.2f}  {str(r.get('matched_title'))[:70]}"
+            )
+    for r in data.get("resolved") or []:
+        if r.get("duplicate_of_line"):
+            emit_human(
+                f"  L{r['line']:<4} {r['openalex_id']:<12} repetida: es la misma que "
+                f"L{r['duplicate_of_line']} (se siembra una vez)"
             )
     for u in data.get("unresolved") or []:
         emit_human(f"  L{u['line']:<4} NO RESUELTA: {u['reason']}")
@@ -405,6 +490,11 @@ def render_authors_human(block: dict[str, Any] | None) -> None:
         f"Autores: {len(block['ids'])} id(s) para sembrar ({block['from_roster']} del "
         f"roster, {block['by_orcid']} por ORCID); {len(block['pending'])} pendiente(s)."
     )
+    for sp in block.get("split_profiles") or []:
+        emit_human(
+            f"  L{sp['line']:<4} ORCID {sp['orcid']} partido en OpenAlex: "
+            + ", ".join(sp["ids"])
+        )
     for p in block["pending"]:
         emit_human(f"  L{p['line']:<4} {p['name'] or p['orcid']}: {p['reason']}")
         for c in p["candidates"]:

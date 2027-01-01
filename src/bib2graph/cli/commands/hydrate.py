@@ -7,6 +7,7 @@ La lógica vive en ``service/hydrate.py``.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,12 @@ from bib2graph.cli._store import (
     workspace_walkup_warning,
 )
 from bib2graph.constants import DEFAULT_PROVIDER, Provider
-from bib2graph.service.hydrate import HYDRATE_FIELDS, hydrate_on_store, parse_fields
+from bib2graph.service.hydrate import (
+    HYDRATE_BATCH,
+    HYDRATE_FIELDS,
+    hydrate_on_store,
+    parse_fields,
+)
 from bib2graph.sources.registry import Capability, require
 
 __all__ = ["hydrate_cmd", "run_hydrate"]
@@ -46,11 +52,13 @@ def run_hydrate(
     transport: Any = None,
     provider: Provider = DEFAULT_PROVIDER,
     workspace_provider: Provider | None = None,
+    budget: int | None = None,
+    on_estimate: Any = None,
 ) -> dict[str, Any]:
     """Hidrata el carril ``provider`` del store (ver ``service.hydrate``).
 
     Raises:
-        UsageError: Campo de ``--missing`` desconocido.
+        UsageError: Campo de ``--missing`` desconocido o ``--budget`` < 1.
         DependencyError: El proveedor no declara ``hydrate`` (antes de abrir el store).
         NetworkError: Falla la red contra OpenAlex.
     """
@@ -58,6 +66,8 @@ def run_hydrate(
         fields = parse_fields(missing)
     except ValueError as exc:
         raise UsageError(str(exc)) from exc
+    if budget is not None and budget < 1:
+        raise UsageError("--budget debe ser >= 1 (requests a OpenAlex).")
     require(provider, Capability.HYDRATE)
     store = open_store(store_path, provider, workspace_provider or provider)
     try:
@@ -68,6 +78,8 @@ def run_hydrate(
             email=email,
             transport=transport,
             dry_run=preview,
+            budget=budget,
+            on_estimate=on_estimate,
         )
     finally:
         store.close()
@@ -89,6 +101,14 @@ def _warnings(data: dict[str, Any]) -> list[str]:
             f"{data['not_found']} paper(s) no se encontraron en OpenAlex por su "
             "source_id o DOI; quedan como estaban."
         )
+    if data.get("deferred"):
+        verb = "quedarían" if data["dry_run"] else "quedaron"
+        out.append(
+            f"--budget {data['budget']}: {verb} {data['deferred']} paper(s) sin "
+            f"pedir (hacen falta ~{data['requests_estimated']} requests para todo). "
+            "Corré 'b2g hydrate' de nuevo para seguir: los ya intentados van al "
+            "final."
+        )
     if data.get("unavailable_upstream"):
         out.append(
             f"{data['unavailable_upstream']} paper(s) están en OpenAlex pero sin alguno "
@@ -98,23 +118,41 @@ def _warnings(data: dict[str, Any]) -> list[str]:
     return out
 
 
+def _estimate_line(est: dict[str, Any]) -> str:
+    """Una línea con las requests que costaría hidratar (ADR 0076)."""
+    line = (
+        f"{est['requested']} paper(s) a buscar en OpenAlex: "
+        f"~{est['requests_planned']} request(s) (lotes de {HYDRATE_BATCH})"
+    )
+    if est.get("deferred"):
+        line += (
+            f"; --budget {est['budget']} deja {est['deferred']} para otra corrida "
+            f"(todo costaría ~{est['requests_estimated']})"
+        )
+    return line
+
+
 def _render_human(data: dict[str, Any]) -> None:
-    verb = "Faltan (preview, sin red)" if data["dry_run"] else "Hidratados"
     if data["dry_run"]:
         emit_human(
-            f"{verb}: {data['candidates']} de {data['papers_in_scope']} papers del "
-            f"scope {data['scope']} tienen campos vacíos; {data['requested']} se "
-            "pueden buscar en OpenAlex."
+            f"Preview (sin red): {data['candidates']} de {data['papers_in_scope']} "
+            f"papers del scope {data['scope']} tienen campos vacíos."
         )
+        emit_human(_estimate_line(data))
+        emit_human("Campos vacíos por completar:")
+        for field in data["fields"]:
+            emit_human(f"  {field:<14} {data['missing_before'][field]:>6}")
     else:
         emit_human(
-            f"{verb} {data['hydrated']} de {data['candidates']} papers con campos "
-            f"vacíos (scope {data['scope']})."
+            f"Hidratados {data['hydrated']} de {data['candidates']} papers con "
+            f"campos vacíos (scope {data['scope']}; {data['requests_planned']} "
+            "request(s))."
         )
-    for field in data["fields"]:
-        before = data["missing_before"][field]
-        after = data["missing_after"][field]
-        emit_human(f"  {field:<14} faltaban {before:>5}  ahora {after:>5}")
+        emit_human("Campos vacíos:   antes → después")
+        for field in data["fields"]:
+            before = data["missing_before"][field]
+            after = data["missing_after"][field]
+            emit_human(f"  {field:<14} {before:>6} → {after:>6}")
     for w in _warnings(data):
         emit_human(f"Advertencia: {w}")
 
@@ -142,7 +180,20 @@ def _render_human(data: dict[str, Any]) -> None:
     "--preview",
     is_flag=True,
     default=False,
-    help="Cuenta lo que falta y lo que se puede buscar, sin red ni escritura.",
+    help=(
+        "Cuenta lo que falta, lo que se puede buscar y cuántas requests costaría, "
+        "sin red ni escritura."
+    ),
+)
+@click.option(
+    "--budget",
+    "budget",
+    type=int,
+    default=None,
+    help=(
+        "Tope de requests a OpenAlex (cada una trae hasta 100 papers). Lo que "
+        "no entra queda para la próxima corrida. Sin límite por defecto."
+    ),
 )
 @click.option("--email", default=None, help="Email para el polite pool de OpenAlex.")
 @source_option
@@ -154,6 +205,7 @@ def hydrate_cmd(
     missing: str | None,
     scope: str,
     preview: bool,
+    budget: int | None,
     email: str | None,
     source: str | None,
     json_output: bool,
@@ -167,6 +219,7 @@ def hydrate_cmd(
     \b
     Ejemplos:
       b2g hydrate --preview
+      b2g hydrate --budget 20
       b2g hydrate --missing abstract,references
       b2g hydrate --missing abstract --scope seeds
       b2g hydrate --missing type,cited_by_count
@@ -174,6 +227,12 @@ def hydrate_cmd(
     ws = resolve_workspace(ctx.obj)
     provider, origin = resolve_provider(source, ws)
     reject_email_for(provider, email)
+
+    def _announce(est: dict[str, Any]) -> None:
+        # Estimación ANTES de tocar la red (ADR 0076), por stderr.
+        if not preview and est["requested"]:
+            print(f"hydrate: {_estimate_line(est)}.", file=sys.stderr)
+
     data = run_hydrate(
         ws.library_path,
         missing=missing,
@@ -182,6 +241,8 @@ def hydrate_cmd(
         email=email,
         provider=provider,
         workspace_provider=ws.provider,
+        budget=budget,
+        on_estimate=_announce,
     )
     data["workspace"] = workspace_echo(ws)
     data["provider"] = provider_echo(provider, origin)

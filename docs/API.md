@@ -192,9 +192,11 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
   (`sources.reflist.score_candidate`); se acepta con **`--min-confidence`** (0–1, default 0.85; solo
   con `--from-list`, si no exit 1). Lo resuelto entra como semilla con su registro completo; la lista
   se guarda en `equations` como `raw_query = "list:<archivo>"` (`params_json` con cada resolución) y
-  acepta **`--label`**. `data` = conteos de `seed` + `list = {path, entries, resolved, unresolved,
-  by_method, min_confidence}`, `resolved = [{line, input, kind, method, openalex_id, confidence,
-  (matched_title, matched_year, alternatives, note)}]`, `unresolved = [{line, input, kind, reason,
+  acepta **`--label`**. `data` = conteos de `seed` + `list = {path, entries, resolved, distinct,
+  unresolved, by_method, min_confidence}`, `resolved = [{line, input, kind, method, openalex_id,
+  confidence, (matched_title, matched_year, alternatives, note, duplicate_of_line)}]` (una línea que
+  resuelve al mismo trabajo que otra lleva `duplicate_of_line`, se siembra una vez y lo dice un
+  `warning`; ADR 0076 D9), `unresolved = [{line, input, kind, reason,
   best_candidate}]`, `equation_id`, `seeded`, `label`. **Lo no resuelto no se siembra** (`warning` con
   las líneas); nada resuelto → `seeded=false` y el store no se toca. Los flags de filtro
   (`--native`, `--max-results`, `--exclude`, años, `--type`, `--language`) → exit 1.
@@ -204,14 +206,20 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
 - **`--authors <roster.csv|.tsv|.txt>`** y/o **`--institution <ROR|I…>`** (repetible; ADR
   [0068](decisiones/0068-sembrar-desde-listas-autores-institucion-e-hidratar.md) D4–D5): compilan el
   filtro nativo `authorships.author.id:A1|A2` / `authorships.institutions.ror:https://ror.org/<ror>`
-  (ROR con o sin URL) o `authorships.institutions.id:I…` (no se mezclan ROR e `I…`: exit 1) y siguen
+  (ROR con o sin URL) o `authorships.institutions.id:I…` (no se mezclan ROR e `I…`: exit 1; un ROR
+  o `I…` que OpenAlex no conoce → exit 2 nombrándolo, salvo `--offline`; con `--equation`/`--spec`
+  → exit 1 con la receta del filtro nativo combinado, ADR 0076 D7) y siguen
   el camino de `--equation --native`: valen `--preview`, `--min-year`/`--max-year`, `--type`,
   `--language`, `--max-results`, `--label` y el aviso de tope. Juntos se intersectan. Más de 100
   valores → exit 1. El roster admite columnas `openalex_id`/`id`, `orcid` y `name`/`persona`
   (`.txt`: un id `A…`, ORCID o nombre por línea). Los ORCID se resuelven a `A…` en lote; **un nombre
   sin id no se siembra**: va a `data.authors.pending = [{line, name, orcid, reason, candidates: [{id,
   display_name, orcid, works_count, cited_by_count, institutions}]}]` con un `warning`, para que el
-  usuario escriba el id en el roster. `data.authors = {ids, from_roster, by_orcid, pending}`. Si ningún
+  usuario escriba el id en el roster. Un ORCID que OpenAlex tiene partido en varios perfiles siembra
+  **todos** (del de más obras al de menos) y los lista en `split_profiles = [{line, name, orcid,
+  ids}]` con un `warning` (ADR 0076 D6). `data.authors = {ids, from_roster, by_orcid,
+  split_profiles, pending}`. El preview anclado no explica la semántica AND y sus ventanas se
+  limitan a las que caen dentro de `--min-year`/`--max-year`. Si ningún
   autor tiene id → `seeded=false`, no se siembra. `--authors` exige `seed_list` y ambos
   `seed_filters` (S2/DOAJ → exit 3). Con `--preview --offline` solo cuentan los ids explícitos.
 
@@ -278,7 +286,8 @@ Dos credenciales, ambas **inyectadas**, ninguna obligatoria:
   **argumento `api_key=` (solo Python) > env `OPENALEX_API_KEY` > ausencia ⇒ polite pool**. Con key se
   manda como header **`Authorization: Bearer <key>`**. Sube el rate limit (relevante con el modelo de
   créditos de OpenAlex 2026, #124). **Sin key el `Source` no rompe:** corre en polite pool con menor
-  límite. **Paginación:** OpenAlex exige key para paginar por `cursor`, así que **sin key se pagina con
+  límite, y el CLI lo avisa **una vez por invocación** (en `warnings` con `--json`, por stderr en
+  modo humano; nunca imprime el valor de una key; `service.notices`, ADR 0076 D8). **Paginación:** OpenAlex exige key para paginar por `cursor`, así que **sin key se pagina con
   `page=N`** (`per_page=100` fijo) hasta el tope de OpenAlex `page*per_page ≤ 10000`; al llegar ahí corta
   con un aviso que pide la key o acotar la consulta. **Con key, por `cursor`** sin ese tope (0.16.0).
 - **`--email` (polite pool)** — no es secreto (identificador de cortesía); viaja como **`mailto`** en la
@@ -314,7 +323,7 @@ desde `references_id`; forward exacto solo si hay `cited_by_id`). Transiciona a 
 **automática la pasada refs→DOI** (§Enricher absorbido): el `--json` suma `data["enrichment"]`. `data =
 {candidates_found, new_candidates, total_papers, direction, depth, ranking_preview, observed_refs_count,
 loop_state, round, enrichment, budget_used, budget_stopped, registered_refs, registered_refs_total,
-materialized, materialize?, next_commands?, workspace, provider}`.
+materialized, materialize?, forward_resume?, next_commands?, workspace, provider}`.
 
 - **La base intelectual: el backward registra y, con `--materialize`, incorpora** (ADR [0064](decisiones/0064-base-intelectual-read-refs-y-backward-materialize.md), #435).
   Sin flags, el backward solo registra lo observado en `referenced_but_not_fetched` (#54). La salida dice
@@ -367,6 +376,13 @@ materialized, materialize?, next_commands?, workspace, provider}`.
     lo forrajeado, `loop_state=FORAGED`, exit 0, `enrichment={"refs_doi_failed": true}` + `warnings`.
     Sin `--budget`: sin tope (`budget_used` = requests realizadas de forrajeo + refs→DOI, `budget_stopped=false`). Ver `CallBudget` en §5. **Solo `openalex`:**
     `--budget` con otro proveedor → `UsageError` exit 1 (no se ignora en silencio).
+  - **El forward se reanuda** (ADR [0076](decisiones/0076-reanudar-chain-hydrate-y-siembra-anclada.md)):
+    pide citantes lote a lote (50 semillas) y, si el tope lo corta, guarda las semillas completas en
+    `store_meta["forward_resume:<carril>"]` (con `--max-citing` y `--since`); la próxima corrida con
+    los mismos parámetros **saltea** esas semillas (warning "Reanudando el forward") y sigue por las
+    que faltan. Al completar todas las semillas del carril el cursor se limpia. **`--restart`**
+    empieza de cero. En forward/both, `data.forward_resume = {skipped, done, pending}`. La barra de
+    progreso (stderr) cuenta semillas.
 
 - **`chain` con otro proveedor (§`--source`).** La dirección pide capacidades: `forward`/`both` exige
   `forward`, `backward`/`both` exige `backward` (faltante → `DependencyError` exit 3 antes de la red).
@@ -715,10 +731,14 @@ lleva **un** `warning`, haya `cited_by_id` parcial o ninguno. En modo quick la c
 escribe** en `networks/cocitation/` ni cuenta en `networks_built` (#392); con `--spec` se escribe
 porque se pidió explícitamente. **Capacidades en el diagnóstico (ADR 0053 Corte 5):**
 `predict_build_preview(corpus, *, can_resolve=True, has_citations=True)` recibe del proveedor activo
-`can_resolve = has(resolve_doi)` y `has_citations = has(forward) or has(backward)`. Con
-`can_resolve=False` no sugiere `b2g seed --resolve`, y con `has_citations=False` no sugiere arreglos
-para las redes de citas (`seed --resolve` para acoplamiento, `b2g build` para co-citación). En esos
-casos `fix_command` es `null` y `reason` se mantiene. Los defaults conservan el comportamiento previo
+`can_resolve = has(resolve_doi)` y `has_citations = has(forward) or has(backward)`. El arreglo de
+un campo faltante es **`b2g hydrate --missing <campo>`** (`references`, `authors`, `institutions`,
+`keywords`; `null` si todos los papers ya tienen el campo) y, con el carril vacío, **`b2g seed
+--equation '<ecuación>' --preview`** para toda red (ADR
+[0076](decisiones/0076-reanudar-chain-hydrate-y-siembra-anclada.md) D5). Con `can_resolve=False`
+no sugiere `hydrate`, y con `has_citations=False` no sugiere arreglos para las redes de citas
+(`hydrate` para acoplamiento, `b2g chain --direction forward` para co-citación). En esos casos
+`fix_command` es `null` y `reason` se mantiene. Los defaults conservan el comportamiento previo
 para llamadas sin proveedor. **Hint de co-citación → `chain forward`** (ADR 0049 #287): si hay **semillas pero ninguna
 aceptada** y `cited_by_id` está vacío, `build` agrega un `warning` que apunta a **`b2g chain --direction forward`**
 para poblar `cited_by_id` (camino de ADR 0048) **sin** aceptar en masa —en vez de forzar aceptar todos
@@ -944,12 +964,18 @@ puebla `source_id` y `external_ids`); lotes de 100. **`--missing a,b`** elige ca
 `language`, `venue`, `year`, `type` (`work_type`) y `cited_by_count` (default: todos; desconocido →
 exit 1; `type,cited_by_count` completa un store migrado a v5, ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md)); un grupo se escribe entero cuando
 su columna testigo está vacía. **Nunca pisa** un valor presente ni toca `id`, DOI, curación o
-`is_seed`; suma un evento `hydrated` a la procedencia. **`--scope active|all|accepted|seeds`**
-(default `active`). **`--preview`** cuenta sin red ni escritura. `--email` (polite pool). `data =
-{fields, scope, papers_in_scope, candidates, without_identifier, requested, not_found,
-unavailable_upstream, hydrated, source_id_filled, filled: {campo: n}, missing_before,
-missing_after, dry_run, workspace, provider}`; `warnings` para lo que no tiene identificador, lo no
-encontrado y lo que OpenAlex tampoco tiene. **NO transiciona.** Red caída → exit 4.
+`is_seed`; suma un evento `hydrated` a la procedencia. El testigo de `authors` es `authors_id`: un
+paper con nombres pero sin ids (un `.bib`) recibe el grupo entero de OpenAlex (ADR
+[0076](decisiones/0076-reanudar-chain-hydrate-y-siembra-anclada.md) D4). **`--scope
+active|all|accepted|seeds`** (default `active`). **`--preview`** cuenta sin red ni escritura e
+incluye las requests estimadas; sin `--preview` la estimación sale por stderr antes de la red.
+**`--budget N`** (≥ 1) topa las requests (lotes de 100): lo que no entra queda diferido y la corrida
+siguiente deja al final lo ya intentado (`store_meta["hydrate_attempted:<carril>"]`). `--email`
+(polite pool). `data = {fields, scope, papers_in_scope, candidates, without_identifier, requested,
+not_found, unavailable_upstream, hydrated, source_id_filled, filled: {campo: n}, missing_before,
+missing_after, dry_run, requests_estimated, requests_planned, budget, deferred, budget_stopped,
+workspace, provider}`; `warnings` para lo que no tiene identificador, lo no encontrado, lo que
+OpenAlex tampoco tiene y lo diferido por `--budget`. **NO transiciona.** Red caída → exit 4.
 
 ### Formas canónicas de los verbos retirados
 
@@ -2338,7 +2364,9 @@ el `Forager` y el `Enricher`):
 - **Listas, autores e hidratación** (ADR 0068): `fetch_works_json(*, openalex_ids=None, dois=None) ->
   list[dict]` (works crudos con `_FIELDS`, lotes ≤100; lo usa `hydrate`); `search_titles(title, *,
   per_page=5)` (candidatos `title.search` de una cita libre); `search_authors(name, *, per_page=5)`
-  (candidatos de `/authors?search=`); `authors_by_orcid(orcids) -> {orcid: A…}`.
+  (candidatos de `/authors?search=`); `authors_by_orcid(orcids) -> {orcid: [A…, …]}` (todos los
+  perfiles con ese ORCID, del de más obras al de menos; ADR 0076 D6); `institutions_found(kind,
+  values) -> set[str]` (ROR o `I…` que existen, para validar `--institution`).
   El parseo y el puntaje son núcleo puro: `sources/reflist.py` (`load_reference_list`,
   `parse_citation`, `score_candidate`, `DEFAULT_MIN_CONFIDENCE = 0.85`) y `sources/roster.py`
   (`load_author_roster`, `authors_filter`, `institution_filter`, `MAX_FILTER_VALUES = 100`).
@@ -2889,6 +2917,9 @@ class RankedCandidates(BaseModel):
     budget_stopped: bool = False       # #309: True si el chaining se detuvo temprano por agotar el
                                        # call_budget (parada limpia, sin reintentar) → resultado PARCIAL
                                        # pero consistente. b2g chain avisa y sugiere re-correr acotado.
+    forward_done_ids: list[str] = []    # ADR 0076: source_id de semillas con el forward completo
+    forward_pending_ids: list[str] = [] # ADR 0076: semillas sin pedir o cortadas por el tope
+    forward_skipped: int = 0           # ADR 0076: salteadas por el cursor (Forager(skip_seed_ids=…))
 
 class CallBudget:                      # bib2graph.foraging.CallBudget (#309, CLI `chain --budget N`)
     """Tope mutable de llamadas HTTP a OpenAlex, COMPARTIDO POR REFERENCIA entre Forager y
@@ -2900,6 +2931,8 @@ class CallBudget:                      # bib2graph.foraging.CallBudget (#309, CL
     @property
     def exhausted(self) -> bool: ...    # True si used >= limit (limit no-None)
     def record_call(self) -> None: ...  # incrementa `used`
+    stopped: bool                      # ADR 0076: un fetch dejó páginas sin pedir por el tope
+    def mark_stopped(self) -> None: ... # lo marca la source al cortar
 
 # RETIRADO (ADR 0022): `explain_candidate` y el extra `[llm]` se ELIMINAN del producto.
 # El producto no usa IA generativa. El "porqué" de un candidato lo explica la ESTRUCTURA

@@ -12,12 +12,27 @@ del store es del llamador (``hydrate_on_store`` recibe el store abierto).
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from bib2graph.constants import Col, Provider, normalize_doi
 
-__all__ = ["HYDRATE_FIELDS", "hydrate_on_store", "parse_fields"]
+__all__ = [
+    "HYDRATE_BATCH",
+    "HYDRATE_FIELDS",
+    "estimate_requests",
+    "hydrate_on_store",
+    "parse_fields",
+]
+
+#: Ids por request al traer works (``openalex_id:…`` / ``doi:…``).
+HYDRATE_BATCH = 100
+
+#: Prefijo de ``store_meta`` con los ids ya intentados por una corrida cortada
+#: por ``--budget`` (ADR 0076): la siguiente los deja para el final.
+HYDRATE_RESUME_META = "hydrate_attempted"
 
 #: Campo de ``--missing`` → (columna que decide si falta, columnas que se escriben).
 #: Un grupo se escribe entero desde OpenAlex cuando su columna testigo está vacía,
@@ -25,8 +40,11 @@ __all__ = ["HYDRATE_FIELDS", "hydrate_on_store", "parse_fields"]
 HYDRATE_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
     "abstract": (Col.ABSTRACT, (Col.ABSTRACT,)),
     "references": (Col.REFERENCES_ID, (Col.REFERENCES_ID,)),
+    # Testigo ``authors_id`` (ADR 0076): un paper de un .bib trae nombres
+    # (``authors_raw``) pero no ids, y sin ids no hay red de coautoría. El grupo
+    # se reemplaza entero por el de OpenAlex (nombres alineados con los ids).
     "authors": (
-        Col.AUTHORS_RAW,
+        Col.AUTHORS_ID,
         (Col.AUTHORS_RAW, Col.AUTHORS_ID, Col.AUTHORS_AFFILIATIONS),
     ),
     "institutions": (
@@ -73,6 +91,39 @@ def _counts(rows: list[dict[str, Any]], fields: list[str]) -> dict[str, int]:
     return {f: sum(1 for r in rows if f in _missing(r, [f])) for f in fields}
 
 
+def estimate_requests(n_by_source_id: int, n_by_doi: int) -> int:
+    """Requests a OpenAlex para traer esos papers (lotes de ``HYDRATE_BATCH``)."""
+    return -(-n_by_source_id // HYDRATE_BATCH) + -(-n_by_doi // HYDRATE_BATCH)
+
+
+def _resume_key(store: Any) -> str:
+    provider = getattr(store, "provider", None)
+    lane = getattr(provider, "value", provider) or "openalex"
+    return f"{HYDRATE_RESUME_META}:{lane}"
+
+
+def _load_attempted(store: Any, fields: list[str]) -> set[str]:
+    meta_get = getattr(getattr(store, "backend", None), "meta_get", None)
+    raw = meta_get(_resume_key(store)) if meta_get is not None else None
+    if not raw:
+        return set()
+    try:
+        state = json.loads(raw)
+    except ValueError:
+        return set()
+    if not isinstance(state, dict) or state.get("fields") != sorted(fields):
+        return set()
+    return {str(x) for x in state.get("ids") or []}
+
+
+def _save_attempted(store: Any, fields: list[str], ids: set[str] | None) -> None:
+    meta_set = getattr(getattr(store, "backend", None), "meta_set", None)
+    if meta_set is None:
+        return
+    value = json.dumps({"fields": sorted(fields), "ids": sorted(ids)}) if ids else ""
+    meta_set(_resume_key(store), value)
+
+
 def hydrate_on_store(
     store: Any,
     *,
@@ -82,6 +133,8 @@ def hydrate_on_store(
     email: str | None = None,
     transport: Any = None,
     dry_run: bool = False,
+    budget: int | None = None,
+    on_estimate: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Completa los ``fields`` vacíos de las filas del ``scope`` y persiste.
 
@@ -93,6 +146,12 @@ def hydrate_on_store(
         email: Polite pool de OpenAlex.
         transport: ``httpx.MockTransport`` en tests.
         dry_run: Solo cuenta lo que falta; sin red ni escritura.
+        budget: Tope de requests a OpenAlex (``--budget``, ADR 0076). Se piden
+            solo los papers que entran en ese tope; el resto queda para la
+            próxima corrida, que deja al final los ya intentados. ``None`` =
+            sin tope.
+        on_estimate: Callback con la estimación (``requests_estimated``,
+            ``requests_planned``, ``requested``) ANTES de tocar la red.
 
     Returns:
         Dict con ``fields``, ``scope``, ``papers_in_scope``, ``candidates``
@@ -101,7 +160,10 @@ def hydrate_on_store(
         ``not_found``, ``unavailable_upstream`` (encontradas, pero OpenAlex
         tampoco tiene algún campo pedido), ``hydrated`` (filas que ganaron algo),
         ``source_id_filled``, ``filled`` (``{campo: n}``), ``missing_before``,
-        ``missing_after`` y ``dry_run``.
+        ``missing_after``, ``dry_run``, ``requests_estimated`` (requests para
+        traer todo lo buscable), ``budget``, ``requests_planned`` (las que se
+        hacen con el tope), ``deferred`` (papers que quedan para otra
+        corrida por el tope) y ``budget_stopped``.
 
     Raises:
         NetworkError: Si falla la red contra OpenAlex (desde la ``Source``).
@@ -126,6 +188,31 @@ def hydrate_on_store(
     ]
     without_id = len(targets) - len(by_sid) - len(by_doi)
     missing_before = _counts(scoped_rows, fields)
+    requests_estimated = estimate_requests(len(by_sid), len(by_doi))
+    searchable = len(by_sid) + len(by_doi)
+    deferred = 0
+    if budget is not None and requests_estimated > budget:
+        # ADR 0076: lo ya intentado por una corrida cortada va al final, para
+        # que el tope avance sobre papers nuevos (sort estable).
+        attempted = _load_attempted(store, fields)
+        by_sid.sort(key=lambda r: r[Col.ID] in attempted)
+        by_doi.sort(key=lambda r: r[Col.ID] in attempted)
+        room = budget * HYDRATE_BATCH
+        by_sid = by_sid[:room]
+        room_doi = max(0, budget - estimate_requests(len(by_sid), 0)) * HYDRATE_BATCH
+        by_doi = by_doi[:room_doi]
+        deferred = searchable - len(by_sid) - len(by_doi)
+    requests_planned = estimate_requests(len(by_sid), len(by_doi))
+    if on_estimate is not None:
+        on_estimate(
+            {
+                "requests_estimated": requests_estimated,
+                "requests_planned": requests_planned,
+                "requested": len(by_sid) + len(by_doi),
+                "deferred": deferred,
+                "budget": budget,
+            }
+        )
     result: dict[str, Any] = {
         "fields": fields,
         "scope": scope,
@@ -141,6 +228,11 @@ def hydrate_on_store(
         "missing_before": missing_before,
         "missing_after": missing_before,
         "dry_run": dry_run,
+        "requests_estimated": requests_estimated,
+        "budget": budget,
+        "requests_planned": requests_planned,
+        "deferred": deferred,
+        "budget_stopped": bool(deferred),
     }
     if dry_run or not (by_sid or by_doi):
         return result
@@ -166,7 +258,7 @@ def hydrate_on_store(
     not_found = 0
     no_data = 0
     new_sids: list[str] = []
-    for row in targets:
+    for row in [*by_sid, *by_doi]:
         sid = row.get(Col.SOURCE_ID)
         work = (
             work_by_id.get(sid)
@@ -221,6 +313,16 @@ def hydrate_on_store(
         finally:
             if close is not None:
                 close()
+
+    if budget is not None:
+        # ADR 0076: recordar lo intentado mientras quede algo diferido; una
+        # corrida que no difiere nada limpia la marca.
+        tried = {r[Col.ID] for r in by_sid} | {r[Col.ID] for r in by_doi}
+        _save_attempted(
+            store,
+            fields,
+            (_load_attempted(store, fields) | tried) if deferred else None,
+        )
 
     after_rows = [r for r in rows if r[Col.ID] in in_scope]
     result.update(

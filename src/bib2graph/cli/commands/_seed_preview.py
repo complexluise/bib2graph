@@ -67,6 +67,21 @@ def window_counts(
     ]
 
 
+def windows_in_range(
+    windows: list[int], min_year: int | None, max_year: int | None
+) -> list[int]:
+    """Solo las ventanas que dicen algo dentro de ``--min-year``/``--max-year``.
+
+    "Desde 2022" con ``--max-year 2012`` da 0 siempre, y "desde 2005" con
+    ``--min-year 2008`` repite el universo: ninguna informa, se omiten.
+    """
+    return [
+        w
+        for w in windows
+        if (min_year is None or w > min_year) and (max_year is None or w <= max_year)
+    ]
+
+
 def preview_seed_query(
     equation: str,
     *,
@@ -219,7 +234,12 @@ def measure_seed_query(
             "counted": True,
             "universe": universe,
             "by_year": measured["by_year"],
-            "windows": window_counts(measured["by_year"], windows or default_windows()),
+            "windows": window_counts(
+                measured["by_year"],
+                windows_in_range(
+                    windows or default_windows(), spec.min_year, spec.max_year
+                ),
+            ),
             "top": measured["top"],
             "would_truncate": (universe > max_results)
             if universe is not None
@@ -235,13 +255,20 @@ def measure_seed_query(
     return data
 
 
-def render_preview_human(data: dict[str, Any]) -> None:
-    """Salida humana de un preview individual."""
+def render_preview_human(data: dict[str, Any], *, equation: bool = True) -> None:
+    """Salida humana de un preview individual.
+
+    ``equation=False`` (siembra por ``--authors``/``--institution``): no hay
+    términos de búsqueda, así que no se explica la semántica AND.
+    """
     emit_human(f"[preview] Query que se ejecutaría: {data['executed_query']}")
-    emit_human(
-        "[preview] Los términos van en AND: agregar términos reduce los "
-        "resultados. No se sembró nada ni se tocó el corpus."
-    )
+    if equation:
+        emit_human(
+            "[preview] Los términos van en AND: agregar términos reduce los "
+            "resultados. No se sembró nada ni se tocó el corpus."
+        )
+    else:
+        emit_human("[preview] No se sembró nada ni se tocó el corpus.")
     if data.get("counted"):
         emit_human(
             f"[preview] Universo (meta.count): {data['universe']} · "

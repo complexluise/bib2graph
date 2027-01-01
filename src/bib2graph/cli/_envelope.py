@@ -45,9 +45,18 @@ __all__ = [
 def emit(envelope: dict[str, Any]) -> None:
     """Imprime el envelope JSON en stdout y vacía el buffer.
 
+    Suma a ``warnings`` los avisos de una sola vez de la corrida
+    (``service.notices``, ADR 0076), p. ej. OpenAlex sin API key.
+
     Args:
         envelope: El envelope ya construido con ``build_envelope``.
     """
+    from bib2graph.service.notices import drain_notices
+
+    notices = drain_notices()
+    if notices:
+        current = list(envelope.get("warnings") or [])
+        envelope["warnings"] = current + [n for n in notices if n not in current]
     print(json.dumps(envelope, ensure_ascii=False, default=str))
     sys.stdout.flush()
 
