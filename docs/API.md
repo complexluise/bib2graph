@@ -83,7 +83,10 @@ el scope sellado** en `networks/.scope`, o `all` si la cache no lo tiene; 0.16.0
 [0056](decisiones/0056-build-excluye-rechazados-scope-active.md); solo se evalúa si el carril consultado
 con `--source` es el sellado en la cache, #357 — avisa, NO regenera; desde 0.16.0 también avisa de los
 papers en los que la migración v3→v4 juntó decisiones humanas en conflicto, hasta que se re-deciden,
-ADR [0054](decisiones/0054-normalizador-unico-doi-migracion-v4.md), §4.0), `referenced_not_fetched` (nº de
+ADR [0054](decisiones/0054-normalizador-unico-doi-migracion-v4.md), §4.0), `networks_provider` (carril
+sellado en `networks/.provider`, o `null` sin cache; aditivo; con `warning` si el carril consultado tiene
+papers y **no** es el de la red en disco, porque un build de otro carril pisó `networks/`: "networks/
+tiene las redes del carril '<sellado>' … Corré 'b2g build --source <consultado>' …"), `referenced_not_fetched` (nº de
 IDs que el backward chaining observó sin materializar; §4/§5) y **`equations`** (lista de las
 ecuaciones registradas en el store, leída de `backend.load_equations()`; QA 0.14.0 #2, ADR 0050 D1):
 cada entrada es `{equation_id, raw_query, engine, created_at}`; **siempre presente** (`[]` si no hay
@@ -111,7 +114,8 @@ sección "Salud del corpus (scope active, N papers):" con los 5 idiomas más gra
 imprime "Papers por proveedor: …". La **staleness** de `networks/` se evalúa contra el carril
 **sellado** en `networks/.provider` (no contra el pedido, para no dar falsos *stale*), y el warning
 nombra ese carril y sugiere `b2g build --source <carril>`. Si `--source` consulta **otro** carril que el
-sellado, no se evalúa ni se avisa (`networks_cache_stale=false`, #357). Una cache sin `.provider` (anterior a #253)
+sellado, no se evalúa la staleness (`networks_cache_stale=false`, #357), pero si ese carril tiene
+papers se avisa que `networks/` tiene las redes de otro carril (`data.networks_provider`). Una cache sin `.provider` (anterior a #253)
 se asume del carril de `workspace.json.source`; un `.provider` con un valor desconocido → `DataError`
 exit 2. `validate` valida el schema y la consistencia **del carril activo**. Las inconsistencias de
 papers `rejected` (título vacío, id nulo) son **advertencias** en `data.warnings`, no errores: exit 0 si
@@ -452,8 +456,10 @@ la sincroniza a las filas del mismo `id` en los otros carriles (§4.0, ADR 0053 
   no resueltos** y aclara que se aceptan las tres formas.
   - **SELECTOR declarativo (#308):** **`--query`** (substring de título, case-insensitive, mismo
     criterio que `read list --query`), **`--year-gte`**/**`--year-lte`**, **`--language`** (repetible),
-    **`--type`**/**`--exclude-type`** (repetibles), **`--min-citations`** — misma semántica que
-    `curate filter`. El conjunto
+    **`--topic`**/**`--exclude-topic`** (repetibles; alias históricos `--type`/`--exclude-type`:
+    en `curate` son el **tópico/área**, no el tipo de obra de `seed`/`read list`/`hydrate --type`; si
+    el valor es un tipo de obra —`article`, `book`…— el envelope lleva un `warning` que lo aclara),
+    **`--min-citations`** — misma semántica que `curate filter`. El conjunto
     afectado es la **UNIÓN** de `--ids` resueltos y lo que matchea el selector; se combinan libremente
     (no hace falta que se solapen). **Sin `--ids` ni selector → `DataError` exit 2** (mensaje que lista
     los criterios). Los ids resueltos por selector nunca fallan por "no encontrado" (se derivan del
@@ -476,8 +482,8 @@ la sincroniza a las filas del mismo `id` en los otros carriles (§4.0, ADR 0053 
   vacía o con `|`/salto de línea → `DataError` exit 2. Son **del paper** (`id`), no del carril (tabla
   lateral `paper_tags`, §4.0). `data = {action: "add"|"remove", tags, ids, papers_count, changed_count,
   selector_matched_count}`. Se filtran con `--tag` en `build`, `read list` y `export arrow|bibtex`.
-- **`curate filter`** (`--year-gte`/`--year-lte`, `--language`, `--type`, `--exclude-type`,
-  `--min-citations`): aplica
+- **`curate filter`** (`--year-gte`/`--year-lte`, `--language`, `--topic`/`--type`,
+  `--exclude-topic`/`--exclude-type`, `--min-citations`): aplica
   inclusión/exclusión PRISMA **marcando `rejected`** (no borra) con conteo por paso. **Transiciona a
   `FILTERED`.** Comparte `filter_corpus(store_path, *, year_gte, year_lte, language, type_in,
   exclude_type, min_citations, decided_at)` de `service/curate.py` (fuente única). `--type`/`--exclude-type`
@@ -581,7 +587,13 @@ transiciona** la FSM. A diferencia de `graphml`/`csv` (que serializan **redes de
   (heurística mínima: `booktitle`/sin `journal` → `@inproceedings`); **citekey = el `id` interno** del
   paper (`doi:…`/`src:…`/`tt:…`, estable y sin colisiones), el DOI va como **campo** (`doi = {…}` +
   `url = https://doi.org/<doi>`); campos mínimos universales `title`, `author` (` and `-joined),
-  `year`, `doi`, `journal` (= venue/`source`), `url` — **`keywords`/`abstract` fuera del MVP**; scope =
+  `year`, `doi`, venue (`source`) y `url` — **`keywords`/`abstract` fuera del MVP**. El venue va en
+  el campo que corresponde al `@tipo` (`exporters.bibtex.VENUE_FIELD`): `journal` en `@article`,
+  `booktitle` en `@incollection`/`@inproceedings`, `publisher` en `@book`, `school` en `@phdthesis`,
+  `institution` en `@techreport`, `howpublished` en `@misc`. Los **autores corporativos** (paréntesis,
+  `&`, dígitos, una palabra institucional como *Panel*/*Organization*/*Instituto*, o ≥ 6 palabras; sin
+  coma) van entre llaves (`author = {{World Health Organization} and Ana Ejemplo}`) para que BibTeX no
+  los parta en nombre y apellido; scope =
   el corpus **scopeado por `--scope`**, **sin** filtrar por "metadata suficiente" (las entradas
   incompletas se emiten con los campos que haya, no se descartan). **Llaves sin pareja** (ADR
   [0075](decisiones/0075-compatibilidad-con-stores-reales.md) D2): de cada valor se quitan las `{`/`}`
@@ -603,6 +615,12 @@ accionable (no error). `--scope` es propio de `export` — es distinto del `buil
 **`--tag X`** (repetible = cualquiera; ADR 0069 D6): recorta el corpus de `arrow`/`bibtex` a los papers
 con alguna de esas etiquetas (se intersecta con `--scope`). Con `graphml`/`csv` se ignora con `warning`
 (las redes ya vienen recortadas por `build --tag`).
+
+**Redes desactualizadas en `graphml`/`csv`.** Misma regla que `status` y que la red embebida del
+Arrow (`networks_cache_staleness`, ADR [0075](decisiones/0075-compatibilidad-con-stores-reales.md) D1):
+si el corpus del carril de la red cambió desde el último `build`, las redes se exportan igual y
+`warnings` lleva `"las redes de networks/ (carril '<carril>') están desactualizadas: … Corré 'b2g build
+--source <carril>' y volvé a exportar."`. Sin campos nuevos.
 
 **`--source` en `export` — un carril por archivo** (ADR 0053 D2.3/R4/R5, Corte 3b). `export` toma
 `--source` (default `workspace.json.source`) y ecoa `data.provider`.
@@ -890,7 +908,8 @@ surface_summary}`: **`contract_version`** = `ENVELOPE_SCHEMA_VERSION` (hoy `"1"`
 error}` (incluye `error.subcode` como propiedad opcional); **`exit_codes`** = los 6 (0–5) con `name` y
 `meaning` (el 4 menciona `subcode`; el 1 suma `also_exit_codes: [2]` —los errores de parseo de Click
 llevan `USAGE_ERROR` con exit 2— y `also_error_codes: ["INTERNAL_ERROR"]`, ADR 0063); **`surface_summary`** = descripción textual de la superficie
-("10 verbos del ciclo + skill + schema"). Ver `cli/commands/schema.py::build_schema_data()`.
+("11 verbos del ciclo —con `hydrate`— + skill + schema"; un test verifica que nombre todos los
+comandos registrados). Ver `cli/commands/schema.py::build_schema_data()`.
 
 ```bash
 b2g schema --json      # envelope con el contrato legible por máquina
@@ -2519,6 +2538,14 @@ de `CORPUS_SCHEMA`, que ya incluye sus columnas).
 | `"5"` | nada (no-op) | `"5"` |
 | `> "5"` | `StoreSchemaError` (exit 5) | sin tocar |
 
+**Respaldo antes de migrar** (ADR [0078](decisiones/0078-respaldo-antes-de-migrar-el-store.md)).
+Antes de abrir para escribir, el backend lee la versión con una conexión de solo lectura; si es `"1"` a
+`"4"`, copia el archivo (y su `.wal`) a `<store>.schema-v<origen>.pre-v5.bak` junto al store (nunca
+pisa uno existente: `….pre-v5.1.bak`, …) y expone la ruta en `DuckDBBackend.migration_backup`. Sin
+espacio o con la copia fallida → `StoreSchemaError` (exit 5) y **no migra**. La apertura que migra
+imprime **un** aviso en stderr: versión de origen y destino, ruta del respaldo y que versiones
+anteriores de bib2graph no abren el store migrado. Vale para cualquier comando, también `status`.
+
 Si cualquier paso falla, `ROLLBACK`: el store queda en su versión **original**, también un v1 que
 falla en un paso posterior, y la próxima apertura reintenta. Las UDF de `_register_udfs()` se registran
 antes de migrar, porque la sincronización de curación las usa.
@@ -2593,8 +2620,9 @@ DuckDB 1.x migrado por DuckDB 2 sigue abriendo en 1.x.
 - **La segunda apertura es no-op** (ve `schema_version = "5"`).
 - **Sin downgrade:** un bib2graph anterior no puede escribir un store migrado. Uno pre-#253 no
   encuentra la restricción única de su `ON CONFLICT (id)`. Uno que entiende hasta `"2"`, `"3"` o `"4"` ve
-  una versión mayor y lanza `StoreSchemaError`. **Antes de actualizar, hacé `b2g snapshot create`** (ADR 0017): es
-  el respaldo para volver atrás.
+  una versión mayor y lanza `StoreSchemaError`. Para volver a una versión anterior se usa el respaldo
+  `<store>.schema-v<origen>.pre-v5.bak` (ADR 0078), renombrado al nombre del store; `b2g snapshot
+  create` antes de actualizar (ADR 0017) sigue siendo la forma recomendada de guardar el estado.
 - **Versión futura:** un store con `schema_version` mayor que la que entiende esta bib2graph →
   `StoreSchemaError` (`backends.duckdb`, subclase de `OSError`, como `StoreLockedError`) → el CLI lo
   mapea a **exit 5**. El mensaje pide actualizar bib2graph. Lo mismo para un **archivo de un DuckDB
