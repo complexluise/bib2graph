@@ -87,6 +87,12 @@ La skill es **solo texto markdown** (`SKILL.md` + `reference/*.md`): sin código
 hooks ni dependencias. `b2g skill add` solo copia esos archivos desde el paquete instalado (sin
 descargas); podés auditarlos antes en `src/bib2graph/skill/` o en el directorio `skill/` del paquete.
 
+Para un **estado del arte defendible** (partición por comunidades con evidencia, muestreo estratificado,
+síntesis de tensiones y reporte local md/html), instalá además la skill `mapeo-estado-arte`:
+`b2g skill add --skill mapeo-estado-arte` (o `--skill all` para las dos). Esta sí trae scripts Python
+(A–E), que `skill add` no ejecuta: se copian a tu investigación y se corren con `uv run scripts/<x>.py .`
+(cada script declara sus dependencias; también están en el extra `bib2graph[mapeo]`).
+
 ### Desde Python
 
 ```python
