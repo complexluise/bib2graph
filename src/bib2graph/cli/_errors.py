@@ -104,6 +104,29 @@ def _emit_error_envelope(
         print(f"Error: {message}", file=sys.stderr)
 
 
+def emit_internal_error(command: str, exc: BaseException, json_mode: bool) -> None:
+    """Reporta una excepción inesperada (bug) sin romper el contrato del canal.
+
+    G3-9 (inventario 0.18.0): en modo JSON un agente siempre recibe un envelope
+    ``ok:false`` con ``error.code='INTERNAL_ERROR'`` (exit 1) en stdout; el
+    traceback completo va a stderr en ambos modos, para poder reportarlo.
+
+    Args:
+        command: Nombre del subcomando (para el envelope).
+        exc: La excepción inesperada.
+        json_mode: Si ``True``, emite el envelope a stdout.
+    """
+    import traceback
+
+    message = (
+        f"Error inesperado ({type(exc).__name__}): {exc}. Es un bug de bib2graph: "
+        "reportalo en https://github.com/complexluise/bib2graph/issues con el "
+        "comando y el traceback (stderr)."
+    )
+    traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+    _emit_error_envelope(command, 1, "INTERNAL_ERROR", message, json_mode)
+
+
 #: Cortes de conexión del servidor (N3): transitorios, no son problema local.
 _TRANSIENT_DISCONNECTS = (httpx.RemoteProtocolError, httpx.ReadError)
 
@@ -178,6 +201,11 @@ def handle_errors(command: str) -> Callable[[F], F]:
                 # un dato inválido (exit 2), no un crash.
                 _emit_error_envelope(command, 2, "DATA_ERROR", str(exc), json_mode)
                 sys.exit(2)
+            except BrokenPipeError:
+                # #433: el lector del stdout cerró el pipe (``b2g … --json |
+                # head``). No es un error del store: se propaga a ``main()``,
+                # que silencia el stdout sin volver a escribir en él.
+                raise
             except OSError as exc:
                 _emit_error_envelope(command, 5, "STORE_ERROR", str(exc), json_mode)
                 sys.exit(5)

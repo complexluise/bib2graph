@@ -35,10 +35,12 @@ son shims delgados que inyectan el reloj e invocan estas funciones.
 from __future__ import annotations
 
 import csv
+import io
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from bib2graph._text import read_text_lenient
 from bib2graph.constants import DEFAULT_PROVIDER, Col, CurationStatus, Provider
 from bib2graph.service._identity import resolve_idents
 from bib2graph.service.errors import DataError, StoreError
@@ -343,7 +345,9 @@ def run_curate_from_csv(
         )
 
     rows: list[dict[str, str]] = []
-    with open(csv_path, newline="", encoding="utf-8-sig") as f:
+    # G3-18: un CSV guardado por Excel en Windows llega en cp1252.
+    csv_text, encoding_warning = read_text_lenient(csv_path)
+    with io.StringIO(csv_text, newline="") as f:
         reader = csv.DictReader(f)
         fieldnames = set(reader.fieldnames or [])
 
@@ -365,6 +369,7 @@ def run_curate_from_csv(
                 )
             rows.append(row)
 
+    csv_warnings = [encoding_warning] if encoding_warning else []
     if not rows:
         return {
             "accepted_count": 0,
@@ -372,6 +377,7 @@ def run_curate_from_csv(
             "skipped_count": 0,
             "not_found_count": 0,
             "total_rows": 0,
+            "warnings": csv_warnings,
         }
 
     to_accept = [r["id"] for r in rows if r["decision"].strip().lower() == "accepted"]
@@ -384,12 +390,17 @@ def run_curate_from_csv(
     try:
         corpus = store.load()
 
-        existing_ids: set[str] = {
-            str(r.get(Col.ID, "")) for r in corpus.to_arrow().to_pylist()
-        }
-        to_accept_found = [id_ for id_ in to_accept if id_ in existing_ids]
-        to_reject_found = [id_ for id_ in to_reject if id_ in existing_ids]
-        not_found = [id_ for id_ in (to_accept + to_reject) if id_ not in existing_ids]
+        # G1-3: la columna ``id`` acepta id interno, DOI en cualquier forma
+        # (``https://doi.org/…``, ``DOI: …``, mayúsculas) o source_id, igual
+        # que ``curate accept/reject`` y ``read show``.
+        table_rows = corpus.to_arrow().to_pylist()
+        to_accept_found, missing_accept = resolve_idents(
+            table_rows, [i.strip() for i in to_accept]
+        )
+        to_reject_found, missing_reject = resolve_idents(
+            table_rows, [i.strip() for i in to_reject]
+        )
+        not_found = missing_accept + missing_reject
 
         if to_accept_found:
             corpus = corpus.accept(to_accept_found, by=by, decided_at=decided_at)
@@ -409,6 +420,7 @@ def run_curate_from_csv(
         "skipped_count": skipped,
         "not_found_count": len(not_found),
         "total_rows": len(rows),
+        "warnings": csv_warnings,
     }
 
 

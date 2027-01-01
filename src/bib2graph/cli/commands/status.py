@@ -70,7 +70,7 @@ def run_status(
 
     R3 — mapa honesto del lazo:
     - ``transitions_available``: acciones de ciclo disponibles desde el estado
-      actual (incluye ``reseed`` cuando hay estado previo).
+      actual, como verbos reales del CLI (re-sembrar = ``seed``; G2-23).
     - ``curation_available``: ``["accept", "reject"]`` SIEMPRE, porque la
       curación es transversal y no transiciona el lazo.  Antes de R3, este
       campo no existía y ``transitions_available`` nunca los listaba (bug).
@@ -125,7 +125,7 @@ def run_status(
 
     total = sum(counts.values())
 
-    # Transiciones disponibles desde el dominio (cicle.py); incluye reseed
+    # Transiciones disponibles desde el dominio (cycle.py); re-sembrar = seed
     # cuando hay estado previo.
     transitions = available_transitions(loop_state)
     prov = Provider(provider)
@@ -270,6 +270,15 @@ def _emit_health(health: dict[str, Any]) -> None:
         emit_human(f"  por idioma: {shown}{more}")
 
 
+def _has_networks(networks_dir: Path) -> bool:
+    """``True`` si ``networks/`` tiene al menos una red construida en disco."""
+    if not networks_dir.is_dir():
+        return False
+    return any(
+        (d / "network.graphml").exists() for d in networks_dir.iterdir() if d.is_dir()
+    )
+
+
 # Comando Click
 
 
@@ -288,7 +297,7 @@ def status_cmd(
     No transiciona el CycleState.
 
     El mapa del lazo incluye:
-    - Estado actual y transiciones disponibles (incluyendo reseed).
+    - Estado actual y transiciones disponibles (verbos reales del CLI).
     - accept/reject como acciones siempre-disponibles (curación transversal).
     - Contador de ronda.
     - ADR 0029: workspace resuelto (root y fuente de resolución).
@@ -325,6 +334,19 @@ def status_cmd(
         )
 
     data["networks_cache_stale"] = stale
+
+    # #433: un workspace restaurado (o con networks/ borrado) puede quedar en
+    # BUILT sin redes en disco; "read" no tiene qué leer, el paso es build.
+    if (
+        data["next_best_action"] == "read"
+        and data["total_papers"] > 0
+        and not _has_networks(ws.networks_dir)
+    ):
+        data["next_best_action"] = "build"
+        warnings.append(
+            "El lazo está en BUILT pero networks/ no tiene redes (p. ej. tras "
+            "'b2g snapshot restore'): corré 'b2g build' para regenerarlas."
+        )
 
     # ADR 0054 D2 paso 7: conflictos de curación de la migración v3→v4 que nadie
     # re-decidió desde entonces.
@@ -381,6 +403,7 @@ def status_cmd(
         emit_human(
             f"Workspace: {data['workspace']['root']} (resuelto vía {data['workspace']['source']})"
         )
+        emit_human(f"Versión del store: {data['store_schema_version']}")
         ref_count = data.get("referenced_not_fetched", 0)
         if ref_count > 0:
             emit_human(f"Referenciados sin materializar: {ref_count}")

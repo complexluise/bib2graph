@@ -153,14 +153,13 @@ def _export_networks(
 
     if not nets_dir.exists():
         raise DataError(
-            f"No hay artefactos de build en '{nets_dir}'. "
-            "Ejecutá primero ``b2g build``."
+            f"No hay artefactos de build en '{nets_dir}'. Ejecutá primero 'b2g build'."
         )
 
     kind_dirs = [d for d in nets_dir.iterdir() if d.is_dir()]
     if not kind_dirs:
         raise DataError(
-            f"No se encontraron redes en '{nets_dir}'. Ejecutá primero ``b2g build``."
+            f"No se encontraron redes en '{nets_dir}'. Ejecutá primero 'b2g build'."
         )
 
     out_path = Path(out_dir)
@@ -236,6 +235,25 @@ def _load_lane_table(
         return store.load().to_arrow()
     finally:
         store.close()
+
+
+def corpus_export_filename(provider: Provider, ext: str) -> str:
+    """Nombre del archivo de export del corpus según el carril (#433, ADR 0063).
+
+    El carril ``openalex`` conserva el nombre histórico (``corpus.<ext>``);
+    cualquier otro lo lleva en el nombre (``corpus.doaj.bib``) para que exportar
+    un carril no pise en silencio el export de otro.
+
+    Args:
+        provider: Carril exportado.
+        ext: Extensión sin punto (``"arrow"`` o ``"bib"``).
+
+    Returns:
+        Nombre del archivo (sin directorio).
+    """
+    if provider is Provider.OPENALEX:
+        return f"corpus.{ext}"
+    return f"corpus.{provider.value}.{ext}"
 
 
 def _export_corpus(
@@ -371,8 +389,10 @@ def _export_corpus(
                         # las columnas de red están AUSENTES, warning al
                         # usuario.
                         corpus_warnings.append(
-                            "no network computed; run 'b2g build' first to "
-                            "attach a typed network to the export"
+                            "no hay red calculada: el corpus se exporta sin "
+                            "columnas de red. Corré 'b2g build' para adjuntar "
+                            "una red tipada al export (o pasá --no-network para "
+                            "exportar sin red y sin este aviso)."
                         )
                     else:
                         table = arrow_with_network(table, artifact)
@@ -444,10 +464,10 @@ def _export_corpus(
                 "este Arrow sin error y armaría un grafo vacío o incorrecto. "
                 "Coordiná con el consumidor antes de usarlo."
             )
-        dest = out_path / "corpus.arrow"
+        dest = out_path / corpus_export_filename(lane, "arrow")
         ArrowExporter().export(table, dest)
     elif format == "bibtex":
-        dest = out_path / "corpus.bib"
+        dest = out_path / corpus_export_filename(Provider(provider), "bib")
         BibtexExporter().export(table, dest)
     else:
         raise DataError(f"Formato '{format}' no reconocido. Usá 'arrow' o 'bibtex'.")
@@ -775,7 +795,10 @@ def export_cmd(
     """
     # ADR 0029: resolver workspace para obtener dirs canónicos
     ws = resolve_workspace(ctx.obj)
-    effective_out_dir: Path = Path(out_dir) if out_dir is not None else ws.exports_dir
+    # #433: ruta absoluta en el envelope, como el resto de los comandos.
+    effective_out_dir: Path = (
+        Path(out_dir).resolve() if out_dir is not None else ws.exports_dir
+    )
     # ADR 0053 D2: --source > workspace.json.source > openalex.
     lane, origin = resolve_provider(source, ws)
 

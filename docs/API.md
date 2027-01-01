@@ -36,7 +36,11 @@ contrato del ADR [0021](decisiones/0021-cli-agente-native-contrato.md). Cada sub
 (envelope estable/versionado, también activable con **`B2G_JSON=1`**, ver §Envelope JSON) y exit codes
 (`0` éxito · `1` uso (B2GError `UsageError`) · `2` datos (`DataError`; también errores de parseo de
 Click tras la enmienda 2026-10-11 #283, re-canalizados como envelope en modo JSON) · `3` dependencia ·
-`4` red · `5` store/snapshot corrupto o bloqueado).
+`4` red · `5` store/snapshot corrupto o bloqueado). Una excepción **inesperada** (bug) también respeta
+el canal: con `--json` sale un envelope `ok:false`, `error.code="INTERNAL_ERROR"`, exit 1, y el
+traceback va a stderr; si el lector cierra el pipe del stdout (`b2g … --json | head`) el proceso sale
+con exit 1 sin traceback (ADR [0063](decisiones/0063-pulido-cli-y-envelope-ante-errores-inesperados.md)).
+La salida (envelope o texto) es siempre UTF-8, aun con la consola en cp1252.
 **Sin estado entre invocaciones:** el estado vive en el `library.duckdb` del **workspace** (opción global
 **opcional** `--workspace`; `--store` fue eliminada en #75).
 
@@ -63,7 +67,9 @@ retiraron el **entry-point legado `bib2graph`** (queda solo `b2g`), el flag **`b
 alias: se retiró por completo** (su capacidad es `build --thesaurus`, #164).
 
 **`status`** expone el ciclo: estado actual del FSM (`SEEDED/FORAGED/FILTERED/BUILT/MONITORED`, dominio
-en `bib2graph.cycle`), `transitions_available`, `curation_available` (`accept`/`reject` siempre
+en `bib2graph.cycle`), `transitions_available` (solo **verbos reales** del CLI, `cycle.CLI_VERBS`:
+re-sembrar = `seed`, curar = `curate`, leer = `read`; ADR
+[0063](decisiones/0063-pulido-cli-y-envelope-ante-errores-inesperados.md)), `curation_available` (`accept`/`reject` siempre
 disponibles, curación transversal), `round` (contador de ronda con `reseed`), conteos por
 `curation_status`, `workspace: {root, source}` (el bloque hoy es **universal** en los comandos del
 ciclo, ADR 0045 #259 — ver §Envelope), `migration_v4_conflicts` (hasta 10 ids con conflicto de curación de la
@@ -142,7 +148,8 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
   0 papers sepa aflojar la ecuación en vez de agregarle términos).
 - **`--spec equation.yaml`** — la misma siembra parametrizada por un YAML versionable (clave raíz
   `equation:`, modelo `EquationSpec`, §2; paridad 1:1 flag ⇄ campo).
-- **`--from-bib <archivo.bib>`** — siembra desde BibTeX local **sin red** (`BibtexSource.load`);
+- **`--from-bib <archivo.bib>`** — siembra desde BibTeX local **sin red** (`BibtexSource.load`; un
+  `.bib` que no es UTF-8 se lee como cp1252 con un `warning`, ADR 0063);
   `is_seed=True`/`candidate`, transiciona a `SEEDED` (o reseed → ronda++). `data = {papers_added,
   papers_fetched, papers_existing, papers_duplicated_in_batch, untitled, skipped_entries, total_papers, round, reseeded}` (sin
   `executed_query`/`translation_report`). **Conteos (todas las formas de `seed`, #359):** `papers_added`
@@ -379,7 +386,10 @@ la sincroniza a las filas del mismo `id` en los otros carriles (§4.0, ADR 0053 
   CSV sin `id`/`decision` o `decision` inválida → `DataError` exit 2. IDs huérfanos → `not_found_count` +
   aviso (no no-op silencioso). `data = {accepted_count, rejected_count, skipped_count, not_found_count,
   total_rows}`. **`note` se ignora en apply** (advisory). Lee el CSV con `utf-8-sig`: **tolera el
-  BOM UTF-8** que Excel-Windows agrega al guardar como UTF-8 (#238, política Excel-friendly de #214).
+  BOM UTF-8** que Excel-Windows agrega al guardar como UTF-8 (#238, política Excel-friendly de #214); si
+  el archivo no es UTF-8 (Excel lo guardó en cp1252) lo lee como cp1252 y lo avisa en `warnings`. La
+  columna `id` acepta id interno, DOI en cualquier forma (`https://doi.org/…`, `DOI: …`, mayúsculas) o
+  `source_id`, igual que `curate accept`/`reject` (ADR 0063).
 - **`curate accept [--ids ...] [SELECTOR] [--by NOMBRE]`** / **`curate reject [--ids ...] [SELECTOR]
   [--by NOMBRE]`** — acepta/rechaza por **identificador** y/o por **selector declarativo** (curación
   masiva, #308). **`--ids` ya NO es obligatorio.** **Cada `--ids` acepta las tres formas: id interno,
@@ -466,6 +476,9 @@ Sin `--fields` sale todo lo presente menos `abstract`. Campo desconocido, lista 
 transiciona** la FSM. A diferencia de `graphml`/`csv` (que serializan **redes de build** releyendo
 `networks/`), estos serializan el **corpus** del store vivo:
 
+- **Nombre por carril** (ADR 0063): el carril `openalex` escribe `corpus.arrow`/`corpus.bib`; cualquier
+  otro lleva el carril en el nombre (`corpus.s2.arrow`, `corpus.doaj.bib`), así exportar un carril no
+  pisa el archivo de otro. Un `--out-dir` relativo se devuelve absoluto en `data.out_dir`.
 - **`--format arrow`** → escribe **`corpus.arrow`** = **Feather / Arrow IPC** (**no** parquet), vía
   `ArrowExporter` (`exporters/arrow.py`). Si hay `b2g build` previo del kind pedido, la tabla se
   extiende con la **red tipada** (columnas struct anidadas + metadata `network_type`/…; ADR 0052 D1) —
@@ -604,7 +617,10 @@ cambia** (la pasada 8b de co-citación sigue atada a `accepted`, ADR 0025). **`-
 `empty_networks`, `maturity` (ver Apéndice), `enrichment` (si la pasada de red `cited_by` falla —
 timeout, 401/403—, `build` **no falla**: construye las redes con lo que hay, suma un `warning`
 accionable y `enrichment = {"cited_by_failed": true}`; 0.16.0), `thesaurus` (si se pasó `--thesaurus`),
-`workspace` y `provider` (§`--source`).
+`workspace` y `provider` (§`--source`). **Build sin papers** (ADR 0063): si el carril está vacío el
+`warning` pide sembrar y `data.fix_command = "b2g seed --equation '<ecuación>'"`; si el scope filtró todo,
+el `warning` dice cuántos papers quedaron afuera y `fix_command` propone otro scope (`--scope active` para
+`accepted`/`seeds`, `--scope all` si todo está rechazado).
 
 **`snapshot {create, restore}`** (grupo noun-verb, #163). Fuente única en `service/snapshot.py`. La
 transición la define el verbo.
@@ -613,7 +629,10 @@ transición la define el verbo.
   (parquet + `manifest.json`, ADR 0017). **`--out-dir`** override opcional (default
   `<workspace>/snapshots/`). **NO transiciona.** `data = {snapshot_dir, corpus_hash, total_papers,
   schema_version, maturity, providers}`; `providers = {<carril>: <papers>}` de lo que lleva el
-  snapshot.
+  snapshot; `snapshot_dir` siempre absoluto. El `manifest.json` trae las `equations` de la tabla lateral
+  y un `chaining` **derivado de la procedencia** (`direction` según los eventos `chaining_forward`/
+  `chaining_backward` y las refs backward observadas, `depth` = `chaining_hop` máximo,
+  `max_candidates = null`); `null` si nunca se encadenó (ADR 0063).
 - **`snapshot restore --from-corpus <parquet>`** (= ex verbo plano `restore`): **rehidrata un corpus ya
   curado SIN red** (lee con `CORPUS_SCHEMA`, `Corpus.from_arrow`, merge+dedup+persist; cero llamadas a
   OpenAlex). **Preserva la curación** (`decision`/`curation_status`/`is_seed`, D3) y **reconstruye la
@@ -757,7 +776,8 @@ resultado en cualquier invocación). `data = {contract_version, envelope_schema,
 surface_summary}`: **`contract_version`** = `ENVELOPE_SCHEMA_VERSION` (hoy `"1"`); **`envelope_schema`**
 = JSON-schema Draft-07 simplificado del envelope `{schema, ok, command, exit_code, data, warnings,
 error}` (incluye `error.subcode` como propiedad opcional); **`exit_codes`** = los 6 (0–5) con `name` y
-`meaning` (el 4 menciona `subcode`); **`surface_summary`** = descripción textual de la superficie
+`meaning` (el 4 menciona `subcode`; el 1 suma `also_exit_codes: [2]` —los errores de parseo de Click
+llevan `USAGE_ERROR` con exit 2— y `also_error_codes: ["INTERNAL_ERROR"]`, ADR 0063); **`surface_summary`** = descripción textual de la superficie
 ("10 verbos del ciclo + skill + schema"). Ver `cli/commands/schema.py::build_schema_data()`.
 
 ```bash
@@ -770,7 +790,9 @@ b2g schema             # resumen humano: versión, exit codes y superficie (stde
 `doi != NULL AND source_id IS NULL`, consulta OpenAlex
 (`OpenAlexSource.fetch_dois_to_openalex_ids` vía `service/resolve.py::resolve_dois`) y puebla
 `source_id`; **idempotente**, persiste con `persist_replace`. **`--email`** (polite pool). Suma
-`data["resolve"] = {resolved, total_with_doi, already_resolved, total_papers}`. **NO transiciona.** Red
+`data["resolve"] = {resolved, total_with_doi, already_resolved, total_papers, unresolved,
+unresolved_dois}` (`unresolved_dois`: los DOIs canónicos que OpenAlex no reconoció, hasta 50; un
+`warning` los nombra, ADR 0063). **NO transiciona.** Red
 caída → `NetworkError` exit 4; store bloqueado → `StoreError` exit 5. (El ex verbo suelto `b2g resolve`
 se retiró en 0.12.0: su ruta única es `seed --from-bib --resolve`.)
 
@@ -1974,7 +1996,7 @@ ausentes** (no `null`/no vacías — el Arrow no las trae, el schema no las decl
 ```json
 {
   "warnings": [
-    "no network computed; run 'b2g build' first to attach a typed network to the export"
+    "no hay red calculada: el corpus se exporta sin columnas de red. Corré 'b2g build' para adjuntar una red tipada al export (o pasá --no-network para exportar sin red y sin este aviso)."
   ]
 }
 ```
@@ -2684,7 +2706,9 @@ class Preprocessor:
     (R2): un único datetime.now(UTC) por invocación, igual que `decided_at` en curación."""
     def normalize(self, corpus: Corpus, *, applied_at: datetime | None = None) -> Corpus:
         """Normalización CONSERVADORA (decisión b=A): authors_id (lowercase + quitar acentos +
-        colapso de espacios) y language (subtag ISO 639-1 primario). SIN fuzzy (eso es el dedup,
+        colapso de espacios) y language (subtag ISO 639-1 primario); además repara a UTF-8 válido
+        los textos libres (title/abstract/source/publisher y listas *_raw): mojibake cp1252 en el
+        rango C1 y sustitutos sueltos (ADR 0063). SIN fuzzy (eso es el dedup,
         §11), SIN columna de periodización. Idempotente. NO muta el corpus de entrada. Corre
         AUTOMÁTICAMENTE en la ingesta (helper `normalize_and_dedup`, ADR 0031)."""
     def apply_thesaurus(self, corpus: Corpus, thesaurus: dict | Path, *,

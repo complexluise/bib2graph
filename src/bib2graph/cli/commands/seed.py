@@ -153,13 +153,32 @@ def _bib_network_warnings(
             "`b2g seed --equation '<ecuación>'`."
         ]
     pending = total_with_doi - int(r.get("already_resolved", 0))
+    listed = _unresolved_listing(r)
     if pending > 0 and int(r.get("resolved", 0)) == 0:
         return [
-            f"OpenAlex no reconoció ninguno de los {pending} DOI(s) pendientes: "
-            "revisá que estén bien escritos (p. ej. `10.1234/abcd`, sin URL rota) o "
-            "sembrá desde OpenAlex con `b2g seed --equation '<ecuación>'`."
+            f"OpenAlex no reconoció ninguno de los {pending} DOI(s) pendientes"
+            f"{listed}: revisá que estén bien escritos (p. ej. `10.1234/abcd`, sin "
+            "URL rota) o sembrá desde OpenAlex con `b2g seed --equation '<ecuación>'`."
+        ]
+    unresolved = int(r.get("unresolved", 0))
+    if unresolved > 0:
+        return [
+            f"OpenAlex no reconoció {unresolved} de los {pending} DOI(s) pendientes"
+            f"{listed}: esos papers quedan sin source_id (chain no los expande). "
+            "Revisá que estén bien escritos; la lista (hasta 50) está en "
+            "data.resolve.unresolved_dois."
         ]
     return []
+
+
+def _unresolved_listing(r: dict[str, Any], shown: int = 5) -> str:
+    """Sufijo ``" (a, b, … y N más)"`` con los DOIs no resueltos (#433)."""
+    dois = [str(d) for d in r.get("unresolved_dois") or []]
+    if not dois:
+        return ""
+    total = int(r.get("unresolved", len(dois)))
+    more = f" y {total - shown} más" if total > shown else ""
+    return f" ({', '.join(dois[:shown])}{more})"
 
 
 def _seed_warnings(data: dict[str, Any]) -> list[str]:
