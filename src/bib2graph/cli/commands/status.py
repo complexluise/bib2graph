@@ -151,6 +151,10 @@ def run_status(
     action = next_best_action(loop_state)
     if action == "chain" and not can_chain:
         action = "build"
+    # C-7: un build sobre un carril vacío deja el lazo en BUILT sin nada que
+    # leer; el paso útil es sembrar (ni "read" ni "build" mueven la aguja).
+    if action == "read" and total == 0:
+        action = "seed"
 
     build_prev = predict_build_preview(
         corpus,
