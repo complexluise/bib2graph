@@ -68,6 +68,7 @@ from _comun import (
     escribir_json,
     leer_corpus,
     leer_nodos,
+    requerir_workspace,
     sha256_archivo,
     utf8_stdio,
 )
@@ -185,14 +186,26 @@ def k_grandes(memb, min_size) -> int:
     return int(sum(1 for c in np.bincount(memb) if c >= min_size))
 
 
+def trivial(memb) -> bool:
+    """Partición degenerada: una sola comunidad o todos los nodos sueltos."""
+    k = len(set(memb))
+    return k <= 1 or k == len(memb)
+
+
+def ari(a, b) -> float:
+    """ARI sin nan. Entre dos particiones triviales el ARI es 0/0 (indefinido): se toma
+    1.0 si son la misma partición y 0.0 si no (convención de scikit-learn)."""
+    v = float(ig.compare_communities(a, b, method="adjusted_rand"))
+    if np.isfinite(v):
+        return v
+    return 1.0 if ig.compare_communities(a, b, method="vi") < 1e-12 else 0.0
+
+
 def barrido(g, resoluciones, n_semillas, semilla0, min_size):
     filas, parts = [], {}
     for gm in resoluciones:
         mems = [leiden(g, gm, semilla0 + s) for s in range(n_semillas)]
-        aris = [
-            ig.compare_communities(a, b, method="adjusted_rand")
-            for a, b in itertools.combinations(mems, 2)
-        ] or [1.0]
+        aris = [ari(a, b) for a, b in itertools.combinations(mems, 2)] or [1.0]
         qs = [q_w(g, m) for m in mems]
         parts[gm] = mems
         filas.append(
@@ -207,16 +220,29 @@ def barrido(g, resoluciones, n_semillas, semilla0, min_size):
                 "frac_cluster_mayor_mediana": round(
                     float(np.median([frac_mayor(m) for m in mems])), 3
                 ),
+                # todas las semillas dan 1 comunidad (o todo suelto): el ARI no informa
+                # estabilidad y esa γ no es candidata (no hay corrientes que estabilizar)
+                "degenerada": all(trivial(m) for m in mems),
             }
         )
     return filas, parts
 
 
+def no_degeneradas(filas):
+    return [f for f in filas if not f.get("degenerada")]
+
+
 def elegir_gamma(filas, ari_min):
-    validas = [f for f in filas if f["ARI_mediano"] >= ari_min]
+    validas = [f for f in no_degeneradas(filas) if f["ARI_mediano"] >= ari_min]
     if not validas:
         return None
     return max(validas, key=lambda f: (f["Q_ponderada_mediana"], -f["gamma"]))["gamma"]
+
+
+def ari_max_observado(filas):
+    """Máximo ARI mediano entre las γ no degeneradas (None si todas lo son)."""
+    vals = [f["ARI_mediano"] for f in no_degeneradas(filas)]
+    return max(vals) if vals else None
 
 
 def medoide(mems):
@@ -224,9 +250,7 @@ def medoide(mems):
         return 0
     m = np.zeros((len(mems), len(mems)))
     for i, j in itertools.combinations(range(len(mems)), 2):
-        m[i, j] = m[j, i] = ig.compare_communities(
-            mems[i], mems[j], method="adjusted_rand"
-        )
+        m[i, j] = m[j, i] = ari(mems[i], mems[j])
     return int(np.argmax(m.sum(axis=1)))
 
 
@@ -272,9 +296,7 @@ def evaluar(g, cfg_cl, particion_memb=None):
             cfg_cl["semilla_aleatoria"] + k,
         )
     fila = next((f for f in filas if f["gamma"] == gm), None)
-    res["ARI_mediano"] = (
-        fila["ARI_mediano"] if fila else max(f["ARI_mediano"] for f in filas)
-    )
+    res["ARI_mediano"] = fila["ARI_mediano"] if fila else ari_max_observado(filas)
     if res["membership"] is not None:
         res["Q"] = q_w(g, res["membership"])
         res["frac_mayor"] = frac_mayor(res["membership"])
@@ -288,7 +310,12 @@ def veredicto(Q, p, ari, frac, k, u):
         fallas.append(f"Q ponderada {Q:.3f} < {u['q_min']}")
     if p is not None and p >= u["p_max"]:
         fallas.append(f"p vs nulo {p:.3f} ≥ {u['p_max']}")
-    if ari < u["ari_min"]:
+    if ari is None:
+        fallas.append(
+            "todas las γ del barrido dan una partición trivial (1 comunidad): "
+            "la estabilidad no es medible"
+        )
+    elif ari < u["ari_min"]:
         fallas.append(f"ARI mediano {ari:.3f} < {u['ari_min']} (partición inestable)")
     if frac > u["max_frac_cluster_mayor"]:
         fallas.append(
@@ -430,7 +457,7 @@ def main():
     ap.add_argument("workspace", type=Path)
     ap.add_argument("--metodo", type=Path, default=None, help="ruta a metodo.yaml")
     args = ap.parse_args()
-    ws = args.workspace
+    ws = requerir_workspace(args.workspace)
     cfg, proc = cargar_metodo(ws, args.metodo)
     cl, u = cfg["clustering"], cfg["clustering"]["umbrales"]
     out = ws / "analisis"
@@ -446,6 +473,12 @@ def main():
     n_refs, titulos = refs_y_titulos(ws, nodos_todos)
 
     g = construir_grafo(nodos, aristas, int(cfg["corpus"]["min_weight"]))
+    if g.vcount() == 0 or g.ecount() == 0:
+        raise SystemExit(
+            f"ERROR: la red queda vacía ({g.vcount()} nodos, {g.ecount()} aristas) tras "
+            f"filtrar curación (scope {cfg['corpus']['scope']}) y min_weight "
+            f"{cfg['corpus']['min_weight']}. Revisá el build/export:\n  {cmd_build(cfg)}"
+        )
     g, norm_usada = normalizar(g, cfg["red"]["normalizacion"], n_refs)
     comps = g.connected_components(mode="weak")
     print(
@@ -482,6 +515,7 @@ def main():
         print(
             f"  γ={f['gamma']:<5} Q_w={f['Q_ponderada_mediana']:.3f} ARI={f['ARI_mediano']:.3f} "
             f"k={f['k_mediano_grandes']:.0f} mayor={f['frac_cluster_mayor_mediana']:.0%}"
+            + ("  (degenerada: 1 comunidad; no candidata)" if f["degenerada"] else "")
         )
 
     evidencia = {
@@ -504,14 +538,24 @@ def main():
         },
     }
     if r["membership"] is None:
-        ver = {
-            "valida": False,
-            "umbrales": u,
-            "fallas": [
+        degeneradas = [f["gamma"] for f in r["barrido"] if f.get("degenerada")]
+        nota_deg = (
+            f"; excluidas por dar 1 sola comunidad: γ {', '.join(map(str, degeneradas))}"
+            if degeneradas
+            else ""
+        )
+        if r["ARI_mediano"] is None:
+            falla = (
+                "todas las γ del barrido dan una sola comunidad: la red no tiene "
+                "estructura de comunidades con esta configuración"
+            )
+        else:
+            falla = (
                 f"ningún γ alcanza ARI mediano ≥ {cl['ari_min_mediano']} "
-                f"(máximo observado {r['ARI_mediano']:.3f}): partición inestable"
-            ],
-        }
+                f"(máximo observado {r['ARI_mediano']:.3f}{nota_deg}): "
+                "partición inestable"
+            )
+        ver = {"valida": False, "umbrales": u, "fallas": [falla]}
         evidencia |= {"algoritmo": algoritmo, "veredicto": ver}
         memb = leiden(g, 1.0, cl["semilla_aleatoria"])  # solo para diagnóstico/figuras
         q_obs, sig = q_w(g, memb), None
@@ -537,9 +581,7 @@ def main():
     if b2g_memb is not None:
         comparacion = {
             "Q_ponderada_louvain_b2g": round(q_w(g, b2g_memb), 4),
-            "ARI_canonica_vs_louvain_b2g": round(
-                ig.compare_communities(memb, b2g_memb, method="adjusted_rand"), 4
-            ),
+            "ARI_canonica_vs_louvain_b2g": round(ari(memb, b2g_memb), 4),
             "n_comunidades_louvain_b2g": len(set(b2g_memb)),
         }
     evidencia |= {
@@ -642,9 +684,10 @@ def main():
 
         def linea(d):
             if "Q_ponderada" not in d:
+                a = d.get("ARI_mediano")
                 return (
                     f"  - {d['remedio']}: {d.get('nodos')} nodos → sin γ estable "
-                    f"(ARI máx {d.get('ARI_mediano', float('nan')):.3f}) {d.get('nota', '')}"
+                    f"(ARI máx {'—' if a is None else f'{a:.3f}'}) {d.get('nota', '')}"
                 )
             pasa = (
                 d["Q_ponderada"] >= u["q_min"]

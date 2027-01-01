@@ -162,8 +162,10 @@ Scopus/WoS en `reference/ecuaciones.md`). El flujo completo es:
   (curación y análisis) que como filtro de la búsqueda.
 - **Medí antes de sembrar:** `b2g seed --preview --equation "…"` muestra la
   query traducida, el **universo**, los conteos por año y el **top 10 por
-  citas** sin escribir nada (2 requests; `--offline` solo traduce). Varias
-  variantes a la vez: `b2g seed --preview --batch ecuaciones.tsv`. Si el top 10
+  citas** sin escribir nada, pero **no es gratis**: 2 requests, ~20 créditos de
+  la cuota diaria de OpenAlex (`--offline` solo traduce, sin red). Varias
+  variantes a la vez: `b2g seed --preview --batch ecuaciones.tsv` (~20 créditos
+  por fila). Si el top 10
   trae ruido, ajustá (`reference/ecuaciones.md` §Medir).
 - **Tipo e idioma** son flags: `--type article,review --language es,pt` (solo
   OpenAlex). Con `--native`, `--type/--language/--min-year/--max-year` se suman
@@ -180,7 +182,7 @@ preguntá si se parece a lo que busca.
 
 ```
 b2g init <nombre>                       # o: b2g init .  (carpeta actual)
-b2g seed --preview --equation "<ecuación>"   # universo y top 10, sin escribir
+b2g seed --preview --equation "<ecuación>"   # universo y top 10, sin escribir (~20 créditos)
 b2g seed --equation "<ecuación calibrada>"   # o: seed --from-bib refs.bib --resolve
 b2g status                              # salud: % con referencias/abstract, duplicados
 b2g chain --preview                     # estimá el costo antes

@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _comun import utf8_stdio
+from _comun import leer_json_requerido, requerir_workspace, utf8_stdio
 
 CAMPOS = [
     "problema",
@@ -49,10 +49,27 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("workspace", type=Path)
     args = ap.parse_args()
-    ana = args.workspace / "analisis"
+    ana = requerir_workspace(args.workspace) / "analisis"
 
-    datos = json.loads((ana / "muestra_datos.json").read_text(encoding="utf-8"))
-    extr = json.loads((ana / "extracciones.json").read_text(encoding="utf-8"))
+    datos = leer_json_requerido(
+        ana / "muestra_datos.json", "uv run scripts/c_fetch_abstracts.py ."
+    )
+    extr = leer_json_requerido(
+        ana / "extracciones.json",
+        "AUTORÁ analisis/extracciones.json: {paper_id: {campos de "
+        "config/esquema-extraccion.yaml}} leyendo cada abstract de muestra_datos.json",
+    )
+    if not isinstance(datos, list) or not isinstance(extr, dict):
+        raise SystemExit(
+            "ERROR: muestra_datos.json debe ser una lista y extracciones.json un objeto "
+            "{paper_id: {problema, claim, …}}."
+        )
+    malas = sorted(k for k, v in extr.items() if not isinstance(v, dict))
+    if malas:
+        raise SystemExit(
+            f"ERROR: extracciones.json: cada valor debe ser un objeto con los campos del "
+            f"esquema; revisá {malas[:5]}"
+        )
 
     ids = {d["id"] for d in datos}
     faltantes = [i for i in ids if i not in extr]
@@ -75,9 +92,13 @@ def main():
         if desconocidos:
             avisos.append(f"{d['id']}: campos fuera del esquema {sorted(desconocidos)}")
         conf = e.get("confianza_extraccion")
-        if conf is not None and not (0 <= float(conf) <= 1):
+        if conf is not None and (
+            isinstance(conf, bool)
+            or not isinstance(conf, (int, float))
+            or not (0 <= conf <= 1)
+        ):
             raise SystemExit(
-                f"ERROR: {d['id']} confianza_extraccion={conf} fuera de [0,1]"
+                f"ERROR: {d['id']} confianza_extraccion={conf!r}: debe ser un número en [0,1]"
             )
         tiene_abs = bool((d.get("abstract") or "").strip())
         if not tiene_abs and e.get("evidencia"):
