@@ -40,6 +40,7 @@ from duckdb.func import FunctionNullHandling
 
 from bib2graph.backends.base import ProviderMismatchError
 from bib2graph.backends.memory import (
+    _aligned_refs_doi,
     _apply_curation_to_rows,
     _latest_human_decided_at,
     _merge_curation_status,
@@ -239,6 +240,38 @@ UPDATE corpus SET _seq = rowid WHERE _seq IS NULL
 # de modo que filas existentes conservan su ``_seq`` original (primera aparición).
 
 
+def _list_union_sql(col: str, old: str, new: str) -> str:
+    """Expresión SQL de unión ordenada y sin nulos de una columna lista (D3)."""
+    return (
+        f"CASE\n"
+        f"        WHEN {old}.{col} IS NULL AND {new}.{col} IS NULL THEN NULL\n"
+        f"        ELSE list_sort(list_distinct(list_concat(\n"
+        f"            COALESCE({old}.{col}, []),\n"
+        f"            COALESCE({new}.{col}, [])\n"
+        f"        )))\n"
+        f"    END"
+    )
+
+
+def _list_set_sql(col: str, old: str, new: str) -> str:
+    """``SET`` de una columna lista en el merge D3.
+
+    ``references_doi`` no se une por separado (#431, ADR 0062): se reproyecta
+    sobre la unión de ``references_id`` con la UDF ``_merge_refs_doi_udf``
+    (la misma función que ``InMemoryBackend``) para conservar la alineación.
+    """
+    if col == Col.REFERENCES_DOI:
+        ids = Col.REFERENCES_ID
+        merged_ids = _list_union_sql(ids, old, new)
+        return (
+            f"    {col} = _merge_refs_doi_udf(\n"
+            f"        {merged_ids},\n"
+            f"        {old}.{ids}, {old}.{col}, {new}.{ids}, {new}.{col}\n"
+            f"    )"
+        )
+    return f"    {col} = {_list_union_sql(col, old, new)}"
+
+
 def _build_upsert_sql() -> str:
     """Construye el SQL de UPSERT con merge D3 para todos los campos.
 
@@ -267,16 +300,7 @@ def _build_upsert_sql() -> str:
         for c in scalar_cols
     ]
 
-    list_updates = [
-        f"    {c} = CASE\n"
-        f"        WHEN corpus.{c} IS NULL AND excluded.{c} IS NULL THEN NULL\n"
-        f"        ELSE list_sort(list_distinct(list_concat(\n"
-        f"            COALESCE(corpus.{c}, []),\n"
-        f"            COALESCE(excluded.{c}, [])\n"
-        f"        )))\n"
-        f"    END"
-        for c in list_cols
-    ]
+    list_updates = [_list_set_sql(c, "corpus", "excluded") for c in list_cols]
 
     special_updates = [
         "    curation_status = _merge_curation_status_udf(\n"
@@ -339,16 +363,7 @@ def _build_bulk_update_existing_sql() -> str:
         for c in scalar_cols
     ]
 
-    list_sets = [
-        f"    {c} = CASE\n"
-        f"        WHEN corpus.{c} IS NULL AND src.{c} IS NULL THEN NULL\n"
-        f"        ELSE list_sort(list_distinct(list_concat(\n"
-        f"            COALESCE(corpus.{c}, []),\n"
-        f"            COALESCE(src.{c}, [])\n"
-        f"        )))\n"
-        f"    END"
-        for c in list_cols
-    ]
+    list_sets = [_list_set_sql(c, "corpus", "src") for c in list_cols]
 
     special_sets = [
         "    curation_status = _merge_curation_status_udf(\n"
@@ -706,6 +721,12 @@ def _merge_collision_group(rows: list[dict[str, object]]) -> dict[str, object]:
     merged[Col.PROVENANCE] = (
         json.dumps(events, ensure_ascii=False) if events or any_prov else None
     )
+    if Col.REFERENCES_DOI in merged:
+        # #431: references_doi alineado a la unión de references_id.
+        merged[Col.REFERENCES_DOI] = _aligned_refs_doi(
+            merged.get(Col.REFERENCES_ID),
+            [(r.get(Col.REFERENCES_ID), r.get(Col.REFERENCES_DOI)) for r in ordered],
+        )
     merged["_seq"] = ordered[0]["_seq"]
     return merged
 
@@ -1344,7 +1365,17 @@ class DuckDBBackend:
         def latest_decided_at_udf(prov: str | None) -> str | None:
             return _latest_human_decided_at(_parse_provenance(prov))
 
+        def merge_refs_doi_udf(
+            merged_ids: list[str] | None,
+            ids_a: list[str] | None,
+            dois_a: list[str | None] | None,
+            ids_b: list[str] | None,
+            dois_b: list[str | None] | None,
+        ) -> list[str | None] | None:
+            return _aligned_refs_doi(merged_ids, [(ids_a, dois_a), (ids_b, dois_b)])
+
         varchar = duckdb.type("VARCHAR")
+        varchar_list = duckdb.list_type(varchar)
         # Cuando dos conexiones comparten el mismo archivo DuckDB (con1 todavía
         # abierta, se abre con2), el catálogo de UDFs es compartido y el intento
         # de re-registrar falla con CatalogException.  Como la función ya está
@@ -1364,6 +1395,15 @@ class DuckDBBackend:
                 merge_provenance_udf,
                 [varchar, varchar],
                 varchar,
+                null_handling=FunctionNullHandling.SPECIAL,
+            )
+
+        with contextlib.suppress(duckdb.CatalogException):
+            self._con.create_function(
+                "_merge_refs_doi_udf",
+                merge_refs_doi_udf,
+                [varchar_list] * 5,
+                varchar_list,
                 null_handling=FunctionNullHandling.SPECIAL,
             )
 
