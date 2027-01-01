@@ -3,6 +3,8 @@
 # Corrérselo a todo el repo: uv run pre-commit run --all-files
 # (ruff y mypy usan el venv de uv; el resto corre en entornos aislados de pre-commit)
 
+default_stages: [pre-commit]
+
 repos:
   # ruff y mypy corren con las versiones del lock (uv run), igual que el gate y el CI;
   # los mirrors aislados quedaban desfasados (ruff viejo, mypy sin los stubs del proyecto).
