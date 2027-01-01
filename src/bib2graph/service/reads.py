@@ -83,7 +83,7 @@ def _open_readonly(
     Raises:
         StoreError: Si el archivo no existe o no se puede abrir.
     """
-    from bib2graph.backends.duckdb import StoreLockedError
+    from bib2graph.backends.duckdb import StoreLockedError, StoreSchemaError
     from bib2graph.stores.duckdb import DuckDBStore
 
     if not path.exists():
@@ -93,7 +93,7 @@ def _open_readonly(
         )
     try:
         return DuckDBStore(path, provider, legacy_provider or provider)
-    except StoreLockedError as exc:
+    except (StoreLockedError, StoreSchemaError) as exc:
         raise StoreError(str(exc)) from exc
     except OSError as exc:
         raise StoreError(
@@ -148,9 +148,10 @@ def networks_cache_staleness(
     queried = provider or ws.provider
     if str(sealed_lane) != str(queried):
         return False, sealed_lane
+    sealed_scope = ws.read_networks_scope()
     store = _open_lane(ws, sealed_lane)
     try:
-        live = store.load().scoped(ws.read_networks_scope())
+        live = store.load().scoped(sealed_scope)
         # ADR 0069 D6: mismo recorte por etiquetas que selló ``build --tag``.
         sealed_tags = ws.read_networks_tags()
         if sealed_tags:
@@ -158,9 +159,21 @@ def networks_cache_staleness(
 
             live = restrict_to_ids(live, store.backend.ids_with_tags(sealed_tags))
         live_hash = compute_corpus_hash(live.to_arrow())
+        stale = ws.is_networks_cache_stale(live_hash)
+        if stale and not sealed_tags:
+            # ADR 0075 D4 (#456 C-5): la migración del store cambia el hash sin
+            # cambiar el corpus; si la cache se selló sobre el contenido previo
+            # y nada cambió después, se re-sella en vez de avisar stale.
+            reseal = getattr(store.backend, "migration_reseal_pair", None)
+            pair = reseal(str(sealed_lane), sealed_scope) if reseal else None
+            if pair == (ws.read_networks_corpus_hash(), live_hash):
+                (ws.networks_dir / ".corpus_hash").write_text(
+                    live_hash, encoding="utf-8"
+                )
+                stale = False
     finally:
         store.close()
-    return ws.is_networks_cache_stale(live_hash), sealed_lane
+    return stale, sealed_lane
 
 
 def get_workspace(

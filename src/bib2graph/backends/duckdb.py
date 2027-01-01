@@ -526,6 +526,14 @@ def _fetch_arrow(
 _DUCKDB_MAJOR = int(duckdb.__version__.split(".", 1)[0])
 _STORAGE_COMPATIBILITY_VERSION = "v1.0.0"
 
+#: Cómo bajar un archivo de storage 2.x al formato 1.x (ADR 0061, #456 C-4).
+_DOWNGRADE_RECIPE = (
+    "en SQL (sesión en memoria de DuckDB 2) ATTACH 'library.duckdb' AS src; "
+    "ATTACH 'library_v1.duckdb' AS v1 (STORAGE_VERSION 'v1.0.0'); "
+    "COPY FROM DATABASE src TO v1; y después reemplazá library.duckdb por "
+    "library_v1.duckdb."
+)
+
 
 def _connect(path: str) -> duckdb.DuckDBPyConnection:
     """Abre (o crea) el store ``path``; si lo crea, con formato portable a 1.x."""
@@ -572,6 +580,63 @@ def _arrow_table_from_con(con: duckdb.DuckDBPyConnection) -> pa.Table:
             schema=CORPUS_SCHEMA,
         )
     return result.cast(CORPUS_SCHEMA)
+
+
+#: Scopes de ``networks/.scope`` que la migración sabe re-sellar (ADR 0075 D4):
+#: los únicos defaults que tuvo ``build`` (``all`` antes de 0.16, ``active`` después).
+#: El filtro SQL replica ``Corpus.scoped`` (un ``curation_status`` nulo queda fuera).
+_RESEAL_SCOPES: dict[str, str] = {
+    "all": "",
+    "active": f" AND curation_status <> '{CurationStatus.REJECTED.value}'",
+}
+
+#: Clave de ``store_meta`` con los pares ``[hash_antes, hash_después]`` por carril
+#: y scope que dejó la última migración (ADR 0075 D4).
+_RESEAL_META_KEY = "migration_networks_reseal"
+
+
+def _migration_fingerprint(
+    con: duckdb.DuckDBPyConnection, legacy_lane: str, *, canonical: bool
+) -> dict[str, dict[str, str]]:
+    """Huella por carril del corpus: hash de sus ids y ``corpus_hash`` por scope.
+
+    Antes de migrar (``canonical=False``) se hashea la tabla cruda, que es lo
+    que hasheaba la versión que selló ``networks/``; después (``canonical=True``)
+    con el cast a ``CORPUS_SCHEMA`` de ``to_arrow()``, que es lo que hashea
+    ``status``.  Un store sin columna ``provider`` (v1) es del carril legacy.
+    """
+    import hashlib
+
+    has_provider = _fetchone(
+        con,
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = 'main' "
+        "AND table_name = 'corpus' AND column_name = 'provider'",
+    )
+    if has_provider:
+        lanes = [
+            str(r[0])
+            for r in con.execute("SELECT DISTINCT provider FROM corpus").fetchall()
+        ]
+    else:
+        lanes = [legacy_lane]
+    out: dict[str, dict[str, str]] = {}
+    for lane in lanes:
+        where = "provider = ?" if has_provider else "TRUE"
+        params: list[object] = [lane] if has_provider else []
+        ids = _fetch_arrow(con, f"SELECT id FROM corpus WHERE {where}", params)
+        joined = "\n".join(sorted(str(i) for i in ids.column("id").to_pylist()))
+        fp = {"ids": hashlib.sha256(joined.encode()).hexdigest()}
+        for scope, cond in _RESEAL_SCOPES.items():
+            table = _fetch_arrow(
+                con,
+                f"SELECT * EXCLUDE (_seq) FROM corpus WHERE {where}{cond} ORDER BY _seq",
+                params,
+            )
+            if canonical and len(table):
+                table = table.cast(CORPUS_SCHEMA)
+            fp[scope] = compute_corpus_hash(table)
+        out[lane] = fp
+    return out
 
 
 #: Schema de las filas que maneja la ingesta incremental: canónico + ``_seq``.
@@ -874,6 +939,7 @@ class DuckDBBackend:
         self._path: str = ":memory:" if path is None else str(path)
         self._provider: Provider = _coerce_provider(provider)
         self._legacy_provider: Provider = _coerce_provider(legacy_provider)
+        self._pre_migration_fp: dict[str, dict[str, str]] | None = None
         try:
             self._con: duckdb.DuckDBPyConnection = _connect(self._path)
         except duckdb.IOException as exc:
@@ -881,8 +947,10 @@ class DuckDBBackend:
                 raise StoreSchemaError(
                     f"No se puede abrir '{self._path}': el archivo fue escrito con "
                     f"un formato de DuckDB más nuevo que el instalado "
-                    f"({duckdb.__version__}). Actualizá DuckDB en este entorno "
-                    f"(p. ej. a 2.x). Detalle: {exc}"
+                    f"({duckdb.__version__}). No está bloqueado. Actualizá DuckDB "
+                    f"en este entorno (p. ej. a 2.x) o, desde un entorno con "
+                    f"DuckDB 2, reescribilo en formato 1.x: {_DOWNGRADE_RECIPE} "
+                    f"Detalle: {exc}"
                 ) from exc
             raise StoreLockedError(
                 f"No se puede abrir '{self._path}': {exc}. "
@@ -951,6 +1019,10 @@ class DuckDBBackend:
                 self._con.execute(_DDL_CORPUS_MIGRATE_SEQ)
             # Es inocuo cuando no hay NULLs (WHERE _seq IS NULL no toca nada).
             self._con.execute(_DDL_CORPUS_BACKFILL_SEQ)
+            # ADR 0075 D4: huella ANTES de tocar columnas (el rename cambia el hash).
+            self._pre_migration_fp = _migration_fingerprint(
+                self._con, self._legacy_provider.value, canonical=False
+            )
             with contextlib.suppress(duckdb.CatalogException, duckdb.BinderException):
                 self._con.execute(
                     "ALTER TABLE corpus RENAME COLUMN openalex_id TO source_id"
@@ -1003,6 +1075,10 @@ class DuckDBBackend:
         """
         self._con.execute("BEGIN TRANSACTION")
         try:
+            # ADR 0075 D4: huella antes de cualquier paso (v5 agrega columnas).
+            pre = self._pre_migration_fp or _migration_fingerprint(
+                self._con, self._legacy_provider.value, canonical=False
+            )
             self._migrate_v4_to_v5()
             if version == "1":
                 self._migrate_v1_to_v2()
@@ -1010,6 +1086,7 @@ class DuckDBBackend:
                 self._migrate_v2_to_v3()
             if version in ("1", "2", "3"):
                 self._migrate_v3_to_v4()
+            self._record_reseal(pre)
             self._con.execute(
                 "INSERT OR REPLACE INTO store_meta (key, value) "
                 "VALUES ('schema_version', ?)",
@@ -1382,6 +1459,54 @@ class DuckDBBackend:
         self._con.execute("ALTER TABLE external_ids_v4 RENAME TO external_ids")
         self._sync_curation_across_lanes(sorted({r[2] for r in remap}))
         return conflicts
+
+    def _record_reseal(self, pre: dict[str, dict[str, str]]) -> None:
+        """Guarda los pares ``[antes, después]`` re-sellables (ADR 0075 D4).
+
+        Solo para los carriles cuya migración no cambió el conjunto de ids: ahí
+        la red sellada antes de migrar sigue describiendo el mismo corpus.  Si
+        la migración renombró o fusionó ids, el carril no se registra y la cache
+        queda *stale* (hay que reconstruirla de verdad).
+        """
+        post = _migration_fingerprint(
+            self._con, self._legacy_provider.value, canonical=True
+        )
+        pairs = {
+            lane: {
+                scope: [before[scope], post[lane][scope]] for scope in _RESEAL_SCOPES
+            }
+            for lane, before in pre.items()
+            if lane in post and post[lane]["ids"] == before["ids"]
+        }
+        self._con.execute(
+            "INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)",
+            [_RESEAL_META_KEY, json.dumps(pairs, sort_keys=True)],
+        )
+
+    def migration_reseal_pair(self, lane: str, scope: str) -> tuple[str, str] | None:
+        """Par ``(hash_antes, hash_después)`` de la última migración (ADR 0075 D4).
+
+        Si ``networks/.corpus_hash`` es ``hash_antes`` y el corpus vivo hashea
+        ``hash_después``, la cache se selló sobre este mismo contenido antes de
+        migrar y se puede re-sellar sin reconstruir.
+
+        Args:
+            lane: Carril sellado en ``networks/.provider``.
+            scope: Scope sellado en ``networks/.scope``.
+
+        Returns:
+            El par, o ``None`` si no hubo migración registrada para ese carril y
+            scope.
+        """
+        row = _fetchone(
+            self._con, "SELECT value FROM store_meta WHERE key = ?", [_RESEAL_META_KEY]
+        )
+        if row is None:
+            return None
+        pair = json.loads(str(row[0])).get(lane, {}).get(scope)
+        if not pair:
+            return None
+        return str(pair[0]), str(pair[1])
 
     def store_schema_version(self) -> str:
         """Versión del esquema del store (``store_meta.schema_version``).

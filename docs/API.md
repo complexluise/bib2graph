@@ -115,7 +115,10 @@ sellado, no se evalúa ni se avisa (`networks_cache_stale=false`, #357). Una cac
 se asume del carril de `workspace.json.source`; un `.provider` con un valor desconocido → `DataError`
 exit 2. `validate` valida el schema y la consistencia **del carril activo**. Las inconsistencias de
 papers `rejected` (título vacío, id nulo) son **advertencias** en `data.warnings`, no errores: exit 0 si
-no hay otros problemas (#337).
+no hay otros problemas (#337). Los papers sin título se informan **por `id`** (hasta 10, `… (+N)` si
+hay más; el id nulo, por fila). El issue de los no rechazados trae el arreglo:
+`b2g curate reject --source <carril> --ids <id> …` (hasta 50 ids), que los pasa al caso de
+advertencia (ADR [0075](decisiones/0075-compatibilidad-con-stores-reales.md) D5, #456).
 
 **`status` con un proveedor sin citas** (sin `forward` ni `backward`; hoy `doaj`, ADR 0053 Corte 5). La
 FSM (`cycle.py`) no cambia; `status` ajusta lo que ofrece según el carril activo. `chain` **sale de
@@ -567,6 +570,11 @@ transiciona** la FSM. A diferencia de `graphml`/`csv` (que serializan **redes de
     campos D5 en `null`/`0`) pero **sin warning** (es un pedido explícito). Excluyente con
     `--network-type` explícito (`USAGE_ERROR`, exit 1). Desde Python, el equivalente es serializar
     `corpus.to_arrow()` sin pasar por `arrow_with_network`.
+  - **Red desactualizada** (ADR [0075](decisiones/0075-compatibilidad-con-stores-reales.md) D1, #456):
+    si la red embebida viene de una cache `networks/` *stale* (misma regla que `status`:
+    `networks_cache_staleness`), se embebe igual y se agrega a `warnings` `"la red embebida (<kind>)
+    está desactualizada: … Corré 'b2g build --source <carril>' y volvé a exportar (o pasá
+    --no-network …)"`. Sin campos nuevos en el envelope.
 - **`--format bibtex`** → escribe **`corpus.bib`** parseable, vía `BibtexExporter`
   (`exporters/bibtex.py`; extra **`[bibtex]`** — import perezoso de `bibtexparser`, falta → exit 3).
   **Defaults del MVP (ADR 0050 D4, congelados):** entry-type **inferido** con **`@article`** default
@@ -575,7 +583,10 @@ transiciona** la FSM. A diferencia de `graphml`/`csv` (que serializan **redes de
   `url = https://doi.org/<doi>`); campos mínimos universales `title`, `author` (` and `-joined),
   `year`, `doi`, `journal` (= venue/`source`), `url` — **`keywords`/`abstract` fuera del MVP**; scope =
   el corpus **scopeado por `--scope`**, **sin** filtrar por "metadata suficiente" (las entradas
-  incompletas se emiten con los campos que haya, no se descartan).
+  incompletas se emiten con los campos que haya, no se descartan). **Llaves sin pareja** (ADR
+  [0075](decisiones/0075-compatibilidad-con-stores-reales.md) D2): de cada valor se quitan las `{`/`}`
+  huérfanas (p. ej. `Ana [INST} Ejemplo` → `Ana [INST Ejemplo`); las
+  balanceadas (`{DNA}`) se conservan. Así el `.bib` siempre parsea.
 
 **`--scope [active|all|accepted|seeds]`** (default `all`; `Choice`): filtra el corpus **antes** de serializar,
 reusando `Corpus.scoped(scope)` (vocab CLI `seeds`→`seeds_only`; §1.2). El default sigue en `all`
@@ -2586,10 +2597,23 @@ DuckDB 1.x migrado por DuckDB 2 sigue abriendo en 1.x.
   el respaldo para volver atrás.
 - **Versión futura:** un store con `schema_version` mayor que la que entiende esta bib2graph →
   `StoreSchemaError` (`backends.duckdb`, subclase de `OSError`, como `StoreLockedError`) → el CLI lo
-  mapea a **exit 5**. El mensaje pide actualizar bib2graph.
+  mapea a **exit 5**. El mensaje pide actualizar bib2graph. Lo mismo para un **archivo de un DuckDB
+  más nuevo** (ADR [0061](decisiones/0061-compatibilidad-duckdb-1x-2x.md) D4): los puntos de apertura
+  del CLI y de `service/` pasan el `StoreSchemaError` tal cual. Queda un solo mensaje, sin la frase de
+  bloqueo, con la receta para volver al formato 1.x (`ATTACH … (STORAGE_VERSION 'v1.0.0')` +
+  `COPY FROM DATABASE`; ADR 0075 D3).
 - **`corpus_hash`.** El paso v1→v2 lo cambia en todo corpus (la columna `provider` es contenido). El
-  paso v2→v3 lo cambia solo en carriles con ids `tt:`. En ambos casos `status` puede avisar *stale* la
-  cache `networks/` una vez, y se resuelve con `b2g build`. El paso v4→v5 no lo cambia.
+  paso v2→v3 lo cambia solo en carriles con ids `tt:`. **Re-sellado** (ADR
+  [0075](decisiones/0075-compatibilidad-con-stores-reales.md) D4, #456): `_migrate` guarda en
+  `store_meta.migration_networks_reseal` los pares `[hash_antes, hash_después]` por carril y scope
+  (`all`, `active`) de los carriles cuyo conjunto de ids no cambió. El "antes" se calcula sobre la tabla
+  cruda, previa al rename `openalex_id → source_id`, y el "después" con el cast de `to_arrow()`.
+  `networks_cache_staleness` (y con ella `status`, `read` y `export`) re-sella `networks/.corpus_hash`
+  con el hash vivo si el sellado es `hash_antes` y el vivo es `hash_después`
+  (`DuckDBBackend.migration_reseal_pair(lane, scope) -> tuple[str, str] | None`). Queda *stale*, y se
+  resuelve con `b2g build`, si la cache ya estaba desactualizada antes de migrar, si el corpus cambió
+  después, si la migración renombró o fusionó ids, si se selló con `--tag` o si el scope sellado es
+  `accepted`/`seeds_only`. El paso v4→v5 no lo cambia.
 
 > **Superficie CLI de los carriles (Corte 3b de #253).** El estado transitorio entre 3a y 3b terminó:
 > el **guard R1 se retiró** y todos los comandos que leen o escriben el corpus eligen carril con
@@ -3176,8 +3200,8 @@ class ArrowExporter:         # v1 — `corpus.arrow` (Feather / Arrow IPC)
 class BibtexExporter:        # v1 — `corpus.bib` (BibTeX). Extra [bibtex] (bibtexparser, import perezoso).
     def export(self, table: pa.Table, out_path: str | Path) -> Path: ...
         # entry-type inferido (@article default); citekey = id interno; DOI como campo; campos mínimos
-        # universales title/author/year/doi/journal/url (ADR 0050 D4; ver §CLI export). ImportError si
-        # falta bibtexparser → exit 3.
+        # universales title/author/year/doi/journal/url (ADR 0050 D4; ver §CLI export). Quita las
+        # llaves sin pareja de cada valor (ADR 0075 D2). ImportError si falta bibtexparser → exit 3.
 ```
 
 **Notas de contrato** (Hito 2, ADR [0014](decisiones/0014-proyeccion-redes-pesos-asortatividad.md), D5):
