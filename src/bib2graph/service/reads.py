@@ -1096,3 +1096,173 @@ def resolve_url(
         StoreError: Si el store no existe o está bloqueado.
     """
     return doi_to_url(resolve_doi(ws, paper_id, provider))
+
+
+# Panel de salud del corpus (#437, ADR 0066)
+
+#: Largo mínimo de la clave de título para contar un grupo como duplicado
+#: probable: por debajo, títulos genéricos ("Introduction", "Editorial") son
+#: obras distintas con el mismo nombre, no versiones de un mismo trabajo.
+HEALTH_DUP_MIN_KEY_LEN = 20
+
+# Alcance del panel = scope ``active`` del build por default (ADR 0056).
+_HEALTH_SCOPE_SQL = (
+    f"SELECT * FROM corpus_lane WHERE COALESCE({Col.CURATION_STATUS.value}, '') "
+    "<> 'rejected'"
+)
+
+
+def _metric(n: int, total: int) -> dict[str, Any]:
+    """``{"n", "pct"}`` con el porcentaje redondeado a 1 decimal (0 si vacío)."""
+    return {"n": n, "pct": round(100.0 * n / total, 1) if total else 0.0}
+
+
+def _shared_item_ids_sql(col: str, *, seeds_only: bool = False) -> str:
+    """SQL de los ids cuyo ``col`` comparte ≥1 ítem con otro paper del alcance.
+
+    Espeja ``_has_shared_item`` (networks/facade.py): el paper aporta ≥1 arista
+    a la red de ítems compartidos (acoplamiento por ``references_id``,
+    co-citación por ``cited_by_id`` entre semillas).
+    """
+    seed_filter = f" AND {Col.IS_SEED.value}" if seeds_only else ""
+    return (
+        f"WITH s AS ({_HEALTH_SCOPE_SQL}{seed_filter}), "
+        f"u AS (SELECT DISTINCT {Col.ID.value} AS id, UNNEST({col}) AS item FROM s), "
+        "shared AS (SELECT item FROM u WHERE item IS NOT NULL "
+        "GROUP BY item HAVING COUNT(DISTINCT id) >= 2) "
+        "SELECT DISTINCT u.id FROM u JOIN shared USING (item)"
+    )
+
+
+def _multi_distinct_count_sql(col: str) -> str:
+    """SQL que cuenta papers con ≥2 entidades distintas no nulas en ``col``.
+
+    Espeja ``_has_paper_with_multi_distinct`` (networks/facade.py): el paper
+    aporta ≥1 arista a la red de co-ocurrencia.  ``list_distinct`` descarta los
+    ``NULL`` y evita lambdas (cuya sintaxis difiere entre DuckDB 1.x y 2.x,
+    ADR 0061).
+    """
+    return (
+        f"SELECT COUNT(*) AS n FROM ({_HEALTH_SCOPE_SQL}) s "
+        f"WHERE len(list_distinct({col})) >= 2"
+    )
+
+
+def corpus_health(backend: Any) -> dict[str, Any]:
+    """Panel de salud y cobertura del carril (#437, ADR 0066).
+
+    Todo se calcula con consultas agregadas en DuckDB sobre ``corpus_lane``
+    (no carga el corpus en Python): apto para stores de decenas de miles de
+    papers.  Alcance: scope ``active`` (todo el carril menos los rechazados),
+    el mismo que usa ``build`` por default (ADR 0056).
+
+    Args:
+        backend: Backend DuckDB abierto sobre un carril (``store.backend``).
+
+    Returns:
+        Dict con:
+
+        - ``scope``: ``"active"``.
+        - ``total``: papers en el alcance.
+        - ``with_references`` / ``with_abstract`` / ``with_doi``: ``{n, pct}``.
+        - ``probable_duplicates``: ``{groups, papers}`` — papers que comparten
+          la clave de título normalizada (sin acentos, solo letras y dígitos,
+          ≥ ``HEALTH_DUP_MIN_KEY_LEN`` caracteres) con otro paper del alcance.
+        - ``networks``: por red, ``{n, pct}`` de papers que aportan ≥1 arista
+          (co-citación sobre las semillas, con ``base = "seeds"``).
+        - ``by_language``: lista por idioma (``language=None`` = sin idioma),
+          orden descendente por tamaño, con ``total`` y ``{n, pct}`` de
+          ``with_references``, ``with_abstract``, ``with_doi`` y
+          ``in_bibliographic_coupling``.
+    """
+    ref = Col.REFERENCES_ID.value
+    coupled_sql = _shared_item_ids_sql(ref)
+
+    lang_rows = backend.query(
+        f"WITH s AS ({_HEALTH_SCOPE_SQL}), c AS ({coupled_sql}) "
+        f"SELECT s.{Col.LANGUAGE.value} AS language, COUNT(*) AS total, "
+        f"COUNT(*) FILTER (WHERE len(list_distinct(s.{ref})) > 0) "
+        "AS with_references, "
+        f"COUNT(*) FILTER (WHERE NULLIF(TRIM(s.{Col.ABSTRACT.value}), '') IS NOT NULL) "
+        "AS with_abstract, "
+        f"COUNT(*) FILTER (WHERE NULLIF(TRIM(s.{Col.DOI.value}), '') IS NOT NULL) "
+        "AS with_doi, "
+        "COUNT(c.id) AS in_coupling "
+        f"FROM s LEFT JOIN c ON s.{Col.ID.value} = c.id "
+        "GROUP BY 1 ORDER BY total DESC, language NULLS LAST"
+    ).to_pylist()
+
+    total = sum(int(r["total"]) for r in lang_rows)
+    sums = {
+        k: sum(int(r[k]) for r in lang_rows)
+        for k in ("with_references", "with_abstract", "with_doi", "in_coupling")
+    }
+
+    by_language = [
+        {
+            "language": r["language"],
+            "total": int(r["total"]),
+            "with_references": _metric(int(r["with_references"]), int(r["total"])),
+            "with_abstract": _metric(int(r["with_abstract"]), int(r["total"])),
+            "with_doi": _metric(int(r["with_doi"]), int(r["total"])),
+            "in_bibliographic_coupling": _metric(
+                int(r["in_coupling"]), int(r["total"])
+            ),
+        }
+        for r in lang_rows
+    ]
+
+    # Duplicados probables: misma clave de título (sin acentos, solo letras y
+    # dígitos).  El dedup de la ingesta ya fundió los casos fuertes; lo que
+    # queda son versiones (preprint/publicada, año o DOI distinto).
+    title_key = (
+        f"regexp_replace(lower(strip_accents(COALESCE({Col.TITLE.value}, ''))), "
+        "'[^\\pL\\pN]+', '', 'g')"
+    )
+    dup = backend.query(
+        "SELECT COUNT(*) AS groups, COALESCE(SUM(cnt), 0) AS papers FROM ("
+        f"SELECT {title_key} AS k, COUNT(*) AS cnt FROM ({_HEALTH_SCOPE_SQL}) s "
+        f"GROUP BY 1 HAVING length(k) >= {HEALTH_DUP_MIN_KEY_LEN} AND COUNT(*) >= 2)"
+    ).to_pylist()[0]
+
+    n_seeds = int(
+        backend.query(
+            f"SELECT COUNT(*) AS n FROM ({_HEALTH_SCOPE_SQL}) s "
+            f"WHERE {Col.IS_SEED.value}"
+        ).to_pylist()[0]["n"]
+    )
+    n_cocit = int(
+        backend.query(
+            "SELECT COUNT(*) AS n FROM "
+            f"({_shared_item_ids_sql(Col.CITED_BY_ID.value, seeds_only=True)})"
+        ).to_pylist()[0]["n"]
+    )
+
+    def _multi(col: Col) -> int:
+        return int(
+            backend.query(_multi_distinct_count_sql(col.value)).to_pylist()[0]["n"]
+        )
+
+    networks: dict[str, dict[str, Any]] = {
+        str(NetworkKind.BIBLIOGRAPHIC_COUPLING): _metric(sums["in_coupling"], total),
+        str(NetworkKind.COCITATION): {**_metric(n_cocit, n_seeds), "base": "seeds"},
+        str(NetworkKind.AUTHOR_COLLAB): _metric(_multi(Col.AUTHORS_ID), total),
+        str(NetworkKind.INSTITUTION_COLLAB): _metric(
+            _multi(Col.INSTITUTIONS_ID), total
+        ),
+        str(NetworkKind.KEYWORD_COOCCURRENCE): _metric(_multi(Col.KEYWORDS_ID), total),
+    }
+
+    return {
+        "scope": "active",
+        "total": total,
+        "with_references": _metric(sums["with_references"], total),
+        "with_abstract": _metric(sums["with_abstract"], total),
+        "with_doi": _metric(sums["with_doi"], total),
+        "probable_duplicates": {
+            "groups": int(dup["groups"]),
+            "papers": int(dup["papers"]),
+        },
+        "networks": networks,
+        "by_language": by_language,
+    }

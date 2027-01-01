@@ -465,6 +465,53 @@ class TestChainBudget:
         assert result["budget_used"] <= 1
         assert result["budget_stopped"] is True
 
+    def test_forward_cortado_por_budget_avisa(self, tmp_path: Path) -> None:
+        """#432: el forward cortado por --budget deja un warning accionable."""
+        from bib2graph.cli.commands.chain import run_chain
+
+        store_path = tmp_path / "lib.duckdb"
+        _seed_store_with_rows(
+            store_path,
+            [
+                _row("P1", source_id="W1", curation_status="accepted"),
+                _row("P2", source_id="W2", curation_status="accepted"),
+            ],
+        )
+        citing_by_seed = {
+            "W1": [_citing_work("W9001", cites_ids=["W1"])],
+            "W2": [_citing_work("W9002", cites_ids=["W2"])],
+        }
+        transport = _make_recording_transport(citing_by_seed, calls=[])
+
+        result = run_chain(
+            store_path, direction="forward", budget=1, transport=transport
+        )
+
+        assert result["budget_stopped"] is True
+        forward_warnings = [
+            w for w in result["warnings"] if "--budget" in w and "forward" in w
+        ]
+        assert len(forward_warnings) == 1
+        assert "b2g chain" in forward_warnings[0]  # accionable: cómo retomar
+
+    def test_forward_sin_corte_no_avisa_budget(self, tmp_path: Path) -> None:
+        """#432: un --budget holgado no agrega el warning de corte."""
+        from bib2graph.cli.commands.chain import run_chain
+
+        store_path = tmp_path / "lib.duckdb"
+        _seed_store_with_rows(
+            store_path,
+            [_row("P1", source_id="W1", curation_status="accepted")],
+        )
+        citing_by_seed = {"W1": [_citing_work("W9001", cites_ids=["W1"])]}
+        transport = _make_recording_transport(citing_by_seed, calls=[])
+
+        result = run_chain(
+            store_path, direction="forward", budget=1000, transport=transport
+        )
+
+        assert not any("--budget" in w for w in result["warnings"])
+
     def test_sin_budget_no_marca_budget_stopped(self, tmp_path: Path) -> None:
         """Sin --budget (comportamiento actual), budget_stopped queda False."""
         from bib2graph.cli.commands.chain import run_chain
