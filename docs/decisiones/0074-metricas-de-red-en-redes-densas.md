@@ -6,12 +6,12 @@
 - **Milestone:** 0.18.0.
 - **Precisa:** API.md §8 (`network_metrics`), §10 (`Networks.build`) y el contrato de
   `metrics.json` de `b2g build`; `get_network` (B-G2-3).
-- **Origen:** [#455](https://github.com/complexluise/bib2graph/issues/455); hallazgo C-1 del QA de
-  compatibilidad de stores reales (b2g-qa/04-compat-stores-reales).
+- **Origen:** [#455](https://github.com/complexluise/bib2graph/issues/455); hallazgo del QA de
+  compatibilidad con stores reales.
 
 ## Contexto
 
-En el store real el-niño-godzilla (6603 papers, 3 043 875 aristas de acople, 14 % de densidad),
+En un store real (~6 600 papers, 3 043 875 aristas de acople, 14 % de densidad),
 `b2g build` y `b2g read top` pasaban más de 20 min sin terminar, en 0.17.1 y en `dev`. El perfil del
 camino completo sobre una copia del store (sin red):
 
@@ -64,13 +64,13 @@ pero lo hacía con un `dict` de tuplas en el intérprete. La escritura GraphML d
   equivalente GraphML) usan `nx.write_graphml`, con su comportamiento y sus errores. Tests de
   equivalencia contra el algoritmo y el escritor anteriores.
 - **D4 — Louvain y PageRank quedan como están.** Son la mayor parte del tiempo restante (~65 s y
-  ~8 s en el-niño), pero cambiarlos (Leiden, `louvain_communities` de networkx, otra semilla)
+  ~8 s en ese store), pero cambiarlos (Leiden, `louvain_communities` de networkx, otra semilla)
   cambia la partición. Si hiciera falta, es otra decisión.
 
 ## Alternativas descartadas
 
 - **Umbral por número de aristas.** Es más simple de explicar, pero el costo real es Σ grado²: la red
-  de keywords de el-niño (112 K aristas) tarda 10 s y un grafo de 250 K aristas más homogéneo,
+  de keywords del mismo store (112 K aristas) tarda 10 s y un grafo de 250 K aristas más homogéneo,
   12 s. El presupuesto por Σ grado² mide lo que cuesta.
 - **Clustering exacto con álgebra matricial** (diag(A³) densa o dispersa). Exacto y rápido hasta
   ~8 000 nodos, pero necesita una matriz n×n (1 GB a 16 K nodos). El muestreo es O(trials).
@@ -79,7 +79,7 @@ pero lo hacía con un `dict` de tuplas en el intérprete. La escritura GraphML d
 
 ## Consecuencias
 
-- En el-niño: `build` termina en 2–3 min y `read top` en ~1,5 min (~2 min con `--by-community`).
+- En ese store: `build` termina en 2–3 min y `read top` en ~1,5 min (~2 min con `--by-community`).
   Antes ninguno de los dos terminaba en 25 min.
 - Una red que pasa el presupuesto reporta un `avg_clustering` distinto del exacto en el tercer
   decimal, declarado en `avg_clustering_method = "approx"`.

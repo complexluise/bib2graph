@@ -606,14 +606,14 @@ DoD del PO en #454 (recomendación del QA de la skill). Forma concreta propuesta
 
 ## 2027-01-01 — Métricas de red en redes densas (ADR 0074)
 
-Hallazgo C-1 del QA de stores reales (#455). Forma concreta propuesta por la IA, pendiente de
+Hallazgo del QA de stores reales (#455). Forma concreta propuesta por la IA, pendiente de
 validación del PO.
 
 | # | Decisión | Por qué | Reversibilidad | Validada por humano |
 |---|----------|---------|----------------|---------------------|
-| 0074.1 | **Presupuesto de clustering exacto en Σ grado² = 10⁸** (no en nº de aristas) | Es lo que mide el costo de `nx.average_clustering`: la red de keywords de el-niño (112 K aristas, 8,6·10⁷) tarda 10 s y queda exacta | Alta: es una constante | Pendiente |
+| 0074.1 | **Presupuesto de clustering exacto en Σ grado² = 10⁸** (no en nº de aristas) | Es lo que mide el costo de `nx.average_clustering`: la red de keywords del store real de #455 (112 K aristas, 8,6·10⁷) tarda 10 s y queda exacta | Alta: es una constante | Pendiente |
 | 0074.2 | **`trials = 50 000`, semilla `0`** | Error estándar ≤ 0,0023 en ~1,5 s a 3 M aristas; la semilla fija hace el valor reproducible | Alta | Pendiente |
 | 0074.3 | **`avg_clustering_trials` solo aparece si el método es `approx`** | Con `exact` no hay muestras que declarar; `avg_clustering_method` siempre está | Alta | Pendiente |
 | 0074.4 | **`Networks.build(..., metrics=False)` como flag público keyword-only** | `read top` vive en `service/`; usar la función privada del facade cruzaría la frontera | Alta | Pendiente |
-| 0074.5 | **Louvain y PageRank intra-comunidad sin tocar** | Son ~75 s en el-niño, dentro de "pocos minutos", y cambiarlos cambia la partición | Alta | Pendiente |
+| 0074.5 | **Louvain y PageRank intra-comunidad sin tocar** | Son ~75 s en el store real de #455, dentro de "pocos minutos", y cambiarlos cambia la partición | Alta | Pendiente |
 | 0074.6 | **`--by-community` usa la red recomputada si `metrics.json` + `clusters.csv` coinciden con ella** (`source` sigue en `"build"`) | Releer 350 MB de GraphML tardaba más que recomputar; con el mismo corpus sellado y la misma spec la partición es la misma, y los conteos detectan un build con otra spec | Alta: quitar el atajo vuelve a leer el GraphML | Pendiente |

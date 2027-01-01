@@ -53,8 +53,8 @@ EXACT_CLUSTERING_MAX_WORK: int = 100_000_000
 """Presupuesto de ``avg_clustering`` exacto, en Σ grado² (ADR 0074, #455).
 
 ``nx.average_clustering`` cuenta triángulos en Python con un costo que crece
-como Σ grado²: ~10 s a 8,6·10⁷ (keyword_cooccurrence de el-niño-godzilla) y
-no termina en 20 min a 3 M aristas (acople de el-niño, 14 % de densidad,
+como Σ grado²: ~10 s a 8,6·10⁷ (keyword_cooccurrence de un store real) y
+no termina en 20 min a 3 M aristas (acople de ~6 600 papers, 14 % de densidad,
 Σ grado² ≈ 6·10⁹).  Por encima del presupuesto se estima por muestreo
 (``APPROX_CLUSTERING_TRIALS``).
 """

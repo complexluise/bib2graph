@@ -1,6 +1,6 @@
 """#455 — benchmark de una red de acople densa sintética (~3 M aristas).
 
-Reproduce la forma de el-niño-godzilla (6603 papers, 3 043 875 aristas de
+Reproduce la forma de un store real (~6 600 papers, 3 043 875 aristas de
 acople, 14 % de densidad), donde ``build`` y ``read top`` no terminaban en
 20 min por ``nx.average_clustering``.  Mide el camino de ``build`` para esa
 red: proyección, métricas (clustering aproximado, ADR 0074), Louvain,
