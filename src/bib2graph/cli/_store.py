@@ -141,7 +141,7 @@ def open_store_readonly(
     Raises:
         StoreError: Si el archivo no existe, está bloqueado o no se puede abrir.
     """
-    from bib2graph.backends.duckdb import StoreLockedError
+    from bib2graph.backends.duckdb import StoreLockedError, StoreSchemaError
     from bib2graph.stores.duckdb import DuckDBStore
 
     resolved = Path(path)
@@ -153,7 +153,7 @@ def open_store_readonly(
 
     try:
         return DuckDBStore(resolved, provider, legacy_provider)
-    except StoreLockedError as exc:
+    except (StoreLockedError, StoreSchemaError) as exc:
         raise StoreError(str(exc)) from exc
     except OSError as exc:
         raise StoreError(

@@ -320,6 +320,7 @@ def _export_corpus(
     from bib2graph.workspace import Workspace
 
     corpus_warnings: list[str] = []
+    embedded_ws: Any = None
     network_meta: dict[str, Any] = {
         "network_type": None,
         "network_nodes": 0,
@@ -402,6 +403,7 @@ def _export_corpus(
                         )
                     else:
                         table = arrow_with_network(table, artifact)
+                        embedded_ws = ws
                         # #384 (ADR 0057): el scope del corpus con que ``build``
                         # armó la red, en vocab CLI.  Explica por qué papers
                         # del export quedan con ``community_id = -1``.
@@ -452,6 +454,21 @@ def _export_corpus(
                                 network_meta["network_modularity"] = None
     finally:
         store.close()
+
+    if embedded_ws is not None:
+        # #456 C-2: la red embebida sale del último ``build``; si el corpus
+        # cambió desde entonces, avisar (misma regla que ``status``).
+        from bib2graph.service.reads import networks_cache_staleness
+
+        stale, _sealed = networks_cache_staleness(embedded_ws, provider)
+        if stale:
+            lane = Provider(provider).value
+            corpus_warnings.append(
+                f"la red embebida ({network_type}) está desactualizada: el corpus "
+                "cambió desde el último build (papers nuevos quedan sin red y los "
+                f"valores pueden ser viejos). Corré 'b2g build --source {lane}' y "
+                "volvé a exportar (o pasá --no-network para exportar sin red)."
+            )
 
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)

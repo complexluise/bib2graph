@@ -115,12 +115,12 @@ def _open_writable(
     Raises:
         StoreError: Si el store está bloqueado o no se puede abrir.
     """
-    from bib2graph.backends.duckdb import StoreLockedError
+    from bib2graph.backends.duckdb import StoreLockedError, StoreSchemaError
     from bib2graph.stores.duckdb import DuckDBStore
 
     try:
         return DuckDBStore(path, provider, legacy_provider or provider)
-    except StoreLockedError as exc:
+    except (StoreLockedError, StoreSchemaError) as exc:
         raise StoreError(str(exc)) from exc
     except OSError as exc:
         raise StoreError(

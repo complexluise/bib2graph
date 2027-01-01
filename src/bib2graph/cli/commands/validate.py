@@ -29,6 +29,18 @@ from bib2graph.cli._store import (
 )
 from bib2graph.constants import DEFAULT_PROVIDER, Col, CurationStatus, Provider
 
+#: Cuántos ids se listan en un issue/warning de ``validate`` antes de cortar.
+_ID_PREVIEW = 10
+#: Cuántos ids lleva como máximo el comando de arreglo sugerido (#456 C-6).
+_FIX_MAX_IDS = 50
+
+
+def _preview(ids: list[str]) -> str:
+    """Los primeros ``_ID_PREVIEW`` ids, con ``…`` y el resto contado si hay más."""
+    shown = ", ".join(ids[:_ID_PREVIEW])
+    rest = len(ids) - _ID_PREVIEW
+    return f"{shown}, … (+{rest})" if rest > 0 else shown
+
 
 def run_validate(
     store_path: str | Path,
@@ -90,24 +102,49 @@ def run_validate(
     # nulos) en papers ``rejected`` se reportan como advertencia, no error:
     # el investigador ya los descartó. El resto (status inválido) sigue siendo
     # error: un status fuera de dominio no puede ser "rejected" por definición.
-    def _split(label: str, pred: Any) -> None:
+    # #456 C-6: se informan ids (no índices de fila) y, para los vivos, el
+    # comando que los lleva al caso "rechazado" (advertencia, exit 0).
+    lane = Provider(provider).value
+
+    def _where(group: list[tuple[int, dict[str, Any]]], by_id: bool) -> str:
+        if by_id:
+            return f"ids: {_preview([str(r.get(Col.ID)) for _, r in group])}"
+        return f"filas: {[i for i, _ in group][:5]}..."
+
+    def _split(label: str, pred: Any, *, by_id: bool) -> None:
         bad = [(i, r) for i, r in enumerate(rows) if pred(r)]
         live = [
-            i for i, r in bad if r.get(Col.CURATION_STATUS) != CurationStatus.REJECTED
+            (i, r)
+            for i, r in bad
+            if r.get(Col.CURATION_STATUS) != CurationStatus.REJECTED
         ]
         rej = [
-            i for i, r in bad if r.get(Col.CURATION_STATUS) == CurationStatus.REJECTED
+            (i, r)
+            for i, r in bad
+            if r.get(Col.CURATION_STATUS) == CurationStatus.REJECTED
         ]
         if live:
-            issues.append(f"{len(live)} papers {label} (filas: {live[:5]}...)")
+            issue = f"{len(live)} papers {label} ({_where(live, by_id)})"
+            if by_id:
+                ids = [str(r.get(Col.ID)) for _, r in live][:_FIX_MAX_IDS]
+                issue += (
+                    "; si no sirven, rechazalos (quedan como advertencia): "
+                    f"b2g curate reject --source {lane} "
+                    + " ".join(f"--ids {i}" for i in ids)
+                )
+                if len(live) > _FIX_MAX_IDS:
+                    issue += (
+                        f" (primeros {_FIX_MAX_IDS}; repetí validate para el resto)"
+                    )
+            issues.append(issue)
         if rej:
             warnings.append(
-                f"{len(rej)} papers rechazados {label} (filas: {rej[:5]}...); "
+                f"{len(rej)} papers rechazados {label} ({_where(rej, by_id)}); "
                 "no se tratan como error"
             )
 
-    _split("con id nulo", lambda r: not r.get(Col.ID))
-    _split("sin título", lambda r: not r.get(Col.TITLE))
+    _split("con id nulo", lambda r: not r.get(Col.ID), by_id=False)
+    _split("sin título", lambda r: not r.get(Col.TITLE), by_id=True)
 
     _valid_statuses = {
         CurationStatus.CANDIDATE,

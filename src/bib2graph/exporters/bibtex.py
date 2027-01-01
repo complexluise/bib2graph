@@ -50,6 +50,38 @@ def _infer_entry_type(row: dict[str, Any]) -> str:
     return "article"
 
 
+def _balance_braces(value: str) -> str:
+    """Quita las llaves sin pareja de ``value`` (#456 C-3, ADR 0075 D2).
+
+    BibTeX delimita el valor con ``{...}`` y cuenta toda llave (también las
+    escapadas con barra invertida): una ``}`` sin su ``{`` cierra el campo antes de
+    tiempo y deja el ``.bib`` inválido (p. ej. el autor
+    ``Ailton Ferreira [UNIFESP} Santos``).  Las llaves balanceadas (``{DNA}``,
+    protección de mayúsculas) se conservan; las huérfanas se eliminan.
+
+    Args:
+        value: Valor de un campo.
+
+    Returns:
+        El valor con todas sus llaves emparejadas.
+    """
+    if "{" not in value and "}" not in value:
+        return value
+    keep = [True] * len(value)
+    opened: list[int] = []
+    for i, ch in enumerate(value):
+        if ch == "{":
+            opened.append(i)
+        elif ch == "}":
+            if opened:
+                opened.pop()
+            else:
+                keep[i] = False
+    for i in opened:
+        keep[i] = False
+    return "".join(ch for ch, k in zip(value, keep, strict=True) if k)
+
+
 def _row_to_entry(row: dict[str, Any]) -> dict[str, str]:
     """Mapea una fila del corpus canónico a una entrada bibtexparser.
 
@@ -131,7 +163,9 @@ class BibtexExporter:
             entry = _row_to_entry(row)
             entry_type = entry.pop("ENTRYTYPE")
             key = entry.pop("ID")
-            fields = [Field(name, value) for name, value in entry.items()]
+            fields = [
+                Field(name, _balance_braces(value)) for name, value in entry.items()
+            ]
             library.add(Entry(entry_type, key, fields))
 
         resolved = Path(out_path)
