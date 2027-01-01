@@ -14,6 +14,12 @@ la conexión del tooling (se mantuvieron a mano); de acá en adelante las gestio
 ## [0.18.0](https://github.com/complexluise/bib2graph/compare/v0.17.1...v0.18.0) (2027-01-01)
 
 
+### Actualizar desde 0.17.x
+
+* Al abrir un workspace, bib2graph guarda primero un respaldo `<store>.schema-vN.pre-v5.bak` y después migra el store a schema v5. Si el respaldo falla, no migra. bib2graph 0.17.x no abre un store v5, pero sí el respaldo.
+* `work_type` y `cited_by_count` quedan vacíos en los stores existentes hasta re-hidratar (`b2g hydrate`) o volver a sembrar.
+* `curate dump` escribe el CSV con BOM UTF-8 para Excel: los scripts que lo lean deben usar `utf-8-sig`.
+
 ### ⚠ BREAKING CHANGES
 
 * **corpus:** los stores se migran a schema_version "5" al abrirse y una bib2graph anterior ya no los abre. El Arrow del corpus y curate dump suman columnas, y cited_by_count en curate dump y en los nodos de red pasa a ser el conteo global del proveedor (el anterior es cited_by_in_corpus).
