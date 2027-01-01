@@ -32,6 +32,15 @@ jobs:
         run: uv run ruff format --check .
       - name: Mypy (strict, src)
         run: uv run mypy src
+      # El repo es público: nada de rutas locales, emails reales ni credenciales
+      # en archivos versionados ni en la descripción del PR (scripts/privacy_check.py).
+      - name: Privacidad (archivos versionados)
+        run: git ls-files -z | xargs -0 uv run python scripts/privacy_check.py
+      - name: Privacidad (título y descripción del PR)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TEXT: ${{ github.event.pull_request.title }}${{ '\n' }}${{ github.event.pull_request.body }}
+        run: printf '%s\n' "$PR_TEXT" | uv run python scripts/privacy_check.py -
 
   test:
     name: test
