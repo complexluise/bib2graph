@@ -248,7 +248,8 @@ loop_state, round, enrichment, budget_used, budget_stopped, workspace, provider}
   - **`--budget N`** topa las **llamadas HTTP** del forward chaining; al alcanzarlo el forrajeo **para
     limpio, sin reintentar** (nunca reintenta en loop sobre 429, complemento de #306). El resultado
     queda **parcial pero consistente** y marcado con **`data["budget_stopped"] = true`** +
-    **`data["budget_used"]`** (llamadas realizadas). `budget_used` **incluye** las requests de la pasada
+    **`data["budget_used"]`** (llamadas realizadas) + un **warning accionable** en `warnings` (corte del
+    forrajeo, #432, o refs→DOI pendientes). `budget_used` **incluye** las requests de la pasada
     refs→DOI posterior (un request por lote de 100 referencias aún sin resolver; ADR 0038 enmienda N1/N2):
     comparten el mismo tope y, si se agota, la pasada para limpia (`enrichment.refs_pending > 0`,
     `budget_stopped=true`). La pasada es **incremental** y arma los lotes recorriendo las filas en orden de `id` (cada corrida cortada persiste las filas completas, y lo ya resuelto de una fila incompleta queda en la tabla lateral `ref_doi_cache`, ADR 0058, así que corridas sucesivas siempre avanzan): solo pide las refs que no estén en `references_doi` ni en el caché
@@ -1386,7 +1387,9 @@ class Corpus:
         backend si está atado a uno, si no `DEFAULT_PROVIDER` = `openalex`). Una fila de otro carril → `ProviderMismatchError`."""
     def merge(self, other: "Corpus") -> "Corpus":
         """Combina deduplicando por `id` (idempotente). Combinación por campo: escalar no-nulo
-        gana (ambos no-nulos → `other`); columnas de lista = unión deduplicada (preserva `None`);
+        gana (ambos no-nulos → `other`); columnas de lista = unión deduplicada (preserva `None`),
+        salvo `references_doi`, que se reproyecta alineado sobre la unión de `references_id`
+        (mapeo `ref → doi` de ambos lados; `NULL` si alguna ref queda sin mapeo, ADR 0062);
         `curation_status` por decisión humana más reciente (`provenance.decided_at`), fallback
         `accepted`>`rejected`>`candidate`; `provenance` = unión de eventos únicos (log).
         Orden de filas: **primera aparición** (filas de `self` en orden, luego las nuevas de
@@ -2201,7 +2204,8 @@ DOI canónico único.
   aporta los escalares y el `curation_status`, así título y estado salen de la misma fila. Ancla = la
   decisión humana más reciente por `decided_at` (con decisión le gana a sin decisión); empate →
   `accepted > rejected > candidate`; empate → menor `_seq`. Los nulos del ancla se completan con el
-  primer no nulo de las otras filas en orden de `_seq`; listas = unión ordenada; **`is_seed` = OR**;
+  primer no nulo de las otras filas en orden de `_seq`; listas = unión ordenada (`references_doi`
+  alineado a `references_id`, ADR [0062](decisiones/0062-merge-references-par-alineado.md)); **`is_seed` = OR**;
   menor `_seq`. La `provenance` es la unión de eventos únicos **ordenada por instante**
   (`decided_at` o `fetched_at`; los eventos sin instante van primero), así que la decisión que no
   ganó queda en el log. Entre carriles no se fusiona nada.
