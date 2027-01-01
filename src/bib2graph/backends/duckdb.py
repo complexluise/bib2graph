@@ -564,6 +564,81 @@ _DATA_TABLES = (
 )
 
 
+def _event_timestamp(event: dict[str, object]) -> str:
+    """Instante de un evento de provenance: ``decided_at`` o ``fetched_at`` (``""`` si no tiene)."""
+    return str(event.get("decided_at") or event.get("fetched_at") or "")
+
+
+def _merge_collision_group(rows: list[dict[str, object]]) -> dict[str, object]:
+    """Fusiona las filas de un carril que la migración v4 junta en un mismo id.
+
+    Regla determinista (ADR 0059 D3, #383): una fila **ancla** aporta los
+    escalares, así título, año y estado salen de la misma fila.
+
+    - Ancla = la fila cuya curación gana: la decisión humana más reciente por
+      ``decided_at`` (una fila con decisión humana le gana a una sin ella);
+      empate → prioridad ``accepted > rejected > candidate``; empate → menor
+      ``_seq`` (primera aparición).
+    - Escalares: los del ancla; un nulo del ancla se completa con el primer
+      valor no nulo de las demás filas en orden de ``_seq``.
+    - Listas: unión ordenada. ``is_seed``: OR. ``_seq``: el menor.
+    - ``provenance``: unión de eventos únicos, ordenada de forma estable por
+      instante (``decided_at`` o ``fetched_at``); los eventos sin instante van
+      primero, en su orden de aparición.
+
+    Args:
+        rows: Filas del grupo (mismo ``id`` nuevo y carril) con su ``_seq``.
+
+    Returns:
+        La fila fusionada.
+    """
+    ordered = sorted(rows, key=lambda r: int(str(r["_seq"])))
+
+    def rank(row: dict[str, object]) -> tuple[bool, str, int]:
+        prov = str(row[Col.PROVENANCE]) if row.get(Col.PROVENANCE) else None
+        ts = _latest_human_decided_at(_parse_provenance(prov))
+        status = str(row.get(Col.CURATION_STATUS) or CurationStatus.CANDIDATE)
+        return (ts is not None, ts or "", _CURATION_RANK.get(status, 0))
+
+    # max() devuelve el primero entre empatados: con ``ordered`` = menor _seq.
+    anchor = max(ordered, key=rank)
+    merged = dict(anchor)
+    for key in anchor:
+        if key in (Col.PROVENANCE, "_seq"):
+            continue
+        values = [r.get(key) for r in ordered]
+        if key in LIST_COLUMNS:
+            items = {str(x) for v in values if isinstance(v, list) for x in v}
+            merged[key] = (
+                sorted(items) if any(isinstance(v, list) for v in values) else None
+            )
+        elif key == Col.IS_SEED:
+            merged[key] = any(bool(v) for v in values)
+        elif merged[key] is None:
+            merged[key] = next((v for v in values if v is not None), None)
+    events: list[dict[str, object]] = []
+    any_prov = False
+    for row in ordered:
+        prov = row.get(Col.PROVENANCE)
+        any_prov = any_prov or bool(prov)
+        for event in _parse_provenance(str(prov) if prov else None):
+            if event not in events:
+                events.append(event)
+    events.sort(key=_event_timestamp)
+    merged[Col.PROVENANCE] = (
+        json.dumps(events, ensure_ascii=False) if events or any_prov else None
+    )
+    merged["_seq"] = ordered[0]["_seq"]
+    return merged
+
+
+_CURATION_RANK: dict[str, int] = {
+    CurationStatus.ACCEPTED: 2,
+    CurationStatus.REJECTED: 1,
+    CurationStatus.CANDIDATE: 0,
+}
+
+
 class StoreSchemaError(OSError):
     """El esquema del store es de una versión que esta bib2graph no entiende.
 
@@ -940,7 +1015,7 @@ class DuckDBBackend:
         - Los ids ``doi:`` se recalculan con ``_compute_id`` (un DOI basura cae a
           ``src:``/``tt:``).
         - Filas del mismo carril que caen en el mismo ``(id, provider)`` se
-          fusionan con ``_merge_rows`` (menor ``_seq``; ``is_seed`` = OR).
+          fusionan con ``_merge_collision_group`` (fila ancla, ADR 0059 D3).
         - ``external_ids.paper_id`` se remapea; la curación se sincroniza entre
           carriles; el reporte queda en ``store_meta.migration_v4``.
 
@@ -1055,21 +1130,16 @@ class DuckDBBackend:
                 "JOIN _v4_remap m ON c.id = m.old_id AND c.provider = m.provider "
                 "WHERE m.collide ORDER BY c._seq"
             ).to_arrow_table()
-            merged: dict[tuple[str, str], dict[str, object]] = {}
+            groups: dict[tuple[str, str], list[dict[str, object]]] = {}
             for row in colliding.to_pylist():
                 new_id = str(row.pop("_new_id"))
                 row[Col.DOI] = row.pop("_new_doi")
                 row[Col.ID] = new_id
-                key = (new_id, str(row[Col.PROVIDER]))
-                if key in merged:
-                    first_seq = merged[key]["_seq"]
-                    merged[key] = _merge_rows(merged[key], row)
-                    merged[key]["_seq"] = first_seq
-                else:
-                    merged[key] = row
+                groups.setdefault((new_id, str(row[Col.PROVIDER])), []).append(row)
             merged_schema = CORPUS_SCHEMA.append(pa.field("_seq", pa.int64()))
             merged_table = pa.Table.from_pylist(
-                list(merged.values()), schema=merged_schema
+                [_merge_collision_group(g) for g in groups.values()],
+                schema=merged_schema,
             )
 
             self._con.execute(_DDL_CORPUS_TEMPLATE.format(name="corpus_v4"))
@@ -1112,6 +1182,14 @@ class DuckDBBackend:
         self._con.execute("ALTER TABLE external_ids_v4 RENAME TO external_ids")
         self._sync_curation_across_lanes(sorted({r[2] for r in remap}))
         return conflicts
+
+    def store_schema_version(self) -> str:
+        """Versión del esquema del store (``store_meta.schema_version``).
+
+        Es la del archivo ``.duckdb`` (ADR 0054), distinta de
+        ``workspace.json.schema_version`` (formato del manifest del workspace).
+        """
+        return self._schema_version()
 
     def pending_v4_curation_conflicts(self) -> list[str]:
         """Ids con conflicto de curación de la migración v4 aún sin re-decidir.

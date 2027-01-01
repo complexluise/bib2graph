@@ -81,8 +81,10 @@ def compute_corpus_hash(table: pa.Table) -> str:
     sin red.
 
     Algoritmo: convertir a lista de dicts **sin** ``provenance`` ni red,
-    ordenar por ``id``, dentro de cada fila ordenar las listas de strings,
-    serializar con JSON determinista y aplicar SHA-256.
+    ordenar por ``(id, provider)`` (la PK; un snapshot de varios carriles
+    repite ``id``, ADR 0059 D1), dentro de cada fila ordenar las listas de
+    strings, serializar con JSON determinista y aplicar SHA-256.  En un
+    carril el orden es el mismo que por ``id``: el hash no cambia.
 
     Args:
         table: Tabla Arrow del Corpus.
@@ -91,7 +93,7 @@ def compute_corpus_hash(table: pa.Table) -> str:
         Hexdigest SHA-256 del contenido bibliográfico (sin provenance).
     """
     rows = table.to_pylist()
-    rows.sort(key=lambda r: r.get("id") or "")
+    rows.sort(key=lambda r: (r.get("id") or "", r.get(Col.PROVIDER) or ""))
     normalized: list[dict[str, object]] = []
     for row in rows:
         norm_row: dict[str, object] = {}

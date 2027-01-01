@@ -31,8 +31,9 @@ filtros (PRISMA) en `curate`.
 `--source` > `workspace.json` > `openalex`). Cada proveedor tiene su **carril**: sembrar o
 forrajear con `--source s2` escribe en el carril `s2` sin tocar `openalex`, y los dos
 conviven en la misma investigación. No hay vista unificada: `build`, `read`, `curate`,
-`status`, `export` y `snapshot` operan sobre **un** carril (el de `--source` o el de la
-investigación). Para comparar proveedores, dos builds (`b2g build --source s2 --out-dir ...`; `export --format arrow` solo embebe la red de `networks/`).
+`status` y `export` operan sobre **un** carril (el de `--source` o el de la
+investigación). `snapshot create` es la excepción: sin `--source` respalda **todos** los
+carriles, y `snapshot restore` devuelve cada paper a su carril. Para comparar proveedores, dos builds (`b2g build --source s2 --out-dir ...`; `export --format arrow` solo embebe la red de `networks/`).
 La curación es del paper (un `id`), así que viaja entre carriles cuando el `id` coincide
 (papers con DOI). `s2` necesita `S2_API_KEY` para sembrar (el forrajeo anda sin key) y no acepta `--exclude`/`--min-year`/`--max-year`/`--native`.
 `doaj` (ES/PT, sin key) es solo siembra: query nativa Lucene, sin citas (`chain --source doaj` → exit 3; `build` deja vacías las redes de citas) y muchos papers sin DOI.
