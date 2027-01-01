@@ -81,8 +81,9 @@ b2g curate filter --exclude-type "Oncology"          # saca un tópico, conserva
 b2g curate accept --ids W1234567890 --ids 10.1234/abcd --by <curador>
 ```
 
-`--type`/`--exclude-type` en `curate` miran el **tópico** de OpenAlex (columna
-`topics`), no el tipo de obra. Para el tipo de obra: `b2g read list --type
+`--type`/`--exclude-type` en `curate` (alias explícitos: `--topic`/`--exclude-topic`)
+miran el **tópico** de OpenAlex (columna `topics`), no el tipo de obra; si les
+pasás un tipo de obra (`article`, `book`…), el comando lo avisa. Para el tipo de obra: `b2g read list --type
 preprint` para ver, y la decisión por `--ids` o en el CSV.
 
 ### Etiquetas y capas (núcleo, contraste, dirigido…)

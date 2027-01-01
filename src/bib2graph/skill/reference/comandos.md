@@ -48,15 +48,18 @@ Curar:
 - `b2g curate apply <csv>` — aplica `decision` (y `tags` si la columna está),
   en lote con progreso: `--by`.
 - `b2g curate accept` / `b2g curate reject` — `--ids` (id, DOI o `W…`) y/o
-  selector: `--query` · `--year-gte` · `--year-lte` · `--language` · `--type`
-  (tópico/subfield a incluir) · `--exclude-type` (tópico a sacar) ·
+  selector: `--query` · `--year-gte` · `--year-lte` · `--language` · `--topic`
+  (tópico/subfield a incluir; alias `--type`, NO es el tipo de obra) ·
+  `--exclude-topic` (tópico a sacar; alias `--exclude-type`) ·
   `--min-citations` · `--by`.
 - `b2g curate tag` — capas propias, ortogonales a la decisión: `--tag X` ·
   `--remove` · `--ids` y el mismo selector (`--query`, `--year-gte`,
-  `--year-lte`, `--language`, `--type`, `--exclude-type`, `--min-citations`) ·
+  `--year-lte`, `--language`, `--topic`/`--type`, `--exclude-topic`/`--exclude-type`,
+  `--min-citations`) ·
   `--by`.
 - `b2g curate filter` — rechaza lo que NO cumple: `--year-gte` · `--year-lte` ·
-  `--language` · `--type` · `--exclude-type` · `--min-citations`.
+  `--language` · `--topic`/`--type` · `--exclude-topic`/`--exclude-type` ·
+  `--min-citations`.
 
 Redes:
 
@@ -107,18 +110,23 @@ Meta:
 
 ## Store: migración y mensajes
 
-- **Store de una versión anterior:** se migra solo al abrirlo (hoy schema v5:
-  `work_type` y `cited_by_count`; sin reescribir filas, sin tocar curación, y
-  la próxima `seed` sigue incremental). Después: `b2g hydrate --missing
-  type,cited_by_count`. Una bib2graph más vieja ya no lo abre: si hay que
-  volver atrás, `b2g snapshot create` antes de actualizar.
+- **Store de una versión anterior:** se migra solo al abrirlo, con cualquier
+  comando (hoy schema v5: `work_type` y `cited_by_count`; sin reescribir filas,
+  sin tocar curación, y la próxima `seed` sigue incremental). Antes de migrar
+  copia el archivo a `library.duckdb.schema-v<N>.pre-v5.bak` y lo avisa una vez
+  en stderr; sin espacio para la copia, no migra (exit 5). Una bib2graph más
+  vieja ya no abre el store migrado: para volver atrás, usá el `.bak`
+  (renombrado a `library.duckdb`). Después: `b2g hydrate --missing
+  type,cited_by_count`.
 - **"Más nuevo que el que entiende esta bib2graph"**: actualizá bib2graph.
 - **Archivo de un DuckDB más nuevo** (exit 5, "No está bloqueado"): el mensaje
   trae la receta para convertirlo; no es un bloqueo, no esperes.
 - **Bloqueado** (`StoreLockedError`): hay otro `b2g` o script con el store
   abierto. Esperá a que termine (`windows.md`).
-- **Red desactualizada:** `status` y `export --format arrow` avisan si la red de
-  `networks/` no corresponde al corpus actual; `b2g build` y re-exportá.
+- **Red desactualizada:** `status` y `export` (todos los formatos de red) avisan
+  si la red de `networks/` no corresponde al corpus actual; `b2g build` y
+  re-exportá. `networks/` guarda un solo carril: si `status` dice que tiene las
+  redes de otro carril, corré `b2g build --source <carril>`.
 - Cualquier error inesperado sale igual como envelope `--json`
   (`error.code = INTERNAL_ERROR`, exit 1); ruteá por `error.code`.
 

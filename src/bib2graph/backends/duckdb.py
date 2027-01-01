@@ -551,6 +551,125 @@ def _is_newer_storage_error(exc: duckdb.IOException) -> bool:
     return "version number" in msg and "newer version of DuckDB" in msg
 
 
+# ADR 0078: respaldo del archivo antes de la migración automática del store.
+
+#: Versiones de schema que ``_setup`` migra al abrir (todas a ``_STORE_SCHEMA_VERSION``).
+_MIGRATABLE_VERSIONS: tuple[str, ...] = ("1", "2", "3", "4")
+
+
+def _peek_store_version(path: Path) -> str | None:
+    """Versión del schema de un store en disco, leída SIN modificarlo.
+
+    Abre el archivo en modo solo lectura (no crea tablas ni toma el lock de
+    escritura).  Ausencia de ``store_meta.schema_version`` con tabla ``corpus``
+    = ``"1"`` (mismo criterio que ``_schema_version``).
+
+    Returns:
+        La versión, o ``None`` si el archivo no tiene corpus (store nuevo) o no
+        se pudo leer (bloqueado, formato más nuevo, no es DuckDB): en esos casos
+        la apertura normal reporta el error que corresponda.
+    """
+    try:
+        con = duckdb.connect(str(path), read_only=True)
+    except duckdb.Error:
+        return None
+    try:
+        tables = {
+            str(r[0])
+            for r in con.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'main'"
+            ).fetchall()
+        }
+        if "corpus" not in tables:
+            return None
+        if "store_meta" not in tables:
+            return "1"
+        row = con.execute(
+            "SELECT value FROM store_meta WHERE key = 'schema_version'"
+        ).fetchone()
+        return str(row[0]) if row else "1"
+    except duckdb.Error:
+        return None
+    finally:
+        con.close()
+
+
+def migration_backup_path(path: str | Path, from_version: str) -> Path:
+    """Ruta del respaldo previo a migrar ``path`` desde ``from_version`` (ADR 0078).
+
+    Queda junto al store, con la versión de origen y la de destino en el
+    nombre: ``library.duckdb`` v1 → ``library.duckdb.schema-v1.pre-v5.bak``.
+    Si ya existe (un intento anterior que falló), se agrega un sufijo
+    numérico: nunca se pisa un respaldo.
+
+    Args:
+        path: Ruta al archivo ``.duckdb``.
+        from_version: ``schema_version`` del store antes de migrar.
+
+    Returns:
+        Ruta libre para el respaldo.
+    """
+    p = Path(path)
+    base = f"{p.name}.schema-v{from_version}.pre-v{_STORE_SCHEMA_VERSION}"
+    candidate = p.with_name(f"{base}.bak")
+    n = 1
+    while candidate.exists():
+        candidate = p.with_name(f"{base}.{n}.bak")
+        n += 1
+    return candidate
+
+
+def _backup_before_migration(path: Path, from_version: str) -> Path:
+    """Copia el store (y su ``.wal``, si hay) antes de migrarlo (ADR 0078).
+
+    Raises:
+        StoreSchemaError: Si no hay espacio o la copia falla.  En ese caso el
+            store NO se migra (queda intacto en su versión original).
+    """
+    import shutil
+
+    backup = migration_backup_path(path, from_version)
+    wal = path.with_name(path.name + ".wal")
+    needed = path.stat().st_size + (wal.stat().st_size if wal.exists() else 0)
+    try:
+        free = shutil.disk_usage(path.parent).free
+    except OSError:
+        free = None
+    if free is not None and free < needed:
+        raise StoreSchemaError(
+            f"El store '{path}' tiene schema v{from_version} y hay que migrarlo a "
+            f"v{_STORE_SCHEMA_VERSION}, pero no hay espacio para respaldarlo antes "
+            f"(hacen falta {needed} bytes, hay {free} libres en '{path.parent}'). "
+            "No se migró: el store queda intacto. Liberá espacio y reintentá."
+        )
+    try:
+        shutil.copy2(path, backup)
+        if wal.exists():
+            shutil.copy2(wal, backup.with_name(backup.name + ".wal"))
+    except OSError as exc:
+        for leftover in (backup, backup.with_name(backup.name + ".wal")):
+            with contextlib.suppress(OSError):
+                leftover.unlink()
+        raise StoreSchemaError(
+            f"El store '{path}' tiene schema v{from_version} y hay que migrarlo a "
+            f"v{_STORE_SCHEMA_VERSION}, pero no se pudo respaldar en '{backup}' "
+            f"({exc}). No se migró: el store queda intacto. Revisá permisos y "
+            "espacio en disco y reintentá."
+        ) from exc
+    return backup
+
+
+def _migration_notice(path: str, from_version: str, backup: Path) -> str:
+    """Aviso (una vez, en stderr) de la migración automática (ADR 0078)."""
+    return (
+        f"bib2graph: el store '{path}' se migró de schema v{from_version} a "
+        f"v{_STORE_SCHEMA_VERSION}. Respaldo del original: '{backup}'. Versiones "
+        "anteriores de bib2graph ya no abren el store migrado; para volver a una, "
+        "usá el respaldo (renombralo al nombre del store)."
+    )
+
+
 # Helpers de conversión Python ↔ DuckDB
 
 
@@ -940,6 +1059,15 @@ class DuckDBBackend:
         self._provider: Provider = _coerce_provider(provider)
         self._legacy_provider: Provider = _coerce_provider(legacy_provider)
         self._pre_migration_fp: dict[str, dict[str, str]] | None = None
+        #: ADR 0078: respaldo hecho antes de migrar en esta apertura (o ``None``).
+        self.migration_backup: Path | None = None
+        from_version: str | None = None
+        if self._path != ":memory:" and Path(self._path).is_file():
+            from_version = _peek_store_version(Path(self._path))
+            if from_version in _MIGRATABLE_VERSIONS:
+                self.migration_backup = _backup_before_migration(
+                    Path(self._path), from_version
+                )
         try:
             self._con: duckdb.DuckDBPyConnection = _connect(self._path)
         except duckdb.IOException as exc:
@@ -958,6 +1086,14 @@ class DuckDBBackend:
                 "Cerrá el otro proceso y reintentá."
             ) from exc
         self._setup_or_close()
+        if self.migration_backup is not None and from_version is not None:
+            # ADR 0078: un solo aviso, en la apertura que migra (la próxima ve v5).
+            import sys
+
+            print(
+                _migration_notice(self._path, from_version, self.migration_backup),
+                file=sys.stderr,
+            )
         if table is not None:
             self._upsert_table(table)
 

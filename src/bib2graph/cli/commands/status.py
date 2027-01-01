@@ -353,6 +353,22 @@ def status_cmd(
         )
 
     data["networks_cache_stale"] = stale
+    # Carril de la red en disco (aditivo): networks/ guarda UN carril y el build
+    # de otro la pisa.  Si el consultado no es el sellado, sus redes no están.
+    data["networks_provider"] = sealed_lane.value if sealed_lane is not None else None
+    queried_lane = Provider(provider)
+    if (
+        sealed_lane is not None
+        and sealed_lane is not queried_lane
+        and data["total_papers"] > 0
+    ):
+        warnings.append(
+            f"networks/ tiene las redes del carril '{sealed_lane.value}' (el último "
+            f"build); el carril consultado ('{queried_lane.value}') no tiene redes "
+            "en disco (un build de otro carril las reemplaza). Corré "
+            f"'b2g build --source {queried_lane.value}' antes de leer o exportar "
+            "sus redes."
+        )
 
     # #433: un workspace restaurado (o con networks/ borrado) puede quedar en
     # BUILT sin redes en disco; "read" no tiene qué leer, el paso es build.

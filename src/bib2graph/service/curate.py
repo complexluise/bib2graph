@@ -385,7 +385,7 @@ def run_curate_dump(
         raise DataError(
             f"No hay {scope_label} para exportar. "
             "Usá --scope all para exportar todo el corpus, o ejecutá "
-            "``b2g chain`` para agregar candidatos."
+            "'b2g chain' para agregar candidatos."
         )
 
     out_path = Path(out_path)
@@ -466,7 +466,7 @@ def run_curate_from_csv(
     if not csv_path.exists():
         raise DataError(
             f"El archivo CSV '{csv_path}' no existe. "
-            "Generalo primero con ``b2g curate dump``."
+            "Generalo primero con 'b2g curate dump'."
         )
 
     rows: list[dict[str, str]] = []
@@ -488,7 +488,7 @@ def run_curate_from_csv(
                 f"{sorted(missing)}. Se leyó el encabezado con separador "
                 f"{reader.reader.dialect.delimiter!r} y se encontraron las "
                 f"columnas: {shown}. Separadores aceptados: coma, punto y coma "
-                "o tabulador. Asegurate de exportar con ``b2g curate dump`` y "
+                "o tabulador. Asegurate de exportar con 'b2g curate dump' y "
                 "no borrar ni renombrar las columnas obligatorias (id, decision)."
             )
 

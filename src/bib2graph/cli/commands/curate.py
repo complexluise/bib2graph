@@ -57,6 +57,7 @@ Flujo canónico:
 
 from __future__ import annotations
 
+import sys
 from datetime import UTC, datetime
 
 import click
@@ -95,6 +96,50 @@ __all__ = [
     "run_curate_dump",
     "run_curate_from_csv",
 ]
+
+
+#: Tipos de obra (``work_type``, vocabulario de OpenAlex).  En ``curate``,
+#: ``--topic``/``--type`` filtra por tópico/área; un valor de esta lista casi
+#: seguro buscaba el tipo de obra (simulaciones pre-release 0.18).
+_WORK_TYPE_VALUES: frozenset[str] = frozenset(
+    {
+        "article",
+        "book",
+        "book-chapter",
+        "dataset",
+        "dissertation",
+        "editorial",
+        "erratum",
+        "letter",
+        "other",
+        "paratext",
+        "peer-review",
+        "preprint",
+        "reference-entry",
+        "report",
+        "retraction",
+        "review",
+        "standard",
+    }
+)
+
+
+def _topic_selector_warnings(
+    type_in: tuple[str, ...], exclude_type: tuple[str, ...]
+) -> list[str]:
+    """Aviso si ``--topic``/``--type`` recibe un tipo de obra en vez de un tópico."""
+    suspicious = sorted(
+        {v for v in (*type_in, *exclude_type) if v.strip().lower() in _WORK_TYPE_VALUES}
+    )
+    if not suspicious:
+        return []
+    shown = ", ".join(f"'{v}'" for v in suspicious)
+    return [
+        f"en 'b2g curate', --topic/--type filtra por tópico o área, no por tipo de "
+        f"obra: {shown} es un tipo de obra (work_type) y no va a coincidir con "
+        "ningún tópico. Para ver los papers por tipo de obra usá 'b2g read list "
+        "--type <tipo>' o 'b2g read stats --group-by type'."
+    ]
 
 
 # Grupo raíz
@@ -161,11 +206,11 @@ def dump_cmd(
     """Exporta papers a CSV para revisión offline.
 
     Por defecto exporta solo los candidatos forrajeados (is_seed=False,
-    status=candidate).  Editá las columnas ``decision``, ``tags`` y ``note``
-    en Excel/Calc y luego reimportá con ``b2g curate apply``.  Incluye
-    ``abstract``, ``topics``, ``work_type``, ``cited_by_count`` (citas
-    globales del proveedor) y ``cited_by_in_corpus``.  Re-dumpear sobre el mismo
-    archivo conserva por id la ``note`` y las columnas que agregaste.
+    status=candidate).  Editá las columnas 'decision', 'tags' y 'note'
+    en Excel/Calc y luego reimportá con 'b2g curate apply'.  Incluye
+    'abstract', 'topics', 'work_type', 'cited_by_count' (citas
+    globales del proveedor) y 'cited_by_in_corpus'.  Re-dumpear sobre el mismo
+    archivo conserva por id la 'note' y las columnas que agregaste.
 
     Curación TRANSVERSAL: no transiciona el CycleState.
     """
@@ -227,11 +272,11 @@ def apply_cmd(
 ) -> None:
     """Reimporta decisiones de curación desde CSV al corpus.
 
-    CSV_FILE es el archivo CSV editado producido por ``b2g curate dump``.
-    Solo las columnas ``id`` y ``decision`` son requeridas; el resto se ignora
+    CSV_FILE es el archivo CSV editado producido por 'b2g curate dump'.
+    Solo las columnas 'id' y 'decision' son requeridas; el resto se ignora
     (garantiza round-trip dump→apply aunque el CSV tenga columnas extra).
-    Si trae ``tags``, las etiquetas de cada paper quedan como dice su celda
-    (``nucleo | contraste``; vacía = sin etiquetas).
+    Si trae 'tags', las etiquetas de cada paper quedan como dice su celda
+    ('nucleo | contraste'; vacía = sin etiquetas).
 
     Decisiones aceptadas: accepted, rejected, undecided (no-op).  Se aplican
     en lote (una transacción); el progreso va a stderr.
@@ -321,19 +366,26 @@ def apply_cmd(
     help="Selector: códigos ISO 639-1 a incluir (repetible).",
 )
 @click.option(
+    "--topic",
     "--type",
     "type_in",
     multiple=True,
-    help="Selector: áreas de investigación a incluir (repetible).",
+    help=(
+        "Selector: tópico/área de investigación a incluir (repetible; en "
+        "OpenAlex: tópico primario, subfield, field o dominio). NO es el tipo de "
+        "obra (article, book…): para eso, 'b2g read list --type'. --type es el "
+        "nombre histórico de --topic."
+    ),
 )
 @click.option(
+    "--exclude-topic",
     "--exclude-type",
     "exclude_type",
     multiple=True,
     help=(
         "Selector: excluir papers con este tópico/área (repetible; en OpenAlex: "
         "tópico primario, subfield, field o dominio). Los papers sin tópico no "
-        "se excluyen."
+        "se excluyen. --exclude-type es el nombre histórico de --exclude-topic."
     ),
 )
 @click.option(
@@ -381,6 +433,7 @@ def curate_accept_cmd(
     from bib2graph.service.curate import accept_papers
 
     ws = resolve_workspace(ctx.obj)
+    topic_warns = _topic_selector_warnings(type_in, exclude_type)
     provider, origin = resolve_provider(source, ws)
     now = datetime.now(UTC)
     data = accept_papers(
@@ -409,10 +462,12 @@ def curate_accept_cmd(
             ok=True,
             data=data,
             exit_code=0,
-            warnings=workspace_walkup_warning(ws) or None,
+            warnings=(topic_warns + workspace_walkup_warning(ws)) or None,
         )
         emit(envelope)
     else:
+        for w in topic_warns:
+            print(f"AVISO: {w}", file=sys.stderr)
         emit_human(f"Aceptados {data['accepted_count']} papers.")
 
 
@@ -443,19 +498,26 @@ def curate_accept_cmd(
     help="Selector: códigos ISO 639-1 a incluir (repetible).",
 )
 @click.option(
+    "--topic",
     "--type",
     "type_in",
     multiple=True,
-    help="Selector: áreas de investigación a incluir (repetible).",
+    help=(
+        "Selector: tópico/área de investigación a incluir (repetible; en "
+        "OpenAlex: tópico primario, subfield, field o dominio). NO es el tipo de "
+        "obra (article, book…): para eso, 'b2g read list --type'. --type es el "
+        "nombre histórico de --topic."
+    ),
 )
 @click.option(
+    "--exclude-topic",
     "--exclude-type",
     "exclude_type",
     multiple=True,
     help=(
         "Selector: excluir papers con este tópico/área (repetible; en OpenAlex: "
         "tópico primario, subfield, field o dominio). Los papers sin tópico no "
-        "se excluyen."
+        "se excluyen. --exclude-type es el nombre histórico de --exclude-topic."
     ),
 )
 @click.option(
@@ -507,6 +569,7 @@ def curate_reject_cmd(
     from bib2graph.service.curate import reject_papers
 
     ws = resolve_workspace(ctx.obj)
+    topic_warns = _topic_selector_warnings(type_in, exclude_type)
     provider, origin = resolve_provider(source, ws)
     now = datetime.now(UTC)
     data = reject_papers(
@@ -535,10 +598,12 @@ def curate_reject_cmd(
             ok=True,
             data=data,
             exit_code=0,
-            warnings=workspace_walkup_warning(ws) or None,
+            warnings=(topic_warns + workspace_walkup_warning(ws)) or None,
         )
         emit(envelope)
     else:
+        for w in topic_warns:
+            print(f"AVISO: {w}", file=sys.stderr)
         emit_human(f"Rechazados {data['rejected_count']} papers.")
 
 
@@ -584,19 +649,26 @@ def _progress_to_stderr(msg: str) -> None:
     help="Selector: códigos ISO 639-1 a incluir (repetible).",
 )
 @click.option(
+    "--topic",
     "--type",
     "type_in",
     multiple=True,
-    help="Selector: áreas de investigación a incluir (repetible).",
+    help=(
+        "Selector: tópico/área de investigación a incluir (repetible; en "
+        "OpenAlex: tópico primario, subfield, field o dominio). NO es el tipo de "
+        "obra (article, book…): para eso, 'b2g read list --type'. --type es el "
+        "nombre histórico de --topic."
+    ),
 )
 @click.option(
+    "--exclude-topic",
     "--exclude-type",
     "exclude_type",
     multiple=True,
     help=(
         "Selector: excluir papers con este tópico/área (repetible; en OpenAlex: "
         "tópico primario, subfield, field o dominio). Los papers sin tópico no "
-        "se excluyen."
+        "se excluyen. --exclude-type es el nombre histórico de --exclude-topic."
     ),
 )
 @click.option(
@@ -643,6 +715,7 @@ def curate_tag_cmd(
     from bib2graph.service.curate import tag_papers
 
     ws = resolve_workspace(ctx.obj)
+    topic_warns = _topic_selector_warnings(type_in, exclude_type)
     provider, origin = resolve_provider(source, ws)
     now = datetime.now(UTC)
     data = tag_papers(
@@ -672,10 +745,12 @@ def curate_tag_cmd(
             ok=True,
             data=data,
             exit_code=0,
-            warnings=workspace_walkup_warning(ws) or None,
+            warnings=(topic_warns + workspace_walkup_warning(ws)) or None,
         )
         emit(envelope)
     else:
+        for w in topic_warns:
+            print(f"AVISO: {w}", file=sys.stderr)
         verb = "Quitadas" if remove else "Aplicadas"
         emit_human(
             f"{verb} etiquetas {', '.join(data['tags'])} en {data['papers_count']} "
@@ -693,18 +768,26 @@ def curate_tag_cmd(
     help="Códigos ISO 639-1 a incluir (repetible: --language en --language es).",
 )
 @click.option(
+    "--topic",
     "--type",
     "type_in",
     multiple=True,
-    help="Áreas de investigación a incluir (repetible).",
+    help=(
+        "Selector: tópico/área de investigación a incluir (repetible; en "
+        "OpenAlex: tópico primario, subfield, field o dominio). NO es el tipo de "
+        "obra (article, book…): para eso, 'b2g read list --type'. --type es el "
+        "nombre histórico de --topic."
+    ),
 )
 @click.option(
+    "--exclude-topic",
     "--exclude-type",
     "exclude_type",
     multiple=True,
     help=(
         "Excluir papers con este tópico/área (repetible; en OpenAlex: tópico "
-        "primario, subfield, field o dominio). Los papers sin tópico se conservan."
+        "primario, subfield, field o dominio). Los papers sin tópico se conservan. "
+        "--exclude-type es el nombre histórico de --exclude-topic."
     ),
 )
 @click.option(
@@ -738,6 +821,7 @@ def curate_filter_cmd(
     from bib2graph.service.curate import filter_corpus
 
     ws = resolve_workspace(ctx.obj)
+    topic_warns = _topic_selector_warnings(type_in, exclude_type)
     provider, origin = resolve_provider(source, ws)
     # R2: el reloj se inyecta en la frontera CLI (ADR 0017 enmendado).
     now = datetime.now(UTC)
@@ -764,10 +848,12 @@ def curate_filter_cmd(
             ok=True,
             data=data,
             exit_code=0,
-            warnings=workspace_walkup_warning(ws) or None,
+            warnings=(topic_warns + workspace_walkup_warning(ws)) or None,
         )
         emit(envelope)
     else:
+        for w in topic_warns:
+            print(f"AVISO: {w}", file=sys.stderr)
         emit_human(f"Filtros aplicados: {data['criteria_applied']}")
         for step in data["steps"]:
             emit_human(

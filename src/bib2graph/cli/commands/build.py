@@ -810,6 +810,25 @@ def run_build(
     }
 
 
+#: Textos de ``warnings`` que ya explican que la red de ese kind sale vacía; el
+#: modo humano no repite la línea de ``empty_networks`` (simulaciones 0.18).
+_EMPTY_KIND_COVERED_BY: dict[str, tuple[str, ...]] = {
+    str(NetworkKind.COCITATION): (
+        "Red de cocitación vacía",
+        "acoplamiento bibliográfico y co-citación quedan vacías",
+    ),
+    str(NetworkKind.BIBLIOGRAPHIC_COUPLING): (
+        "acoplamiento bibliográfico y co-citación quedan vacías",
+    ),
+}
+
+
+def _already_warned(kind: str, warnings: list[str]) -> bool:
+    """``True`` si algún warning ya avisa que la red ``kind`` sale vacía."""
+    markers = _EMPTY_KIND_COVERED_BY.get(kind, ())
+    return any(m in w for w in warnings for m in markers)
+
+
 # Comando Click
 @click.command("build")
 @click.option(
@@ -978,6 +997,10 @@ def build_cmd(
         for w in build_warns:
             print(f"ADVERTENCIA: {w}", file=sys.stderr)
         for en in data.get("empty_networks", []):
+            if _already_warned(str(en["kind"]), build_warns):
+                # Un solo aviso por red vacía: la cocitación ya tiene el suyo
+                # (hint de chain forward, #392) en build_warns.
+                continue
             fix = f" Sugerencia: {en['fix_command']}" if en.get("fix_command") else ""
             print(
                 f"ADVERTENCIA: Red '{en['kind']}' vacía — {en['reason']}.{fix}",
