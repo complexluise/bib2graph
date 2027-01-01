@@ -116,7 +116,7 @@ un comando **meta/distribución**, NO un paso del ciclo de investigación. El co
 ```text
 $ pip install bib2graph        # trae el CLI + la skill vendoreada (mismo wheel, misma versión)
 $ b2g skill add                # copia la skill a ~/.claude/skills/bib2graph/ (--user default)
-# en Claude Code: "usá bib2graph para armar la red de citación de estos papers…"
+# en Claude Code: "usa bib2graph para armar la red de citación de estos papers…"
 # el agente lee la skill, entrevista al investigador y corre el ciclo one-shot del 0037
 ```
 

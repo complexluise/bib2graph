@@ -67,7 +67,7 @@ ni en el modelo una-fila-por-paper. Una tabla relacional lateral es la forma nat
 
 ## Alcance — lo que este ADR NO decide (sub-fork del PO)
 
-**BUG-2 motiva esta tabla pero no se resuelve del todo acá.** La pregunta general —*¿el backend debe
+**BUG-2 motiva esta tabla pero no se resuelve del todo aquí.** La pregunta general —*¿el backend debe
 tolerar columnas extra arbitrarias del usuario en `corpus`, o el schema permanece cerrado?*— **toca el
 contrato del store y queda como decisión separada del PO.** Este ADR resuelve **el caso de los tags**
 (lateral, no columna), que es el caso real de la iterada. Si el PO quiere extensibilidad general del

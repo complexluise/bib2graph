@@ -135,7 +135,7 @@ versión original.
    - **`curation_status`**: la regla vigente, `_merge_curation_status` (gana la decisión humana más
      reciente por `decided_at`; desempate `accepted` > `rejected` > `candidate`). Es la misma regla
      que ya resuelve un mismo `id` entre carriles (D2.2) y una colisión `tt:` en v2→v3; una regla
-     distinta acá crearía dos políticas para el mismo hecho. La `provenance` se fusiona append-only,
+     distinta aquí crearía dos políticas para el mismo hecho. La `provenance` se fusiona append-only,
      así que **ningún evento de curación se pierde**: la decisión que no ganó sigue en el log.
    - Entre carriles no se fusiona nada (PK `(id, provider)`): el mismo `doi:` en dos carriles da dos
      registros, como cualquier otro `id`.

@@ -81,7 +81,7 @@ fija el schema declarativo.
 ## Decisión
 
 Se fija **la capa declarativa de la ecuación** y un **comando nuevo de rehidratación**, y se
-registran acá. El segundo camino de seed (BibTeX) y la convención `examples/` quedan
+registran aquí. El segundo camino de seed (BibTeX) y la convención `examples/` quedan
 encuadrados pero **diferidos / pendientes de 9b** (ver "Estado / fasing"):
 
 1. **`equation.yaml` = contrato declarativo cargable (9a ✅).** Un subcomando-modo
@@ -296,7 +296,7 @@ El `equation.yaml` del ejemplo es **autodescriptivo** (ecuación + corpus + READ
   `BibtexSource.load` existente al CLI de siembra es trabajo legítimo (cierra el drift "BibTeX
   declarado como `Source` secundaria pero no en el CLI"; el investigador con acceso institucional
   tras paywall tendría un camino de producto). El PO lo **difiere a un issue futuro propio**: no
-  se construye ni se planifica acá. **Reabrible** con su propio encuadre cuando se priorice.
+  se construye ni se planifica aquí. **Reabrible** con su propio encuadre cuando se priorice.
 - **`examples/bibtex/` — ejemplo del camino BibTeX.** Acompaña a `--from-bib`; también diferido.
 - **`min_year`/`max_year` como filtro real contra OpenAlex.** Los campos existen en `EquationSpec`
   pero no filtran (ver nota del schema). Trabajo futuro.
