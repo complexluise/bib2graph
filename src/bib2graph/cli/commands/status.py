@@ -17,6 +17,10 @@ lateral ``equations`` eran invisibles salvo inspeccionando la metadata del
 JSON, sección "Ecuaciones registradas" en modo humano) sin agregar un verbo
 nuevo (ADR 0037, poda a 10 verbos): es información de estado, no una acción.
 
+#437 / ADR 0066: bloque ``health`` (salud y cobertura del corpus: % con
+referencias/abstract/DOI, duplicados probables, % que aporta a cada red y
+desglose por idioma), calculado con SQL agregado sobre el carril.
+
 ADR 0029 (aditivo): el envelope incluye ``workspace`` con el workspace
 resuelto (root, source) para que el agente sepa de dónde salió la biblioteca.
 Mantiene ``schema="1"`` (campos nuevos son aditivos, no rompen agentes).
@@ -48,6 +52,7 @@ from bib2graph.cli._store import (
 from bib2graph.constants import DEFAULT_PROVIDER, Provider
 from bib2graph.cycle import CURATION_ACTIONS, available_transitions, next_best_action
 from bib2graph.networks.facade import predict_build_preview
+from bib2graph.service.reads import corpus_health
 from bib2graph.sources.registry import Capability, has
 
 # Función núcleo (testeable, sin Click)
@@ -93,7 +98,9 @@ def run_status(
         ``round``, ``counts_by_status``, ``total_papers``, ``next_best_action``,
         ``readiness``, ``build_preview``, ``equations`` (lista de dicts con
         ``equation_id``, ``raw_query``, ``engine``, ``created_at``; ``[]`` si el
-        store no tiene ecuaciones registradas, sin romper — hallazgo #2 QA 0.14.0).
+        store no tiene ecuaciones registradas, sin romper — hallazgo #2 QA 0.14.0)
+        y ``health`` (panel de salud y cobertura, ``service.reads.corpus_health``;
+        #437, ADR 0066).
 
     Raises:
         StoreError: Si el store está bloqueado.
@@ -221,7 +228,46 @@ def run_status(
         "readiness": readiness,
         "build_preview": build_prev,
         "equations": equations,
+        # #437 / ADR 0066: panel de salud y cobertura (SQL agregado, aditivo).
+        "health": corpus_health(store.backend),
     }
+
+
+#: Idiomas que muestra el resumen humano (el JSON los trae todos).
+_HEALTH_TOP_LANGUAGES = 5
+
+
+def _emit_health(health: dict[str, Any]) -> None:
+    """Resumen humano del bloque ``health`` (#437, ADR 0066)."""
+    emit_human(f"Salud del corpus (scope {health['scope']}, {health['total']} papers):")
+    emit_human(
+        f"  con referencias {health['with_references']['pct']}% · "
+        f"con abstract {health['with_abstract']['pct']}% · "
+        f"con DOI {health['with_doi']['pct']}%"
+    )
+    dup = health["probable_duplicates"]
+    emit_human(
+        f"  duplicados probables: {dup['papers']} papers en {dup['groups']} grupos"
+    )
+    nets = ", ".join(
+        f"{kind} {m['pct']}%" + (" de semillas" if m.get("base") == "seeds" else "")
+        for kind, m in health["networks"].items()
+    )
+    emit_human(f"  papers que aportan a cada red: {nets}")
+    langs = health["by_language"]
+    if langs:
+        shown = " · ".join(
+            f"{g['language'] or 'sin idioma'} {g['total']} "
+            f"(refs {g['with_references']['pct']}%, "
+            f"acoplamiento {g['in_bibliographic_coupling']['pct']}%)"
+            for g in langs[:_HEALTH_TOP_LANGUAGES]
+        )
+        more = (
+            f" · (+{len(langs) - _HEALTH_TOP_LANGUAGES} idiomas más)"
+            if len(langs) > _HEALTH_TOP_LANGUAGES
+            else ""
+        )
+        emit_human(f"  por idioma: {shown}{more}")
 
 
 # Comando Click
@@ -359,5 +405,6 @@ def status_cmd(
             raw_query = str(eq["raw_query"])
             recortado = raw_query if len(raw_query) <= 60 else raw_query[:57] + "..."
             emit_human(f"  {eq['equation_id']} · {recortado} · {eq['engine']}")
+        _emit_health(data["health"])
         for w in warnings:
             print(f"AVISO: {w}", file=sys.stderr)

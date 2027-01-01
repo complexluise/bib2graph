@@ -539,3 +539,14 @@ Hallazgos O1/O3 de la e2e de 0.16.0 (#385, #384). Diseño concreto propuesto por
 | 0058.1 | **Caché como tabla lateral `ref_doi_cache` por carril, sin subir `schema_version`** | Es derivada (perderla solo cuesta requests), como `paper_equivalences` (0055.4); una migración sería BREAKING sin datos que migrar | Alta: borrar la tabla no pierde información | Pendiente |
 | 0058.2 | **El caché guarda solo lo de filas incompletas** y se poda al completarse cada fila | Lo de filas completas ya está en `references_doi`; así el caché queda acotado al trabajo pendiente | Alta | Pendiente |
 | 0058.3 | **`chain` hace el merge sobre una copia en memoria** (#399): solo `persist_replace` escribe el carril | El merge sobre el corpus del store escribía en el `.duckdb` antes de dedup/refs→DOI; una corrida abortada dejaba el carril crecido y el reintento daba el ranking forward vacío | Alta | Pendiente |
+
+## 2026-12-31 — Panel de salud del corpus en `status` (ADR 0066)
+
+Hallazgos G2-18, G3-10 y G4-14 del inventario de investigaciones (#437). Diseño concreto propuesto por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0066.1 | **Bloque `health` en `status` sobre el scope `active`**, no en `validate` ni en un verbo nuevo | Es estado del corpus (ADR 0037) y `active` es lo que `build` proyecta por defecto; `validate` decide consistencia (exit 2), no cobertura | Alta: es aditivo | Pendiente |
+| 0066.2 | **"Entra a una red" = aporta ≥1 arista**, con los predicados de `build_preview`; co-citación con base = semillas | Es lo que deja a un paper aislado o no en el grafo, y no diverge de la predicción de vacío | Alta | Pendiente |
+| 0066.3 | **Duplicado probable = clave de título exacta (sin acentos, solo letras y dígitos) de ≥20 caracteres** | Encuentra las versiones con el mismo título a costo lineal en SQL; el largo mínimo evita "Introduction"/"Editorial" | Alta: cambiar la clave es cambiar una consulta | Pendiente |
+| 0066.4 | **Sin avisos por umbral**: el panel da números, no juicios | El nivel aceptable depende del campo y del análisis | Alta | Pendiente |
