@@ -602,9 +602,7 @@ def compare_rounds(
             )
 
         try:
-            table = pq.read_table(  # type: ignore[no-untyped-call]
-                parquet_path, schema=CORPUS_SCHEMA
-            )
+            table = pq.read_table(parquet_path, schema=CORPUS_SCHEMA)
         except Exception as exc:
             raise DataError(
                 f"No se pudo leer el parquet del snapshot '{snapshot_id}': {exc}."

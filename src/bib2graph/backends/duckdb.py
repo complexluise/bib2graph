@@ -32,7 +32,7 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import duckdb
 import pyarrow as pa
@@ -820,8 +820,8 @@ class DuckDBBackend:
         ).to_arrow_table()
         if len(tt_rows) == 0:
             return
-        old_ids = tt_rows.column("id").to_pylist()
-        providers = tt_rows.column("provider").to_pylist()
+        old_ids = cast("list[str]", tt_rows.column("id").to_pylist())
+        providers = cast("list[str]", tt_rows.column("provider").to_pylist())
         titles = tt_rows.column("title").to_pylist()
         years = tt_rows.column("year").to_pylist()
         new_ids = [
@@ -937,8 +937,8 @@ class DuckDBBackend:
         rows = self._con.execute(
             "SELECT id, provider, doi, source_id, title, year FROM corpus"
         ).to_arrow_table()
-        old_ids = rows.column("id").to_pylist()
-        providers = rows.column("provider").to_pylist()
+        old_ids = cast("list[str]", rows.column("id").to_pylist())
+        providers = cast("list[str]", rows.column("provider").to_pylist())
         old_dois = rows.column("doi").to_pylist()
         source_ids = rows.column("source_id").to_pylist()
         titles = rows.column("title").to_pylist()
@@ -1021,7 +1021,7 @@ class DuckDBBackend:
             human: dict[str, list[str]] = {}
             count: dict[str, int] = {}
             for nid, status, prov in zip(
-                candidates.column("nid").to_pylist(),
+                cast("list[str]", candidates.column("nid").to_pylist()),
                 candidates.column("curation_status").to_pylist(),
                 candidates.column("provenance").to_pylist(),
                 strict=True,
@@ -1283,7 +1283,7 @@ class DuckDBBackend:
             finally:
                 self._con.unregister("_equiv_new")
         pairs = zip(
-            result.column("id").to_pylist(),
+            cast("list[str]", result.column("id").to_pylist()),
             result.column("class_id").to_pylist(),
             strict=True,
         )
