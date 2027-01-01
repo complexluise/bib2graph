@@ -427,7 +427,7 @@ def run_chain(
         # mismo --budget del forrajeo; sin --budget solo se cuentan.
         refs_budget = call_budget
         used_before_refs = refs_budget.used
-        # #396 (ADR 0057): mapeo parcial ref→DOI de corridas anteriores; la
+        # #396 (ADR 0058): mapeo parcial ref→DOI de corridas anteriores; la
         # pasada lo lee y lo deja con lo de las filas que siguen incompletas.
         ref_doi_cache = store.backend.load_ref_doi_cache()
         ref_doi_cache_before = dict(ref_doi_cache)

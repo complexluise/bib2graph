@@ -66,7 +66,7 @@ def enrich_corpus(
             capacidad faltante.  ``None`` = no se recolectan (igual se omite).
         call_budget: Contador/tope de requests de la pasada ``refs_doi``
             (un request por lote de 100 ids).  ``None`` = sin tope ni conteo.
-        ref_doi_cache: Caché del mapeo parcial ref→DOI (ADR 0057), de entrada
+        ref_doi_cache: Caché del mapeo parcial ref→DOI (ADR 0058), de entrada
             y salida: la pasada ``refs_doi`` lo lee y lo deja, en el lugar,
             con lo de las filas aún incompletas.  El llamador lo persiste.
             ``None`` = sin caché.

@@ -32,7 +32,7 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import duckdb
 import pyarrow as pa
@@ -173,7 +173,7 @@ CREATE TABLE IF NOT EXISTS paper_equivalences (
 )
 """
 
-# ADR 0057 (#396): caché por carril del mapeo ref→DOI de las filas que la pasada
+# ADR 0058 (#396): caché por carril del mapeo ref→DOI de las filas que la pasada
 # refs→DOI aún no completó (``doi`` NULL = intentada, sin DOI).  Lateral y
 # derivable: no viaja en el snapshot ni entra en el ``corpus_hash``; perderla solo
 # cuesta volver a pedir esas refs.  Sin bump de ``schema_version`` (como 0055).
@@ -835,8 +835,8 @@ class DuckDBBackend:
         ).to_arrow_table()
         if len(tt_rows) == 0:
             return
-        old_ids = tt_rows.column("id").to_pylist()
-        providers = tt_rows.column("provider").to_pylist()
+        old_ids = cast("list[str]", tt_rows.column("id").to_pylist())
+        providers = cast("list[str]", tt_rows.column("provider").to_pylist())
         titles = tt_rows.column("title").to_pylist()
         years = tt_rows.column("year").to_pylist()
         new_ids = [
@@ -952,8 +952,8 @@ class DuckDBBackend:
         rows = self._con.execute(
             "SELECT id, provider, doi, source_id, title, year FROM corpus"
         ).to_arrow_table()
-        old_ids = rows.column("id").to_pylist()
-        providers = rows.column("provider").to_pylist()
+        old_ids = cast("list[str]", rows.column("id").to_pylist())
+        providers = cast("list[str]", rows.column("provider").to_pylist())
         old_dois = rows.column("doi").to_pylist()
         source_ids = rows.column("source_id").to_pylist()
         titles = rows.column("title").to_pylist()
@@ -1036,7 +1036,7 @@ class DuckDBBackend:
             human: dict[str, list[str]] = {}
             count: dict[str, int] = {}
             for nid, status, prov in zip(
-                candidates.column("nid").to_pylist(),
+                cast("list[str]", candidates.column("nid").to_pylist()),
                 candidates.column("curation_status").to_pylist(),
                 candidates.column("provenance").to_pylist(),
                 strict=True,
@@ -1298,7 +1298,7 @@ class DuckDBBackend:
             finally:
                 self._con.unregister("_equiv_new")
         pairs = zip(
-            result.column("id").to_pylist(),
+            cast("list[str]", result.column("id").to_pylist()),
             result.column("class_id").to_pylist(),
             strict=True,
         )
@@ -1742,7 +1742,7 @@ class DuckDBBackend:
         return len(new_ids)
 
     def load_ref_doi_cache(self) -> dict[str, str | None]:
-        """Mapeo parcial ref→DOI del carril (ADR 0057, #396).
+        """Mapeo parcial ref→DOI del carril (ADR 0058, #396).
 
         Returns:
             ``{ref_id: doi}``; ``None`` = intentada, sin DOI en el proveedor.
@@ -1757,7 +1757,7 @@ class DuckDBBackend:
         }
 
     def replace_ref_doi_cache(self, mapping: dict[str, str | None]) -> None:
-        """Reemplaza el caché ref→DOI del carril por ``mapping`` (ADR 0057, #396).
+        """Reemplaza el caché ref→DOI del carril por ``mapping`` (ADR 0058, #396).
 
         Borra solo el carril y reinserta en una transacción: el caché queda
         exactamente igual a ``mapping`` (vacío si ``mapping`` lo está).

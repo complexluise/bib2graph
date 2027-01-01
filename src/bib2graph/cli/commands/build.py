@@ -574,6 +574,20 @@ def run_build(
                     f"Dependencia faltante para detectar comunidades: {exc}. "
                     "Instalá python-louvain: uv add python-louvain."
                 ) from exc
+            # #392: con cited_by_id parcial, ``Networks.quick`` construye la
+            # co-citación aunque salga vacía.  Se trata igual que sin ningún
+            # cited_by_id: no se escribe ni cuenta en ``networks_built`` (el
+            # bloque N5 de abajo la lista en ``empty_networks``).
+            artifacts = [
+                a
+                for a in artifacts
+                if not (
+                    str(a.spec.kind) == str(NetworkKind.COCITATION)
+                    and (
+                        a.graph.number_of_nodes() == 0 or a.graph.number_of_edges() == 0
+                    )
+                )
+            ]
 
         networks_info = _write_artifacts(artifacts, corpus, artifacts_dir)
 
@@ -647,6 +661,18 @@ def run_build(
                     "fix_command": coc_fix,
                 }
             )
+            # #392: la cocitación vacía siempre avisa (un solo warning), haya
+            # cited_by_id parcial o ninguno.  Se omite si otro aviso ya la
+            # cubre: el hint de #287, la pasada cited_by fallida o un
+            # proveedor sin citas.
+            if (
+                cocitation_hint is None
+                and not enrich_metrics.get("cited_by_failed")
+                and has(provider, Capability.FORWARD)
+            ):
+                build_warnings.append(
+                    f"Red de cocitación vacía ({coc_reason}): " + COCITATION_HINT
+                )
 
         # ADR 0029 — sellar con corpus_hash del corpus FILTRADO (no del vivo completo).
         # D1: en AMBOS modos (quick y spec) transicionar + sellar (ADR 0038).

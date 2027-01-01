@@ -1,11 +1,11 @@
-# 0057 — Caché del mapeo parcial ref→DOI en una tabla lateral del store
+# 0058 — Caché del mapeo parcial ref→DOI en una tabla lateral del store
 
 - **Estado:** Propuesta
 - **Fecha:** 2026-12-31
 - **Decidido por:** el **PO** pidió en [#396](https://github.com/complexluise/bib2graph/issues/396)
   persistir el mapeo parcial ref→DOI ("tabla o caché, cambio de esquema"). La forma (tabla lateral
   derivada, sin subir `schema_version`, poda a filas incompletas) es **síntesis de la IA**; va en
-  `registro-ia.md` (0057.x) para que el PO la valide.
+  `registro-ia.md` (0058.x) para que el PO la valide.
 - **Milestone:** 0.17.0 (tanda «Rendimiento honesto»). Aditivo: envelope `schema="1"`, exit codes y
   FSM intactos.
 - **Enmienda a:** [0038](0038-destino-verbos-huerfanos-0037.md) (enmienda N2 y nota F1: la pasada

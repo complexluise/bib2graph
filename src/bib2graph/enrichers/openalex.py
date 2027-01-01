@@ -82,7 +82,7 @@ class OpenAlexEnricher:
                 refs→DOI cuenta UNA llamada por lote de ``_REFS_DOI_BATCH`` ids
                 y para limpio (resultado parcial, reanudable) al agotarse.
                 ``None`` = sin tope ni conteo.
-            ref_doi_cache: Caché del mapeo parcial ref→DOI (ADR 0057, #396),
+            ref_doi_cache: Caché del mapeo parcial ref→DOI (ADR 0058, #396),
                 de entrada **y** salida.  La pasada refs→DOI lo usa como
                 mapeo ya conocido y, al terminar, lo reemplaza **en el lugar**
                 por el mapeo de las refs de filas que siguen incompletas (las
@@ -176,7 +176,7 @@ class OpenAlexEnricher:
                 for rid, doi in zip(refs, dois, strict=True):
                     if doi or rid not in known:
                         known[rid] = doi
-        # #396 (ADR 0057): el mapeo de filas que una corrida anterior no
+        # #396 (ADR 0058): el mapeo de filas que una corrida anterior no
         # completó (p. ej. más refs que las cubribles por --budget) vive en el
         # caché; se suma como ya conocido para no volver a pedirlo.
         cache = self._ref_doi_cache

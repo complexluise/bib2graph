@@ -26,7 +26,7 @@ import json
 import warnings
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import click
 
@@ -55,6 +55,17 @@ from bib2graph.cli._store import (
 )
 from bib2graph.constants import DEFAULT_PROVIDER, Provider
 from bib2graph.sources.registry import Capability, has, make_source, require
+
+# #266: comando exacto por instalador (el ``uv sync --extra`` solo sirve en un
+# checkout del repo; un agente que instaló el CLI necesita la forma de su instalador).
+_MSG_BIBTEX_EXTRA = (
+    "bibtexparser no está instalado: --from-bib necesita el extra [bibtex]. "
+    "Instalalo con el mismo instalador que usaste para bib2graph: "
+    'uv tool install "bib2graph[bibtex]" (CLI instalado con uv tool) · '
+    'uv add "bib2graph[bibtex]" (proyecto uv) · '
+    'pip install "bib2graph[bibtex]" (pip, en el mismo entorno de b2g). '
+    "Luego re-corré el mismo comando."
+)
 
 
 def _net_new(total_before: int, total_after: int, fetched: int) -> int:
@@ -92,6 +103,52 @@ def _count_untitled(corpus: Any) -> int:
     from bib2graph.constants import Col
 
     return sum(1 for t in corpus.to_arrow().column(Col.TITLE).to_pylist() if not t)
+
+
+def _bib_network_warnings(
+    data: dict[str, Any], bib_path: str, *, resolved: bool
+) -> list[str]:
+    """Avisos de ``--from-bib`` sobre la red a OpenAlex (#266).
+
+    - Sin ``--resolve``: el corpus queda como metadata local (sin ``source_id``),
+      así que ``chain`` trae 0 y ``build`` da redes vacías hasta resolver. Se
+      avisa desde el inicio, no recién en ``build``.
+    - Con ``--resolve`` y 0 papers con DOI: explica la causa del 0 (el ``.bib``
+      no trae campo ``doi``) y el siguiente paso.
+    - Con ``--resolve``, DOIs pendientes y 0 resueltos: OpenAlex no reconoció
+      ninguno.
+    """
+    if not resolved:
+        if int(data.get("papers_fetched", 0)) == 0:
+            return []
+        return [
+            "Sembrado desde .bib sin --resolve: estos papers son solo metadata local "
+            "(sin source_id de OpenAlex, sin referencias ni autores enlazados), así que "
+            "`b2g chain` traerá 0 candidatos y `b2g build` dará redes vacías. "
+            "Siguiente paso (requiere red a api.openalex.org y campo `doi` en el .bib): "
+            f"`b2g seed --from-bib {bib_path} --resolve --email <tu@email>` "
+            "(idempotente: solo resuelve lo pendiente)."
+        ]
+    r = data.get("resolve")
+    if not isinstance(r, dict):
+        return []
+    total_with_doi = int(r.get("total_with_doi", 0))
+    if total_with_doi == 0:
+        return [
+            "0 papers con DOI en el corpus: el .bib no trae el campo `doi`, así que no "
+            "hay nada que resolver contra OpenAlex (chain y build seguirán vacíos). "
+            "Agregá `doi = {10.xxxx/...}` a las entradas y re-corré "
+            f"`b2g seed --from-bib {bib_path} --resolve`, o sembrá desde OpenAlex con "
+            "`b2g seed --equation '<ecuación>'`."
+        ]
+    pending = total_with_doi - int(r.get("already_resolved", 0))
+    if pending > 0 and int(r.get("resolved", 0)) == 0:
+        return [
+            f"OpenAlex no reconoció ninguno de los {pending} DOI(s) pendientes: "
+            "revisá que estén bien escritos (p. ej. `10.1234/abcd`, sin URL rota) o "
+            "sembrá desde OpenAlex con `b2g seed --equation '<ecuación>'`."
+        ]
+    return []
 
 
 def _seed_warnings(data: dict[str, Any]) -> list[str]:
@@ -402,11 +459,7 @@ def run_seed_from_bib(
                 and "no tener título" not in str(w.message)  # ya va en skipped_entries
             ]
         except ImportError as exc:
-            raise DependencyError(
-                f"bibtexparser no está instalado: {exc}. "
-                "Instalá el extra: uv sync --extra bibtex "
-                '(o pip install "bib2graph[bibtex]").'
-            ) from exc
+            raise DependencyError(_MSG_BIBTEX_EXTRA) from exc
         except ValueError as exc:
             raise DataError(str(exc)) from exc
 
@@ -419,7 +472,7 @@ def run_seed_from_bib(
         papers_fetched = len(corpus)
         papers_added, papers_existing, papers_dup = _split_counts(
             existing_ids,
-            corpus.to_arrow().column("id").to_pylist(),
+            cast("list[str]", corpus.to_arrow().column("id").to_pylist()),
             total_before,
             total_papers,
         )
@@ -597,7 +650,9 @@ def _preview_provider(ctx: click.Context, flag: str | None) -> tuple[Provider, A
     type=click.Path(),
     help=(
         "Ruta a un archivo BibTeX (.bib) para sembrar sin red "
-        "(mutuamente excluyente con --equation y --spec)."
+        "(mutuamente excluyente con --equation y --spec; requiere el extra "
+        "[bibtex]). Sin --resolve el corpus es solo metadata: chain y build "
+        "quedan vacíos hasta resolver los DOIs contra OpenAlex."
     ),
 )
 @click.option(
@@ -698,6 +753,13 @@ def seed_cmd(
       --equation '<texto>'    siembra desde OpenAlex con la ecuación dada.
       --spec equation.yaml    siembra desde OpenAlex con parámetros del YAML.
       --from-bib archivo.bib  siembra desde un archivo BibTeX local (sin red).
+
+    \b
+    --from-bib sin --resolve NO toca la red, pero deja un corpus de solo
+    metadata (sin source_id de OpenAlex): chain trae 0 candidatos y build da
+    redes vacías. Para forrajear y graficar, resolvé los DOIs (requiere red a
+    api.openalex.org y campo doi en el .bib):
+      b2g seed --from-bib semillas.bib --resolve --email <tu@email>
 
     \b
     Para cargar un corpus curado desde un parquet sin red, usá b2g snapshot restore.
@@ -842,13 +904,14 @@ def seed_cmd(
         )
         data["workspace"] = workspace_echo(ws)
         data["provider"] = provider_echo(provider, origin)
+        bib_warnings = _bib_network_warnings(data, bib_path, resolved=do_resolve)
         if json_mode(json_output):
             envelope = build_envelope(
                 command="seed",
                 ok=True,
                 data=data,
                 exit_code=0,
-                warnings=(_seed_warnings(data) + ws_warnings) or None,
+                warnings=(_seed_warnings(data) + bib_warnings + ws_warnings) or None,
             )
             emit(envelope)
         else:
@@ -860,6 +923,8 @@ def seed_cmd(
                     f"Resolución DOI→source_id: "
                     f"{r['resolved']} resueltos de {r['total_with_doi']} con DOI."
                 )
+            for w in bib_warnings:
+                emit_human(f"Advertencia: {w}")
         return
 
     if spec_path is not None:

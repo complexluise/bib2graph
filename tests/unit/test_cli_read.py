@@ -335,6 +335,53 @@ def test_corpus_stats_group_by_is_seed(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_corpus_stats_group_by_language(tmp_path: Path) -> None:
+    """#385: corpus_stats agrupa por idioma; sin idioma cae en key=None."""
+    from bib2graph.service.reads import corpus_stats
+
+    ws = _init_workspace(tmp_path)
+    rows = [_row(id="P1"), _row(id="P2"), _row(id="P3"), _row(id="P4")]
+    rows[1]["language"] = "es"
+    rows[2]["language"] = "es"
+    rows[3]["language"] = None
+    _seed_store(ws, rows)
+
+    result = corpus_stats(ws, group_by="language")
+
+    assert result["group_by"] == "language"
+    assert result["total"] == 4
+    counts = {g["key"]: g["count"] for g in result["groups"]}
+    assert counts == {"en": 1, "es": 2, None: 1}
+
+
+@pytest.mark.unit
+def test_corpus_stats_group_by_provider_cuenta_todos_los_carriles(
+    tmp_path: Path,
+) -> None:
+    """#385: group_by provider audita los carriles del store, no solo el activo."""
+    from bib2graph.corpus import Corpus
+    from bib2graph.service.reads import corpus_stats
+    from bib2graph.stores.duckdb import DuckDBStore
+
+    ws = _init_workspace(tmp_path)
+    _seed_store(ws, [_row(id="P1"), _row(id="P2")])
+    s2_row = _row(id="S1")
+    s2_row["provider"] = "s2"
+    s2_store = DuckDBStore(ws.library_path, provider="s2")
+    s2_store.persist(
+        Corpus.from_arrow(pa.Table.from_pylist([s2_row], schema=CORPUS_SCHEMA))
+    )
+    s2_store.close()
+
+    result = corpus_stats(ws, group_by="provider")
+
+    assert result["group_by"] == "provider"
+    assert result["total"] == 3
+    counts = {g["key"]: g["count"] for g in result["groups"]}
+    assert counts == {"openalex": 2, "s2": 1}
+
+
+@pytest.mark.unit
 def test_corpus_stats_group_by_invalido_lanza_dataerror(tmp_path: Path) -> None:
     """corpus_stats con group_by inválido lanza DataError."""
     from bib2graph.service.errors import DataError
@@ -795,6 +842,38 @@ def test_cli_read_stats_group_by_is_seed(tmp_path: Path) -> None:
     assert data["ok"] is True
     assert data["data"]["group_by"] == "is_seed"
     assert data["data"]["total"] == 2
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("dimension", "key"), [("language", "en"), ("provider", "openalex")]
+)
+def test_cli_read_stats_group_by_language_y_provider(
+    tmp_path: Path, dimension: str, key: str
+) -> None:
+    """#385: read stats --group-by language|provider es un valor válido del CLI."""
+    ws = _init_workspace(tmp_path)
+    _seed_store(ws, [_row(id="P1"), _row(id="P2")])
+
+    runner = CliRunner()
+    result = runner.invoke(
+        b2g,
+        [
+            "--workspace",
+            str(ws.root),
+            "read",
+            "stats",
+            "--group-by",
+            dimension,
+            "--json",
+        ],
+        catch_exceptions=False,
+    )
+    data = _assert_one_json_line(result.stdout)
+
+    assert data["ok"] is True
+    assert data["data"]["group_by"] == dimension
+    assert data["data"]["groups"] == [{"key": key, "count": 2}]
 
 
 # ---------------------------------------------------------------------------

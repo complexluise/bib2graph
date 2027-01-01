@@ -327,7 +327,7 @@ canónicas de los verbos retirados.
 
 > **Enmienda append-only (2026-12-31) — caché del mapeo parcial y merge en memoria (#396, #399).**
 > La limitación F1 se cierra con la tabla lateral `ref_doi_cache` (ADR
-> [0057](0057-cache-mapeo-parcial-refs-doi.md)). Además, `chain` ya no mergea sobre el corpus cargado
+> [0058](0058-cache-mapeo-parcial-refs-doi.md)). Además, `chain` ya no mergea sobre el corpus cargado
 > del store (que escribía en el `.duckdb` antes de la pasada, N1): el merge corre sobre una copia en
 > memoria y solo `persist_replace` escribe el carril, así que una corrida abortada por cualquier causa
 > no deja filas en disco (#399).

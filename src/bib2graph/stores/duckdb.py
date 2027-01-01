@@ -133,7 +133,7 @@ class DuckDBStore:
             )
 
         table = corpus.to_arrow()
-        mask = pc.is_valid(table.column(Col.SOURCE_ID))  # type: ignore[attr-defined]
+        mask = pc.is_valid(table.column(Col.SOURCE_ID))
         valid = table.filter(mask)
         n = len(valid)
         ext = pa.table(

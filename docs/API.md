@@ -134,10 +134,17 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
   = papers **nuevos netos** en el carril (antes informaba lo traído); `papers_fetched` = lo que trajo el
   proveedor; `papers_existing` = traídos cuyo id ya estaba en el carril antes de sembrar; `papers_duplicated_in_batch` (aditivo) = traídos colapsados por dedup dentro del mismo lote; invariante `papers_fetched == papers_added + papers_existing + papers_duplicated_in_batch`; `skipped_entries` (solo `--from-bib`, aditivo) = entradas `.bib` descartadas por no tener título (no cuentan en `papers_fetched`; van a `data.warnings`/envelope `warnings`, sin `UserWarning` crudo por stderr); `untitled` = registros ingestados con título
   vacío (además, `warning`). Falta `bibtexparser`
-  (`[bibtex]`) → `DependencyError` exit 3; archivo inexistente / `.bib` mal formado → `DataError` exit 2.
+  (`[bibtex]`) → `DependencyError` exit 3 (el mensaje da el comando exacto por instalador: `uv tool
+  install`, `uv add` o `pip install` de `"bib2graph[bibtex]"`, #266); archivo inexistente / `.bib` mal
+  formado → `DataError` exit 2. **Sin `--resolve`** (y con ≥1 paper traído) emite un `warning` desde
+  el inicio: el corpus queda de solo metadata (sin `source_id`), así que `chain` trae 0 y `build` da
+  redes vacías hasta resolver los DOIs (#266).
   - **`--resolve`** (solo con `--from-bib`): tras cargar, encadena la resolución DOI→`source_id`
     (`service/resolve.py::resolve_dois`) reusando el store abierto; suma `data["resolve"]`.
     **`--email`** se permite con `--from-bib` solo junto a `--resolve` (se propaga al polite pool).
+    Si `resolve.total_with_doi == 0` (el `.bib` no trae `doi`) o si ningún DOI pendiente se resolvió,
+    emite un `warning` con la causa y el siguiente paso (#266). Los `warnings` son aditivos: la forma
+    de `data` no cambia.
 
 Flags OpenAlex (**solo con `--equation`/`--spec`**): **`--max-results INT`** (default del source 200;
 muestras chicas); **`--exclude TEXT`** (repetible) = negaciones quirúrgicas inyectadas **dentro** de la
@@ -240,7 +247,7 @@ loop_state, round, enrichment, budget_used, budget_stopped, workspace, provider}
     **`data["budget_used"]`** (llamadas realizadas). `budget_used` **incluye** las requests de la pasada
     refs→DOI posterior (un request por lote de 100 referencias aún sin resolver; ADR 0038 enmienda N1/N2):
     comparten el mismo tope y, si se agota, la pasada para limpia (`enrichment.refs_pending > 0`,
-    `budget_stopped=true`). La pasada es **incremental** y arma los lotes recorriendo las filas en orden de `id` (cada corrida cortada persiste las filas completas, y lo ya resuelto de una fila incompleta queda en la tabla lateral `ref_doi_cache`, ADR 0057, así que corridas sucesivas siempre avanzan): solo pide las refs que no estén en `references_doi` ni en el caché
+    `budget_stopped=true`). La pasada es **incremental** y arma los lotes recorriendo las filas en orden de `id` (cada corrida cortada persiste las filas completas, y lo ya resuelto de una fila incompleta queda en la tabla lateral `ref_doi_cache`, ADR 0058, así que corridas sucesivas siempre avanzan): solo pide las refs que no estén en `references_doi` ni en el caché
     (`enrichment.refs_requested`/`refs_reused`/`refs_requests`; `refs_reused` incluye lo del caché). Si falla por red, `chain` degrada: persiste
     lo forrajeado, `loop_state=FORAGED`, exit 0, `enrichment={"refs_doi_failed": true}` + `warnings`.
     Sin `--budget`: sin tope (`budget_used` = requests realizadas de forrajeo + refs→DOI, `budget_stopped=false`). Ver `CallBudget` en §5. **Solo `openalex`:**
@@ -423,9 +430,10 @@ accionable (no error). `--scope` es propio de `export` — es distinto del `buil
 workspace}` **más una clave según la familia** — **`rows_exported`** (nº de filas del corpus)
 para `arrow`/`bibtex`, **`networks_exported`** (nº de redes) para `graphml`/`csv`. **Son claves
 distintas, NO unificadas:** el consumidor sabe por cuál mira qué familia exportó. **Para `--format
-arrow` se suman 7 campos aditivos del bloque de red (ADR 0052 D5)** — `network_type`,
+arrow` se suman 8 campos aditivos del bloque de red (ADR 0052 D5 + ADR 0057)** — `network_type`,
 `network_nodes`, `network_edges`, `network_communities`, `network_modularity`, `network_type_algo`,
-`network_resolution` — todos `null`/`0` cuando no hay red embebida (modo degradado o kind no-paper);
+`network_resolution` — más `network_corpus_scope` (ADR 0057) — todos `null`/`0` cuando no hay red
+embebida (modo degradado o kind no-paper);
 ver §1.8. Los avisos (p. ej. `--scope` ignorado con `graphml`/`csv`, `equation_hash` omitido, modo
 degradado, kind no-paper) van en el **`warnings` top-level del envelope, NO en `data`** (canal único,
 §Envelope). `--out-dir` override (default `ws.exports_dir`).
@@ -477,9 +485,10 @@ autor/institución/keyword devuelven `[]` y omiten el archivo, por diseño). **D
 `build` reusa `predict_build_preview` (la **misma** fuente que `status`, no-divergencia por-corpus) y lo
 emite en `data["empty_networks"]` (lista de `{kind, reason, fix_command}`, separada de `data["warnings"]`
 corpus-level). **Contrato único de co-citación vacía (N5):** si la co-citación saldría vacía figura
-**siempre** en `empty_networks` con su `reason` y `fix_command` (`b2g chain --direction forward`), tanto
-cuando se construye el artefacto vacío (`cited_by_id` parcial) como cuando `Networks.quick` la **omite**
-(ningún `cited_by_id`; `networks_built` cuenta solo las redes construidas). **Capacidades en el diagnóstico (ADR 0053 Corte 5):**
+**siempre** en `empty_networks` con su `reason` y `fix_command` (`b2g chain --direction forward`) y
+lleva **un** `warning`, haya `cited_by_id` parcial o ninguno. En modo quick la co-citación vacía **no se
+escribe** en `networks/cocitation/` ni cuenta en `networks_built` (#392); con `--spec` se escribe
+porque se pidió explícitamente. **Capacidades en el diagnóstico (ADR 0053 Corte 5):**
 `predict_build_preview(corpus, *, can_resolve=True, has_citations=True)` recibe del proveedor activo
 `can_resolve = has(resolve_doi)` y `has_citations = has(forward) or has(backward)`. Con
 `can_resolve=False` no sugiere `b2g seed --resolve`, y con `has_citations=False` no sugiere arreglos
@@ -531,8 +540,11 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
 - **`read list`** — filtros AND combinables: `--query TEXT` (substring case-insensitive sobre el
   **título**), `--status {candidate,accepted,rejected}`, `--seeds`/`--candidates` (por `is_seed`),
   `--year INT`. `data = {papers: [{id, title, year, curation_status, is_seed}], count}`.
-- **`read stats --group-by {status,year,is_seed}`** (default `status`): conteos agrupados. `data =
-  {group_by, total, groups: [{key, count}]}`. `--group-by` inválido → exit 1 (UsageError de `Choice`).
+- **`read stats --group-by {status,year,is_seed,language,provider}`** (default `status`): conteos
+  agrupados. `data = {group_by, total, groups: [{key, count}]}`. `language`: `key = null` = papers sin
+  idioma. `provider` cuenta **todos los carriles** del store (audita carriles; ignora `--source`) y su
+  `total` es el del store entero (ADR [0057](decisiones/0057-scope-del-build-en-arrow-y-stats-por-idioma-proveedor.md)).
+  `--group-by` inválido → exit 1 (UsageError de `Choice`).
 - **`read show --id <ID>`**: delega en `get_paper` (resuelve **id | doi | source_id**, prioridad
   id>doi>source_id, ADR 0036, vía el helper compartido `service/_identity.py::resolve_idents` —**misma**
   resolución que `curate accept`/`reject`, ADR 0049). El DOI de entrada pasa por `normalize_doi` antes
@@ -574,7 +586,8 @@ scope **`--user`** (default) o **`--project`**:
 La transformación del contenido es **identidad** (mismo `SKILL.md` para todo provider; OpenCode ya lee
 `.claude/skills/` de todos modos — ADR 0046, fase 1). **Idempotente**; si el destino existe y difiere,
 falla accionable y **`--force`** pisa. **Funciona SIN workspace** y emite `--json` `schema="1"` **sin
-transición de FSM**. La skill es markdown sin dependencias Python (la IA está en el Claude Code / OpenCode
+transición de FSM**. La skill es **solo markdown** (sin código ejecutable, scripts ni hooks; `skill
+--help` lo declara para que un agente no tenga que auditarla a ciegas, #266) sin dependencias Python (la IA está en el Claude Code / OpenCode
 del usuario, no en el producto; ADR 0022). `data = {install_path, scope, provider, installed,
 already_present, skill_md, reference_dir, how_to}`.
 
@@ -1031,8 +1044,9 @@ def list_papers(ws: Workspace, *, query=None, status=None, is_seed=None, year=No
     query = substring case-insensitive sobre el título; status = curation_status exacto;
     is_seed True/False; year exacto. Raises StoreError. (Detrás de `read list`.)"""
 
-def corpus_stats(ws: Workspace, *, group_by="status") -> dict[str, Any]:
-    """Conteos agrupados por status (default) | year | is_seed. Devuelve:
+def corpus_stats(ws: Workspace, *, group_by="status", provider=None) -> dict[str, Any]:
+    """Conteos agrupados por status (default) | year | is_seed | language | provider
+    (este último sobre todos los carriles, ADR 0057). Devuelve:
     {group_by, total, groups: [{key, count}]}. Raises DataError si group_by inválido;
     StoreError si el store falla. (Detrás de `read stats`.)"""
 
@@ -1731,7 +1745,7 @@ consumidor joinea con `papers.id` por igualdad exacta de string. **No** se expor
 consumidor programático). Esta es la **decisión más contraintuitiva** del ADR 0052 pero la única que
 mantiene la coherencia con la identidad DOI-ancla del corpus (ADR [0036](decisiones/0036-identidad-source-id-agnostica-doi-ancla.md)).
 
-#### 4 claves nuevas en la metadata del schema Arrow (aditivas sobre §1.6)
+#### 5 claves nuevas en la metadata del schema Arrow (aditivas sobre §1.6)
 
 `arrow_with_network` extiende la metadata con (solo si hay `NetworkArtifact`):
 
@@ -1741,6 +1755,7 @@ mantiene la coherencia con la identidad DOI-ancla del corpus (ADR [0036](decisio
 | `network_type_algo` | `"louvain"` \| `"label_prop"` \| `"greedy_modularity"` | Solo presente si `network_type` está presente. Refleja el `clustering` del `NetworkSpec` del `b2g build` que produjo la red. |
 | `network_resolution` | float como string | Solo presente si `network_type` está presente. Refleja la `resolution` del `NetworkSpec`. |
 | `network_scope` | `"full"` \| `"seeds_only"` | Solo presente si `network_type` está presente. Refleja el `scope` del `NetworkSpec`. |
+| `network_corpus_scope` | `"active"` \| `"all"` \| `"accepted"` \| `"seeds"` | Solo presente si `network_type` está presente. Scope del **corpus** con que `b2g build` armó la red (sello `networks/.scope`, vocab CLI; cache sin sello → `"all"`). Explica los `community_id = -1` de los papers que el export incluye y el build no (p. ej. rechazados con `build` default y `export --scope all`). ADR [0057](decisiones/0057-scope-del-build-en-arrow-y-stats-por-idioma-proveedor.md). |
 
 Conviven con `equation_hash` / `equation_hash_algo` / `equation_expression` / `equation_id` de §1.6.
 La metadata es **inmutable** una vez escrita; el consumidor la lee y, si `network_type` está ausente,
@@ -1789,7 +1804,7 @@ presencia/ausencia de las columnas de red (es la disciplina que el constraint "r
 
 #### Envelope `--json` aditivo para `export --format arrow` (ADR 0052 D5)
 
-`schema="1"` intacto. Se agregan al dict `data` los siguientes 7 campos **siempre** presentes en
+`schema="1"` intacto. Se agregan al dict `data` los siguientes 8 campos **siempre** presentes en
 `--format arrow` (los otros formatos de `export` no los llevan), todos `null`/`0` cuando no hay red
 embebida:
 
@@ -1802,6 +1817,7 @@ embebida:
 | `network_modularity` | `float` \| `null` | Modularidad de Newman de la partición (`nx.community.modularity`). `null` en modo degradado. |
 | `network_type_algo` | `string` \| `null` | `"louvain"` \| `"label_prop"` \| `"greedy_modularity"`. `null` en modo degradado. |
 | `network_resolution` | `float` \| `null` | Resolución del `NetworkSpec`. `null` en modo degradado. |
+| `network_corpus_scope` | `string` \| `null` | Igual a la metadata `network_corpus_scope` (ADR 0057). `null` en modo degradado. |
 
 Son **informativos** (el consumidor puede sacarlos del Arrow leyendo la metadata y las columnas, pero
 tenerlos en el envelope le evita parsear el schema). El bloque `maturity` existente se mantiene intacto
@@ -2099,7 +2115,7 @@ que sale de ella (`load()`, `to_arrow()`, `query`) es de ese carril
   `manifest.equations` y la regla "1 ecuación → `equation_hash`" (§1.6) son por carril.
   `external_ids` es por `engine` (= carril, §4.1). **`loop_state_log` queda por workspace** (la FSM es
   de la investigación, no del carril; ADR 0053 R6).
-- **`ref_doi_cache(provider, ref_id, doi)`** (ADR [0057](decisiones/0057-cache-mapeo-parcial-refs-doi.md)):
+- **`ref_doi_cache(provider, ref_id, doi)`** (ADR [0058](decisiones/0058-cache-mapeo-parcial-refs-doi.md)):
   caché por carril del mapeo ref→DOI de las filas que la pasada refs→DOI de `chain` aún no completó
   (`doi` nulo = intentada, sin DOI). Derivada: se poda a filas incompletas, no viaja en el snapshot, no
   entra en el `corpus_hash` y no sube `schema_version`. `DuckDBBackend.load_ref_doi_cache()` /

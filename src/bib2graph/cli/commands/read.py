@@ -180,9 +180,12 @@ def list_cmd(
     "--group-by",
     "group_by",
     default="status",
-    type=click.Choice(["status", "year", "is_seed"]),
+    type=click.Choice(["status", "year", "is_seed", "language", "provider"]),
     show_default=True,
-    help="Dimensión de agrupación.",
+    help=(
+        "Dimensión de agrupación. 'language' agrupa por idioma (key null = sin "
+        "idioma). 'provider' cuenta todos los carriles del store e ignora --source."
+    ),
 )
 @source_option
 @json_option
@@ -196,7 +199,7 @@ def stats_cmd(
 ) -> None:
     """Estadísticas del corpus agrupadas por una dimensión.
 
-    Dimensiones válidas: status (default), year, is_seed.
+    Dimensiones válidas: status (default), year, is_seed, language, provider.
     """
     from bib2graph.service.reads import corpus_stats
 
