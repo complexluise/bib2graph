@@ -1,0 +1,35 @@
+# Actualizaciones automáticas de dependencias (#406).
+# Los PRs apuntan a `dev` (rama de integración, GitFlow-lite); nunca a `main`.
+# Minor/patch van agrupados en un solo PR por ecosistema para no inundar la cola;
+# los major llegan sueltos porque suelen requerir revisión (y a veces un ADR).
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      python-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      actions-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"

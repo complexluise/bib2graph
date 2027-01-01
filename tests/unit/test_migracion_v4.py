@@ -197,6 +197,120 @@ def test_is_seed_or_aunque_gane_la_fila_no_semilla(tmp_path: Path) -> None:
     assert _raw(path, "SELECT id, is_seed FROM corpus") == [(NEW, True)]
 
 
+def _event(
+    action: str, *, fetched_at: str | None = None, decided_at: str | None = None
+) -> dict[str, Any]:
+    return {
+        "action": action,
+        "decided_by": "t" if decided_at else None,
+        "decided_at": decided_at,
+        "fetched_at": fetched_at,
+        "source": None,
+    }
+
+
+def test_fusion_toma_los_escalares_de_la_fila_cuya_curacion_gana(
+    tmp_path: Path,
+) -> None:
+    """#383: título y estado salen de la MISMA fila (la que gana la curación)."""
+    path = tmp_path / "lib.duckdb"
+    _make_v3_store(
+        path,
+        [
+            _row(
+                _old_doi_id("doi:10.1/x"),
+                "openalex",
+                doi="doi:10.1/x",
+                seq=1,
+                title="Titulo de la aceptada",
+                status="accepted",
+                provenance=json.dumps(
+                    [_event("accepted", decided_at="2026-02-01T00:00:00+00:00")]
+                ),
+            ),
+            {
+                **_row(
+                    _old_doi_id("10.1/x"),
+                    "openalex",
+                    doi="10.1/x",
+                    seq=2,
+                    title="Titulo de la candidata",
+                    provenance=json.dumps(
+                        [_event("fetched", fetched_at="2026-01-15T00:00:00+00:00")]
+                    ),
+                ),
+                Col.ABSTRACT: "solo la candidata trae abstract",
+            },
+        ],
+    )
+    _open(path).close()
+    ((title, status, abstract),) = _raw(
+        path, "SELECT title, curation_status, abstract FROM corpus"
+    )
+    assert (title, status) == ("Titulo de la aceptada", "accepted")
+    assert abstract == "solo la candidata trae abstract"  # el nulo se completa
+
+
+def test_fusion_sin_decisiones_humanas_ancla_en_la_primera_aparicion(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "lib.duckdb"
+    _make_v3_store(
+        path,
+        [
+            _row(_old_doi_id("10.1/x"), "openalex", doi="10.1/x", seq=9, title="B"),
+            _row(
+                _old_doi_id("doi:10.1/x"),
+                "openalex",
+                doi="doi:10.1/x",
+                seq=4,
+                title="A",
+            ),
+        ],
+    )
+    _open(path).close()
+    assert _raw(path, "SELECT title, _seq FROM corpus") == [("A", 4)]
+
+
+def test_fusion_ordena_la_provenance_cronologicamente(tmp_path: Path) -> None:
+    path = tmp_path / "lib.duckdb"
+    _make_v3_store(
+        path,
+        [
+            _row(
+                _old_doi_id("doi:10.1/x"),
+                "openalex",
+                doi="doi:10.1/x",
+                seq=1,
+                status="accepted",
+                provenance=json.dumps(
+                    [
+                        _event("fetched", fetched_at="2026-01-10T00:00:00+00:00"),
+                        _event("accepted", decided_at="2026-03-01T00:00:00+00:00"),
+                    ]
+                ),
+            ),
+            _row(
+                _old_doi_id("10.1/x"),
+                "openalex",
+                doi="10.1/x",
+                seq=2,
+                provenance=json.dumps(
+                    [_event("fetched", fetched_at="2026-02-01T00:00:00+00:00")]
+                ),
+            ),
+        ],
+    )
+    _open(path).close()
+    ((prov,),) = _raw(path, "SELECT provenance FROM corpus")
+    stamps = [e["decided_at"] or e["fetched_at"] for e in json.loads(prov)]
+    assert stamps == [
+        "2026-01-10T00:00:00+00:00",
+        "2026-02-01T00:00:00+00:00",
+        "2026-03-01T00:00:00+00:00",
+    ]
+
+
 def _conflict_store(path: Path) -> None:
     _make_v3_store(
         path,

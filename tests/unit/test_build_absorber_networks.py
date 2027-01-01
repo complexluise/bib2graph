@@ -391,6 +391,49 @@ class TestMinWeight:
         assert coc[0]["fix_command"] == "b2g chain --direction forward"
         assert "cocitation" in data["maturity"]["empty_networks"]
 
+    def test_cocitacion_vacia_con_cited_by_parcial_no_cuenta(
+        self, tmp_path: Path
+    ) -> None:
+        """#392: con cited_by_id parcial la cocitación vacía no se construye y avisa.
+
+        Mismo tratamiento que sin ningún cited_by_id: no se escribe, no cuenta
+        en ``networks_built``, figura en ``empty_networks`` y hay warning.
+        """
+        from bib2graph.cli.commands.build import run_build
+
+        rows = _rows_con_referencias()
+        # Solo una semilla tiene citantes: ningún par comparte citante.
+        rows[0]["cited_by_id"] = ["CITER_1"]
+        store_path = tmp_path / "lib.duckdb"
+        _seed_store(store_path, rows)
+
+        out = tmp_path / "nets"
+        data = run_build(store_path, out_dir=out)
+
+        assert data["networks_built"] == 4
+        assert all(n["kind"] != "cocitation" for n in data["networks"])
+        assert not (out / "cocitation").exists()
+        coc = [en for en in data["empty_networks"] if en["kind"] == "cocitation"]
+        assert len(coc) == 1
+        assert coc[0]["fix_command"] == "b2g chain --direction forward"
+        coc_warnings = [w for w in data["warnings"] if "cocitación" in w.lower()]
+        assert len(coc_warnings) == 1
+
+    def test_cocitacion_vacia_sin_cited_by_un_solo_warning(
+        self, tmp_path: Path
+    ) -> None:
+        """#392: sin ningún cited_by_id el warning de cocitación no se duplica."""
+        from bib2graph.cli.commands.build import run_build
+
+        store_path = tmp_path / "lib.duckdb"
+        _seed_store(store_path, _rows_con_referencias())
+
+        data = run_build(store_path, out_dir=tmp_path / "nets")
+
+        assert data["networks_built"] == 4
+        coc_warnings = [w for w in data["warnings"] if "cocitación" in w.lower()]
+        assert len(coc_warnings) == 1
+
     def test_min_weight_alto_produce_redes_vacias(self, tmp_path: Path) -> None:
         """min_weight=999 filtra todas las aristas → redes vacías con warning."""
         from bib2graph.cli.commands.build import run_build

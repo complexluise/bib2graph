@@ -189,7 +189,7 @@ def _resolve_dois_on_store(
             store.register_external_ids(
                 Corpus.from_arrow(
                     updated_table.filter(
-                        pc.is_in(  # type: ignore[attr-defined]
+                        pc.is_in(
                             updated_table[Col.ID],
                             value_set=pa.array(resolved_ids, type=pa.string()),
                         )

@@ -602,9 +602,7 @@ def compare_rounds(
             )
 
         try:
-            table = pq.read_table(  # type: ignore[no-untyped-call]
-                parquet_path, schema=CORPUS_SCHEMA
-            )
+            table = pq.read_table(parquet_path, schema=CORPUS_SCHEMA)
         except Exception as exc:
             raise DataError(
                 f"No se pudo leer el parquet del snapshot '{snapshot_id}': {exc}."
@@ -747,13 +745,18 @@ def list_papers(
     return {"papers": result, "count": len(result)}
 
 
-_VALID_GROUP_BY: frozenset[str] = frozenset({"status", "year", "is_seed"})
-
 _GROUP_BY_COL: dict[str, str] = {
     "status": Col.CURATION_STATUS.value,
     "year": Col.YEAR.value,
     "is_seed": Col.IS_SEED.value,
+    "language": Col.LANGUAGE.value,
+    "provider": Col.PROVIDER.value,
 }
+
+#: Dimensiones válidas de ``read stats --group-by`` (ADR 0057).
+GROUP_BY_DIMENSIONS: tuple[str, ...] = tuple(_GROUP_BY_COL)
+
+_VALID_GROUP_BY: frozenset[str] = frozenset(GROUP_BY_DIMENSIONS)
 
 
 def corpus_stats(
@@ -762,16 +765,19 @@ def corpus_stats(
     group_by: str = "status",
     provider: Provider | str | None = None,
 ) -> dict[str, Any]:
-    """Estadísticas del corpus agrupadas por ``status``, ``year`` o ``is_seed``.
+    """Estadísticas del corpus agrupadas por una dimensión.
 
-    Para ``group_by="status"`` reutiliza la consulta GROUP BY de
-    ``get_workspace`` (``counts_by_status``); para ``year`` e ``is_seed``
-    aplica la misma estrategia sobre la columna correspondiente.
+    Un ``GROUP BY`` sobre la columna de la dimensión en el carril pedido.
+    Excepción (ADR 0057): ``provider`` cuenta **todos los carriles** del store
+    (dentro de un carril la columna es constante); sirve para auditarlos.
 
     Args:
         ws: Workspace resuelto.
         group_by: Dimensión de agrupación.  Valores válidos:
-            ``"status"`` (default), ``"year"``, ``"is_seed"``.
+            ``"status"`` (default), ``"year"``, ``"is_seed"``, ``"language"``
+            (``key=None`` = sin idioma) y ``"provider"``.
+        provider: Carril consultado (``None`` = el de la investigación).
+            Ignorado con ``group_by="provider"``.
 
     Returns:
         Dict con:
@@ -789,9 +795,12 @@ def corpus_stats(
 
     store = _open_lane(ws, provider)
     col = _GROUP_BY_COL[group_by]
+    # ADR 0057: ``provider`` es la única lectura deliberada de todos los
+    # carriles (``main.corpus``); el resto lee el carril (``corpus_lane``).
+    source = "main.corpus" if group_by == "provider" else "corpus_lane"
 
     counts_table = store.backend.query(
-        f"SELECT {col}, COUNT(*) AS cnt FROM corpus_lane GROUP BY 1 ORDER BY 1"
+        f"SELECT {col}, COUNT(*) AS cnt FROM {source} GROUP BY 1 ORDER BY 1 NULLS LAST"
     )
 
     groups: list[dict[str, Any]] = []

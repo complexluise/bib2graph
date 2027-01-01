@@ -58,7 +58,10 @@ class WorkspaceManifest(BaseModel):
         name: Nombre legible de la investigación.
         created_at: Timestamp ISO-8601 UTC de creación (frontera, no entra a hashes).
         bib2graph_version: Versión del paquete al momento de la creación.
-        schema_version: Versión del schema del manifest (``"1"`` por ahora).
+        schema_version: Versión del **formato de** ``workspace.json`` (``"1"``).
+            No es la versión del store: esa vive en ``store_meta`` del
+            ``library.duckdb``, la migra el backend al abrirlo y la informa
+            ``b2g status`` (``data.store_schema_version``; ADR 0059 D2).
         source: Proveedor por defecto de la investigación (ADR 0053 D1;
             ``openalex`` | ``s2`` | ``doaj``).  Campo aditivo con default: un
             ``workspace.json`` sin él se lee como ``openalex`` (sin migración;
@@ -439,7 +442,7 @@ class Workspace:
             try:
                 import pyarrow.parquet as pq
 
-                meta = pq.read_metadata(parquet_path)  # type: ignore[no-untyped-call]
+                meta = pq.read_metadata(parquet_path)
                 total_papers = meta.num_rows
             except Exception:
                 pass

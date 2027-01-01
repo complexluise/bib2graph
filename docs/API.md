@@ -67,7 +67,10 @@ en `bib2graph.cycle`), `transitions_available`, `curation_available` (`accept`/`
 disponibles, curación transversal), `round` (contador de ronda con `reseed`), conteos por
 `curation_status`, `workspace: {root, source}` (el bloque hoy es **universal** en los comandos del
 ciclo, ADR 0045 #259 — ver §Envelope), `migration_v4_conflicts` (hasta 10 ids con conflicto de curación de la
-migración v3→v4 aún no re-decididos, ADR 0054) + `migration_v4_conflicts_total` (total real, aditivo), `networks_cache_stale: bool` (+ `warnings` accionable
+migración v3→v4 aún no re-decididos, ADR 0054) + `migration_v4_conflicts_total` (total real, aditivo),
+`store_schema_version` (versión del `library.duckdb` en `store_meta`, §4.0; no confundir con
+`workspace.json.schema_version`, que versiona el formato del manifest del workspace; ADR
+[0059](decisiones/0059-snapshot-de-workspace-estado-y-fusion-v4.md) D2), `networks_cache_stale: bool` (+ `warnings` accionable
 cuando la cache de `networks/` quedó obsoleta: compara contra el hash del carril sellado **filtrado por
 el scope sellado** en `networks/.scope`, o `all` si la cache no lo tiene; 0.16.0, ADR
 [0056](decisiones/0056-build-excluye-rechazados-scope-active.md); solo se evalúa si el carril consultado
@@ -108,7 +111,8 @@ proveedor no puede ejecutar (§`build`).
 `networks/`/`snapshots/`/`exports/`; **`b2g init .`** inicializa el cwd (adopta un `.duckdb` legacy). Si
 la carpeta ya es workspace → `WorkspaceExistsError`. **NO transiciona.** `data = {workspace_dir,
 library_path, manifest}`; `manifest` = el contenido de `workspace.json` (`name`, `created_at`,
-`bib2graph_version`, `schema_version`, `source`). **`--source {openalex,s2,doaj}`** (ADR
+`bib2graph_version`, `schema_version` —formato de `workspace.json`, no la versión del store—, `source`).
+**`--source {openalex,s2,doaj}`** (ADR
 [0053](decisiones/0053-multiproveedor-seleccion-coexistencia-identidad.md) D1, #251) fija el
 **proveedor por defecto de la investigación** y lo escribe como `"source"` en `workspace.json`
 (sin el flag: `openalex`). Ver §`--source`.
@@ -134,10 +138,17 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
   = papers **nuevos netos** en el carril (antes informaba lo traído); `papers_fetched` = lo que trajo el
   proveedor; `papers_existing` = traídos cuyo id ya estaba en el carril antes de sembrar; `papers_duplicated_in_batch` (aditivo) = traídos colapsados por dedup dentro del mismo lote; invariante `papers_fetched == papers_added + papers_existing + papers_duplicated_in_batch`; `skipped_entries` (solo `--from-bib`, aditivo) = entradas `.bib` descartadas por no tener título (no cuentan en `papers_fetched`; van a `data.warnings`/envelope `warnings`, sin `UserWarning` crudo por stderr); `untitled` = registros ingestados con título
   vacío (además, `warning`). Falta `bibtexparser`
-  (`[bibtex]`) → `DependencyError` exit 3; archivo inexistente / `.bib` mal formado → `DataError` exit 2.
+  (`[bibtex]`) → `DependencyError` exit 3 (el mensaje da el comando exacto por instalador: `uv tool
+  install`, `uv add` o `pip install` de `"bib2graph[bibtex]"`, #266); archivo inexistente / `.bib` mal
+  formado → `DataError` exit 2. **Sin `--resolve`** (y con ≥1 paper traído) emite un `warning` desde
+  el inicio: el corpus queda de solo metadata (sin `source_id`), así que `chain` trae 0 y `build` da
+  redes vacías hasta resolver los DOIs (#266).
   - **`--resolve`** (solo con `--from-bib`): tras cargar, encadena la resolución DOI→`source_id`
     (`service/resolve.py::resolve_dois`) reusando el store abierto; suma `data["resolve"]`.
     **`--email`** se permite con `--from-bib` solo junto a `--resolve` (se propaga al polite pool).
+    Si `resolve.total_with_doi == 0` (el `.bib` no trae `doi`) o si ningún DOI pendiente se resolvió,
+    emite un `warning` con la causa y el siguiente paso (#266). Los `warnings` son aditivos: la forma
+    de `data` no cambia.
 
 Flags OpenAlex (**solo con `--equation`/`--spec`**): **`--max-results INT`** (default del source 200;
 muestras chicas); **`--exclude TEXT`** (repetible) = negaciones quirúrgicas inyectadas **dentro** de la
@@ -240,8 +251,8 @@ loop_state, round, enrichment, budget_used, budget_stopped, workspace, provider}
     **`data["budget_used"]`** (llamadas realizadas). `budget_used` **incluye** las requests de la pasada
     refs→DOI posterior (un request por lote de 100 referencias aún sin resolver; ADR 0038 enmienda N1/N2):
     comparten el mismo tope y, si se agota, la pasada para limpia (`enrichment.refs_pending > 0`,
-    `budget_stopped=true`). La pasada es **incremental** y arma los lotes recorriendo las filas en orden de `id` (cada corrida cortada persiste las filas completas; una fila con más refs que las cubribles por un budget no se completa): solo pide las refs de filas sin `references_doi`
-    (`enrichment.refs_requested`/`refs_reused`/`refs_requests`). Si falla por red, `chain` degrada: persiste
+    `budget_stopped=true`). La pasada es **incremental** y arma los lotes recorriendo las filas en orden de `id` (cada corrida cortada persiste las filas completas, y lo ya resuelto de una fila incompleta queda en la tabla lateral `ref_doi_cache`, ADR 0058, así que corridas sucesivas siempre avanzan): solo pide las refs que no estén en `references_doi` ni en el caché
+    (`enrichment.refs_requested`/`refs_reused`/`refs_requests`; `refs_reused` incluye lo del caché). Si falla por red, `chain` degrada: persiste
     lo forrajeado, `loop_state=FORAGED`, exit 0, `enrichment={"refs_doi_failed": true}` + `warnings`.
     Sin `--budget`: sin tope (`budget_used` = requests realizadas de forrajeo + refs→DOI, `budget_stopped=false`). Ver `CallBudget` en §5. **Solo `openalex`:**
     `--budget` con otro proveedor → `UsageError` exit 1 (no se ignora en silencio).
@@ -423,9 +434,10 @@ accionable (no error). `--scope` es propio de `export` — es distinto del `buil
 workspace}` **más una clave según la familia** — **`rows_exported`** (nº de filas del corpus)
 para `arrow`/`bibtex`, **`networks_exported`** (nº de redes) para `graphml`/`csv`. **Son claves
 distintas, NO unificadas:** el consumidor sabe por cuál mira qué familia exportó. **Para `--format
-arrow` se suman 7 campos aditivos del bloque de red (ADR 0052 D5)** — `network_type`,
+arrow` se suman 8 campos aditivos del bloque de red (ADR 0052 D5 + ADR 0057)** — `network_type`,
 `network_nodes`, `network_edges`, `network_communities`, `network_modularity`, `network_type_algo`,
-`network_resolution` — todos `null`/`0` cuando no hay red embebida (modo degradado o kind no-paper);
+`network_resolution` — más `network_corpus_scope` (ADR 0057) — todos `null`/`0` cuando no hay red
+embebida (modo degradado o kind no-paper);
 ver §1.8. Los avisos (p. ej. `--scope` ignorado con `graphml`/`csv`, `equation_hash` omitido, modo
 degradado, kind no-paper) van en el **`warnings` top-level del envelope, NO en `data`** (canal único,
 §Envelope). `--out-dir` override (default `ws.exports_dir`).
@@ -477,9 +489,10 @@ autor/institución/keyword devuelven `[]` y omiten el archivo, por diseño). **D
 `build` reusa `predict_build_preview` (la **misma** fuente que `status`, no-divergencia por-corpus) y lo
 emite en `data["empty_networks"]` (lista de `{kind, reason, fix_command}`, separada de `data["warnings"]`
 corpus-level). **Contrato único de co-citación vacía (N5):** si la co-citación saldría vacía figura
-**siempre** en `empty_networks` con su `reason` y `fix_command` (`b2g chain --direction forward`), tanto
-cuando se construye el artefacto vacío (`cited_by_id` parcial) como cuando `Networks.quick` la **omite**
-(ningún `cited_by_id`; `networks_built` cuenta solo las redes construidas). **Capacidades en el diagnóstico (ADR 0053 Corte 5):**
+**siempre** en `empty_networks` con su `reason` y `fix_command` (`b2g chain --direction forward`) y
+lleva **un** `warning`, haya `cited_by_id` parcial o ninguno. En modo quick la co-citación vacía **no se
+escribe** en `networks/cocitation/` ni cuenta en `networks_built` (#392); con `--spec` se escribe
+porque se pidió explícitamente. **Capacidades en el diagnóstico (ADR 0053 Corte 5):**
 `predict_build_preview(corpus, *, can_resolve=True, has_citations=True)` recibe del proveedor activo
 `can_resolve = has(resolve_doi)` y `has_citations = has(forward) or has(backward)`. Con
 `can_resolve=False` no sugiere `b2g seed --resolve`, y con `has_citations=False` no sugiere arreglos
@@ -502,27 +515,37 @@ transición la define el verbo.
 - **`snapshot create`** (= ex `snapshot` plano, BREAKING sin alias): sella una foto reproducible
   (parquet + `manifest.json`, ADR 0017). **`--out-dir`** override opcional (default
   `<workspace>/snapshots/`). **NO transiciona.** `data = {snapshot_dir, corpus_hash, total_papers,
-  schema_version, maturity}`.
+  schema_version, maturity, providers}`; `providers = {<carril>: <papers>}` de lo que lleva el
+  snapshot.
 - **`snapshot restore --from-corpus <parquet>`** (= ex verbo plano `restore`): **rehidrata un corpus ya
   curado SIN red** (lee con `CORPUS_SCHEMA`, `Corpus.from_arrow`, merge+dedup+persist; cero llamadas a
   OpenAlex). **Preserva la curación** (`decision`/`curation_status`/`is_seed`, D3) y **reconstruye la
   tabla `equations`** (D1, ADR 0050) desde el `manifest.json` **hermano** del parquet si existe —graceful:
   sin manifest hermano (o `equations` ausente) → 0 ecuaciones, sin error—, cerrando el round-trip de
-  procedencia con `snapshot create`. **Transiciona a `FILTERED`** (reusa la transición permisiva `filter`; válida desde cualquier estado, incluido store
-  vacío). Parquet inexistente o schema no canónico → `DataError` exit 2. `data = {papers_loaded,
-  total_papers, state, round}`. (El verbo suelto `b2g restore` se retiró en 0.12.0; su capacidad es
-  `b2g snapshot restore`.)
-- **Carriles (ADR 0053 D2.3, Cortes 3a/3b).** `snapshot create --source <p>` fotografía **un**
-  carril (default: `workspace.json.source`; el parquet lleva la columna `provider` y
-  `schema_version = "4"`) y ecoa `data.provider` (§`--source`). `snapshot restore` **no tiene
-  `--source`**: restaura en el carril que **declara el parquet**. Lo lee con `read_corpus_parquet`
-  (§1.2), así que un parquet v1 (sin `provider`) se restaura como `openalex`, uno `< "3"` (según el metadata del
-  parquet o su `manifest.json` hermano, §1.2) recalcula sus ids `tt:` y uno `< "4"` sus ids `doi:` antes de mergear; un parquet con **más de
-  un** proveedor, o con un proveedor desconocido → `DataError` exit 2, sin escribir; un parquet vacío
-  (no declara carril) usa `workspace.json.source`. `data` suma `provider = {"name": <carril>, "origin":
-  "snapshot"}` (`origin` dice que el carril salió del parquet, no del flag ni del workspace). En Python,
-  `run_restore` devuelve `provider` como token (`str`); el CLI lo envuelve. (Hasta el Corte 3a, un
-  parquet de otro carril daba `DataError`; el Corte 3b lo reemplazó por el carril del parquet.)
+  procedencia con `snapshot create`. **Estado del lazo** (ADR 0059 D2): `snapshot create` sella
+  `loop_state`/`loop_round` en el `manifest.json`; en un store **sin estado** (workspace nuevo),
+  `restore` retoma ese estado y esa ronda. Si el manifest no los trae (snapshot anterior, parquet
+  externo) o el store ya tiene estado, **transiciona a `FILTERED`** (transición permisiva `filter`,
+  ronda sin cambio). Parquet inexistente o schema no canónico → `DataError` exit 2. `data = {papers_loaded,
+  total_papers, state, round, providers}`; `providers = {<carril>: <papers del parquet>}`. (El verbo
+  suelto `b2g restore` se retiró en 0.12.0; su capacidad es `b2g snapshot restore`.)
+- **Carriles (ADR [0059](decisiones/0059-snapshot-de-workspace-estado-y-fusion-v4.md) D1).**
+  `snapshot create` sin `--source` fotografía **todos** los carriles del workspace: cada fila lleva su
+  `provider` y la identidad es `(id, provider)`, como en el store. El `corpus_hash` ordena por
+  `(id, provider)` (en un carril da lo mismo que por `id`) y `manifest.equations`/`filters`/`enrichers`
+  unen los de todos los carriles. **`snapshot create --source <p>`** fotografía solo ese carril y ecoa
+  `data.provider` (§`--source`); sin el flag no hay `data.provider` (no hay un carril único).
+  `snapshot restore` **no tiene `--source`**: cada fila vuelve al carril que **declara el parquet**.
+  Lo lee con `read_corpus_parquet` (§1.2), así que un parquet v1 (sin `provider`) se restaura como
+  `openalex`, uno `< "3"` (según el metadata del parquet o su `manifest.json` hermano, §1.2) recalcula
+  sus ids `tt:` y uno `< "4"` sus ids `doi:` antes de mergear. Un proveedor desconocido → `DataError`
+  exit 2, sin escribir; un parquet vacío (no declara carril) usa `workspace.json.source`. Cada carril se
+  mergea, deduplica y persiste por separado (con sus `external_ids`); las ecuaciones del manifest vuelven
+  con su `engine` (sin `engine`: el carril del parquet, o `workspace.json.source` si trae varios). Si el
+  parquet trae **un** carril, `data` suma `provider = {"name": <carril>, "origin": "snapshot"}`
+  (`origin` dice que el carril salió del parquet); con varios, solo `data.providers`. En Python,
+  `run_snapshot(provider=None)` fotografía todos los carriles y `run_restore` devuelve `provider` como
+  token (`str`) solo si el parquet trae un carril; el CLI lo envuelve.
 
 **`read {list,stats,show,top}`** (grupo noun-verb, #156/#157): lectura pura del corpus (no transiciona).
 Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **solo ese carril**
@@ -531,8 +554,11 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
 - **`read list`** — filtros AND combinables: `--query TEXT` (substring case-insensitive sobre el
   **título**), `--status {candidate,accepted,rejected}`, `--seeds`/`--candidates` (por `is_seed`),
   `--year INT`. `data = {papers: [{id, title, year, curation_status, is_seed}], count}`.
-- **`read stats --group-by {status,year,is_seed}`** (default `status`): conteos agrupados. `data =
-  {group_by, total, groups: [{key, count}]}`. `--group-by` inválido → exit 1 (UsageError de `Choice`).
+- **`read stats --group-by {status,year,is_seed,language,provider}`** (default `status`): conteos
+  agrupados. `data = {group_by, total, groups: [{key, count}]}`. `language`: `key = null` = papers sin
+  idioma. `provider` cuenta **todos los carriles** del store (audita carriles; ignora `--source`) y su
+  `total` es el del store entero (ADR [0057](decisiones/0057-scope-del-build-en-arrow-y-stats-por-idioma-proveedor.md)).
+  `--group-by` inválido → exit 1 (UsageError de `Choice`).
 - **`read show --id <ID>`**: delega en `get_paper` (resuelve **id | doi | source_id**, prioridad
   id>doi>source_id, ADR 0036, vía el helper compartido `service/_identity.py::resolve_idents` —**misma**
   resolución que `curate accept`/`reject`, ADR 0049). El DOI de entrada pasa por `normalize_doi` antes
@@ -574,7 +600,8 @@ scope **`--user`** (default) o **`--project`**:
 La transformación del contenido es **identidad** (mismo `SKILL.md` para todo provider; OpenCode ya lee
 `.claude/skills/` de todos modos — ADR 0046, fase 1). **Idempotente**; si el destino existe y difiere,
 falla accionable y **`--force`** pisa. **Funciona SIN workspace** y emite `--json` `schema="1"` **sin
-transición de FSM**. La skill es markdown sin dependencias Python (la IA está en el Claude Code / OpenCode
+transición de FSM**. La skill es **solo markdown** (sin código ejecutable, scripts ni hooks; `skill
+--help` lo declara para que un agente no tenga que auditarla a ciegas, #266) sin dependencias Python (la IA está en el Claude Code / OpenCode
 del usuario, no en el producto; ADR 0022). `data = {install_path, scope, provider, installed,
 already_present, skill_md, reference_dir, how_to}`.
 
@@ -642,15 +669,17 @@ buscando `workspace.json`. Sin ninguno → error accionable que sugiere `b2g ini
 Opción **local** (después del verbo, como `--json`). En **`init`, `seed`, `chain` y `build`** elige la
 `Source` (Corte 1, #251). Desde el Corte 3b de #253 elige también el **carril** que leen o escriben
 **`curate {dump,apply,accept,reject,filter}`, `read {list,stats,show,top}`, `status`, `validate`,
-`export` y `snapshot create`**. `snapshot restore` **no** la tiene: usa el carril del parquet
-(§`snapshot`). Valores: `click.Choice` derivado del registro de proveedores
+`export` y `snapshot create`** (en `snapshot create` el default no es un carril sino **todos**, ADR
+0059 D1). `snapshot restore` **no** la tiene: usa el carril del parquet (§`snapshot`). Valores: `click.Choice` derivado del registro de proveedores
 (`sources/registry.py::PROVIDERS`): hoy **`openalex | s2 | doaj`** (`doaj` entró con #252, Corte 5;
 no se publica un proveedor antes de que su `Source` exista). Un proveedor por invocación; no hay `--source a,b` ni
 variable de entorno.
 
 - **Precedencia:** `--source` > `workspace.json.source` > `openalex`. En `init`, el flag no pisa nada:
   **escribe** el default de la investigación.
-- **`workspace.json.source`** (campo aditivo; `schema_version` sigue en `"1"`): un manifest **sin** el
+- **`workspace.json.source`** (campo aditivo; `schema_version` sigue en `"1"` porque versiona el
+  **formato de `workspace.json`**, no el store: migrar el `library.duckdb` no lo toca; la versión del
+  store la informa `status.data.store_schema_version`, ADR 0059 D2): un manifest **sin** el
   campo se lee como `openalex`, sin reescribir el archivo. Acepta `openalex`, `s2` y `doaj`. Un valor desconocido → `UsageError`
   **exit 1** que lista los proveedores válidos. En Python: `Workspace.provider` (`Workspace.source`
   sigue siendo el origen de la resolución, `flag|env|cwd|init`).
@@ -658,7 +687,8 @@ variable de entorno.
   **`data.provider = {"name": <proveedor>, "origin": "flag" | "workspace" | "default"}`** (aditivo,
   `schema="1"` intacto); `seed --preview` también. `origin="workspace"` solo si `workspace.json`
   declara `source` explícitamente. `snapshot restore` ecoa `origin="snapshot"` (el carril sale del
-  parquet). **No** se toca `data.workspace.source`. `init` lo refleja en `data.manifest.source`.
+  parquet). Excepción: `snapshot create` sin `--source` y `snapshot restore` de un parquet con varios
+  carriles no traen `data.provider` (no hay carril único); traen `data.providers`. **No** se toca `data.workspace.source`. `init` lo refleja en `data.manifest.source`.
 - **Capacidades (proveedor como dato, no como `if`).** Cada proveedor declara capacidades en
   `PROVIDERS`; pedir una que no tiene falla **antes de abrir el store o tocar la red** con
   `DependencyError` **exit 3**: *"El proveedor 's2' no soporta la capacidad 'seed_filters' (declara:
@@ -705,7 +735,8 @@ variable de entorno.
 
 **Transiciones automáticas del ciclo** (ADR 0021 §F): `seed`→`SEEDED` (con estado previo = `reseed`,
 ronda++), `chain`→`FORAGED`, `chain --since`→`MONITORED`, `curate filter`→`FILTERED`, `build`→`BUILT`,
-`snapshot restore`→`FILTERED`. El resto (`read`, `export`, `snapshot create`, `status`, `validate`,
+`snapshot restore`→`FILTERED` (en un workspace sin estado, el estado sellado del snapshot si lo
+trae; ADR 0059 D2). El resto (`read`, `export`, `snapshot create`, `status`, `validate`,
 `curate {dump,apply,accept,reject}`, `skill`, `schema`) **no transiciona**. El estado destino lo dicta
 `bib2graph.cycle.apply_transition` (fuente única; los comandos no hardcodean el destino).
 
@@ -1031,8 +1062,9 @@ def list_papers(ws: Workspace, *, query=None, status=None, is_seed=None, year=No
     query = substring case-insensitive sobre el título; status = curation_status exacto;
     is_seed True/False; year exacto. Raises StoreError. (Detrás de `read list`.)"""
 
-def corpus_stats(ws: Workspace, *, group_by="status") -> dict[str, Any]:
-    """Conteos agrupados por status (default) | year | is_seed. Devuelve:
+def corpus_stats(ws: Workspace, *, group_by="status", provider=None) -> dict[str, Any]:
+    """Conteos agrupados por status (default) | year | is_seed | language | provider
+    (este último sobre todos los carriles, ADR 0057). Devuelve:
     {group_by, total, groups: [{key, count}]}. Raises DataError si group_by inválido;
     StoreError si el store falla. (Detrás de `read stats`.)"""
 
@@ -1457,6 +1489,9 @@ class Manifest(BaseModel):
     preprocessors: list[PreprocRef] = []         # normalize + thesaurus aplicados
     filters: list[FilterStep] = []               # criterios incl/excl con conteos (flujo PRISMA)
     enrichers: list[EnricherRef] = []            # opcional (resolución de refs / 2º nivel)
+    loop_state: str | None = None                # estado del lazo del workspace al sellar (ADR 0059 D2);
+    loop_round: int | None = None                # None en manifests anteriores o corpus sin store.
+                                                  # `snapshot restore` lo retoma en un workspace sin estado.
 
 class CorpusSnapshot:
     """Carpeta con corpus.parquet + manifest.json: EXPORT sellado del estado vivo en un instante.
@@ -1731,7 +1766,7 @@ consumidor joinea con `papers.id` por igualdad exacta de string. **No** se expor
 consumidor programático). Esta es la **decisión más contraintuitiva** del ADR 0052 pero la única que
 mantiene la coherencia con la identidad DOI-ancla del corpus (ADR [0036](decisiones/0036-identidad-source-id-agnostica-doi-ancla.md)).
 
-#### 4 claves nuevas en la metadata del schema Arrow (aditivas sobre §1.6)
+#### 5 claves nuevas en la metadata del schema Arrow (aditivas sobre §1.6)
 
 `arrow_with_network` extiende la metadata con (solo si hay `NetworkArtifact`):
 
@@ -1741,6 +1776,7 @@ mantiene la coherencia con la identidad DOI-ancla del corpus (ADR [0036](decisio
 | `network_type_algo` | `"louvain"` \| `"label_prop"` \| `"greedy_modularity"` | Solo presente si `network_type` está presente. Refleja el `clustering` del `NetworkSpec` del `b2g build` que produjo la red. |
 | `network_resolution` | float como string | Solo presente si `network_type` está presente. Refleja la `resolution` del `NetworkSpec`. |
 | `network_scope` | `"full"` \| `"seeds_only"` | Solo presente si `network_type` está presente. Refleja el `scope` del `NetworkSpec`. |
+| `network_corpus_scope` | `"active"` \| `"all"` \| `"accepted"` \| `"seeds"` | Solo presente si `network_type` está presente. Scope del **corpus** con que `b2g build` armó la red (sello `networks/.scope`, vocab CLI; cache sin sello → `"all"`). Explica los `community_id = -1` de los papers que el export incluye y el build no (p. ej. rechazados con `build` default y `export --scope all`). ADR [0057](decisiones/0057-scope-del-build-en-arrow-y-stats-por-idioma-proveedor.md). |
 
 Conviven con `equation_hash` / `equation_hash_algo` / `equation_expression` / `equation_id` de §1.6.
 La metadata es **inmutable** una vez escrita; el consumidor la lee y, si `network_type` está ausente,
@@ -1789,7 +1825,7 @@ presencia/ausencia de las columnas de red (es la disciplina que el constraint "r
 
 #### Envelope `--json` aditivo para `export --format arrow` (ADR 0052 D5)
 
-`schema="1"` intacto. Se agregan al dict `data` los siguientes 7 campos **siempre** presentes en
+`schema="1"` intacto. Se agregan al dict `data` los siguientes 8 campos **siempre** presentes en
 `--format arrow` (los otros formatos de `export` no los llevan), todos `null`/`0` cuando no hay red
 embebida:
 
@@ -1802,6 +1838,7 @@ embebida:
 | `network_modularity` | `float` \| `null` | Modularidad de Newman de la partición (`nx.community.modularity`). `null` en modo degradado. |
 | `network_type_algo` | `string` \| `null` | `"louvain"` \| `"label_prop"` \| `"greedy_modularity"`. `null` en modo degradado. |
 | `network_resolution` | `float` \| `null` | Resolución del `NetworkSpec`. `null` en modo degradado. |
+| `network_corpus_scope` | `string` \| `null` | Igual a la metadata `network_corpus_scope` (ADR 0057). `null` en modo degradado. |
 
 Son **informativos** (el consumidor puede sacarlos del Arrow leyendo la metadata y las columnas, pero
 tenerlos en el envelope le evita parsear el schema). El bloque `maturity` existente se mantiene intacto
@@ -2099,6 +2136,11 @@ que sale de ella (`load()`, `to_arrow()`, `query`) es de ese carril
   `manifest.equations` y la regla "1 ecuación → `equation_hash`" (§1.6) son por carril.
   `external_ids` es por `engine` (= carril, §4.1). **`loop_state_log` queda por workspace** (la FSM es
   de la investigación, no del carril; ADR 0053 R6).
+- **`ref_doi_cache(provider, ref_id, doi)`** (ADR [0058](decisiones/0058-cache-mapeo-parcial-refs-doi.md)):
+  caché por carril del mapeo ref→DOI de las filas que la pasada refs→DOI de `chain` aún no completó
+  (`doi` nulo = intentada, sin DOI). Derivada: se poda a filas incompletas, no viaja en el snapshot, no
+  entra en el `corpus_hash` y no sube `schema_version`. `DuckDBBackend.load_ref_doi_cache()` /
+  `replace_ref_doi_cache(mapping)`.
 - **`store_meta(key VARCHAR PRIMARY KEY, value VARCHAR)`** guarda `schema_version` del **store**
   (distinta de `SCHEMA_VERSION` del corpus, §1.1). Ausente = `"1"`. Un store nuevo nace en `"4"`.
 
@@ -2154,10 +2196,15 @@ DOI canónico único.
   re-anclan a `doi:`.
 - **Ids `doi:`:** se recalculan con `_compute_id` sobre el DOI canónico. Si el DOI era basura
   (`normalize_doi` → `None`), el id cae a `src:`/`tt:`: es el único cambio de prefijo del paso.
-- **Colisiones dentro de un carril** (mismo DOI escrito de dos formas): `_merge_rows` en orden de
-  `_seq`, menor `_seq`, **`is_seed` = OR** (una semilla no deja de serlo por fusionarse) y
-  `curation_status` por `_merge_curation_status`. La `provenance` se fusiona append-only, así que la
-  decisión que no ganó queda en el log. Entre carriles no se fusiona nada.
+- **Colisiones dentro de un carril** (mismo DOI escrito de dos formas), `_merge_collision_group`
+  (ADR [0059](decisiones/0059-snapshot-de-workspace-estado-y-fusion-v4.md) D3): una fila **ancla**
+  aporta los escalares y el `curation_status`, así título y estado salen de la misma fila. Ancla = la
+  decisión humana más reciente por `decided_at` (con decisión le gana a sin decisión); empate →
+  `accepted > rejected > candidate`; empate → menor `_seq`. Los nulos del ancla se completan con el
+  primer no nulo de las otras filas en orden de `_seq`; listas = unión ordenada; **`is_seed` = OR**;
+  menor `_seq`. La `provenance` es la unión de eventos únicos **ordenada por instante**
+  (`decided_at` o `fetched_at`; los eventos sin instante van primero), así que la decisión que no
+  ganó queda en el log. Entre carriles no se fusiona nada.
 - **`external_ids.paper_id`** se remapea como en v2→v3 (`MIN(id)` ante colisión del mismo `engine`) y
   la curación se re-sincroniza entre carriles (D2.2) para los ids nuevos.
 - **Reporte:** `store_meta.migration_v4 = {migrated_at, ids_changed, rows_merged, curation_conflicts}`.
