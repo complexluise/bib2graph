@@ -41,7 +41,7 @@ Sumado a eso:
 ## 2. La dirección
 
 Reencuadre de la partición de géneros (que hoy está implícita en la skill `flujo` y se
-vuelve explícita acá):
+vuelve explícita aquí):
 
 | Género | Dónde vive hoy | Dónde vive mañana | Por qué |
 |---|---|---|---|
@@ -75,7 +75,7 @@ docs/
 ├── Notas/                     (jubilada — ver §3.2)
 └── _archivo/                  (NUEVO — ver §3.2)
     ├── .no-commit             (sentinel: explica que esto no se versiona)
-    └── notas/                 (todo el contenido de docs/Notas/ movido acá, sin selección)
+    └── notas/                 (todo el contenido de docs/Notas/ movido aquí, sin selección)
 ```
 
 ### 3.2. Destino de `docs/Notas/` — todo se mueve, la selección se hace después
@@ -85,7 +85,7 @@ via git). Esto incluye las 31 notas, los 6 borradores `NO-HACER-COMMIT-*`, los s
 `02-exploracion/` y `03-referencia/`, y los 3 docs sueltos (`critica-base.md`,
 `metodología.md`, `referentes.md`).
 
-**No se hace selección manual acá.** El criterio rector es: si el PO (o quien revise)
+**No se hace selección manual aquí.** El criterio rector es: si el PO (o quien revise)
 quiere resurrectar algo, está en `_archivo/`. La selección fina de qué sube al Wiki o a
 Discussions se hace en una segunda pasada, con tiempo, no en bloque.
 
@@ -209,7 +209,7 @@ el footer del commit o `feat!:`), independientemente de que no toque código.
 - **No se borra `docs/Notas/`** — se mueve a `_archivo/`.
 - **No se borran los ADRs zombies** — se marcan como Rechazados.
 - **No se crea** ADR 0045 (frontera) ni 0046 (posicionamiento). Esas ideas van a
-  Discussions; si convergen, recién bajan a ADR.
+  Discussions; si convergen, solo entonces bajan a ADR.
 - **No se recuperan** los ADRs 0042 y 0044 perdidos del filesystem. Si alguien reporta
   fricción, se hace en una PR aparte.
 - **No se toca código.** Es 100% docs.

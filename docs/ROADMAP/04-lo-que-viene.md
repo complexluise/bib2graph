@@ -10,6 +10,11 @@
 > **Tras la remediación R1–R5.** Estos hitos son los opcionales/de cierre hacia v1.0, ya
 > reconciliados con el modelo nuevo (sin IA generativa, scent bibliométrico, FSM cíclico).
 
+> **Actualización (2027-01-01):** 0.18.0 está publicada (ver el
+> [índice del ROADMAP §Estado actual](README.md#estado-actual-2027-01-01-0180-publicada)). Lo que
+> queda abierto después de ese corte está en
+> [§Después de 0.18.0](#después-de-0180-backlog-abierto-al-2027-01-01), al final de este documento.
+
 ## Hito 7 — Deduplicación fuzzy (`rapidfuzz`; automática en la ingesta desde #88) — **COMPLETO ✅**
 
 > **Hito 7 COMPLETO ✅ (2026-06-16, ADR [0026](../decisiones/0026-dedup-fuzzy-determinista.md)):**
@@ -68,7 +73,7 @@
   canónico** (T8, **8a ✅**) y el **segundo nivel de fetch** (citantes ≡ `cited_by_id` compartido) que
   habilita la **co-citación** completa (**8b ✅**). El 2º nivel **solo puebla `cited_by_id`**; los
   citantes NO se materializan como filas del corpus (eso es del `Forager` + curación; decisión A).
-- **Batching-por-OR de `fetch_citing`** (seguimiento heredado de R5, encuadrado acá por el arquitecto
+- **Batching-por-OR de `fetch_citing`** (seguimiento heredado de R5, encuadrado aquí por el arquitecto
   2026-06-16, **resuelto en 8b ✅**): R5 entregó **retry/backoff** pero **difirió** el batching. El
   **2º nivel de fetch de este hito** lo materializa: **`OpenAlexSource.fetch_citing_batch`** agrupa
   varios `cites:` en una query `cites:W1|W2|...` (lotes ≤50) con **presupuesto por semilla**, matando
@@ -332,5 +337,33 @@ No se prometen ni se cablean clientes que no se usan.
 > asistido por las redes. El **dedup fuzzy del thesaurus** que sí queda (Hito 7) es **determinista**
 > (`rapidfuzz`, núcleo desde #88; Hito 7 ✅), no semántico/LLM. La única "inteligencia" que asiste es el
 > **scent bibliométrico** (Hito R4), que no es IA.
+
+## Después de 0.18.0 (backlog abierto al 2027-01-01)
+
+Issues abiertos en GitHub tras publicar 0.18.0 (`gh issue list --state open`). No tienen hito ni
+versión asignados; la prioridad la fija el PO. Agrupados por tema:
+
+- **Posiblemente cubiertos por 0.18.0 (verificar contra el CHANGELOG y cerrar si aplica):**
+  - #358 detectar versiones duplicadas (preprint/publicado) → `curate dedup` (ADR 0070).
+  - #304 preview de `seed` con conteo de artículos → calibrar antes de sembrar (ADR 0067).
+  - #338 cobertura de referencias por idioma en `status` → bloque `health` con `by_language`
+    (ADR 0066).
+  - #336 sembrar muchas ecuaciones en el mismo workspace se vuelve lento y agota la memoria →
+    ingesta incremental de `seed` (ADR 0071); falta medirlo con muchas ecuaciones.
+- **Rendimiento y fuentes:**
+  - #362 forward chaining lento después del fetch.
+  - #352 helper común de retry/backoff con subcode para OpenAlex, S2 y DOAJ.
+  - #339 filtros de OpenAlex en `equation.yaml` (continente, país, idioma) sin pasar a modo nativo.
+  - #303 configuración de la API key de OpenAlex.
+- **Redes:** #363 unificar variantes con guion en keywords.
+- **Skills:** #340 retroalimentación de `mapeo-estado-arte` (estrato fuera de red, abstracts por
+  lote, extracción a escala); #263 skill `auditar-proyecto` (milestones ↔ project board); #262
+  variante de orquestación en `/retro-ciclo` sin subagentes.
+- **Tests/CI:** #235 benchmark `@slow` huérfano en CI y test de duplicados + nuevas mezcladas.
+- **Dirección (requieren decisión del PO, `scope-future`):** #206 adoptar patrones del repo gemelo
+  BibGraph (TS); #205 colaboración por Git como flujo de primera clase.
+
+Sigue abierto el camino a **1.0.0** (API congelada + caso real reproducido por un usuario distinto
+del autor; ver [`VERSIONING.md`](../../VERSIONING.md)).
 
 ---

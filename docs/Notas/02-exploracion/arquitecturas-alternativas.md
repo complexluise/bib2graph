@@ -39,7 +39,7 @@ El `Corpus` como cuatro `dict` indexados + dataclasses (`Paper`, `Author`, `Keyw
 Bibliometrix (R) lo resolvió hace 8 años: **un data frame "bibliométrico" canónico**
 (`AU`, `DE`, `CR`, `PY`, `SO`, `C1`, `AB`, `DI`…) es **la representación intermedia
 única**. Todo el pipeline se hace sobre esa tabla. Las entidades OO son derivadas. Eso
-es lo que vamos a evaluar acá en versión Python/Arrow.
+es lo que vamos a evaluar aquí en versión Python/Arrow.
 
 ---
 
@@ -124,7 +124,7 @@ proceso y snapshot opcional.
 **Pros.**
 
 - Reproducibilidad perfecta: reproducir un corpus es re-correr el log.
-- Auditoría completa: sabés exactamente cuándo y cómo se agregó cada fila.
+- Auditoría completa: sabes exactamente cuándo y cómo se agregó cada fila.
 - Natural para "herramienta interna repetible".
 
 **Contras.**
@@ -164,8 +164,8 @@ ser subgrafos; los "analizadores" son algoritmos sobre el grafo completo.
   a tener un "loader" (que era Neo4j o un dict) y "todo depende del grafo".
   Reproducir v0 con otra tech.
 - Tira a la basura la lección 2 de `lecciones-v0.md` ("el núcleo puro es la
-  victoria de testabilidad"). Para testear un grafo necesitás cargarlo entero;
-  con tabla testeás por slice.
+  victoria de testabilidad"). Para testear un grafo necesitas cargarlo entero;
+  con tabla testeas por slice.
 - Sin biyección natural a parquet/Arrow → vuelve a perder el snapshot.
 - La audiencia académica piensa en "papers", "autores", "red", no en "nodos
   con label".
@@ -421,4 +421,4 @@ es la **fuente de verdad** hasta que el ADR 0006 se apruebe formalmente.
    (entidades → tabla) y §5–7 (proyectores, analizadores, exportadores
    adaptados).
 4. Reorganizar `docs/ROADMAP.md` Hito 1 según §5 de este doc.
-5. Recién entonces crear `pyproject.toml` y empezar Hito 0.
+5. Solo entonces crear `pyproject.toml` y empezar Hito 0.

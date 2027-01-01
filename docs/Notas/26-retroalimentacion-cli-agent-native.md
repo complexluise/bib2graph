@@ -3,7 +3,7 @@
 > **Género:** nota de retroalimentación / auditoría (nota primero; no es ADR ni doc
 > canónico). Insumo para issues y, si cuaja el rumbo, para un ADR de posicionamiento.
 > **Origen:** dos análisis **independientes** del CLI `b2g` contra el *Rubric for
-> Agent-Native CLI Design* (los nueve principios del handbook), unificados acá:
+> Agent-Native CLI Design* (los nueve principios del handbook), unificados aquí:
 > uno del PO y uno de un agente que auditó `src/bib2graph/` con tres barridos
 > paralelos. Donde discreparon, se reconcilió **contra el código** (a prueba de `grep`).
 > **Para qué:** saber, con evidencia `archivo:línea`, en qué ejes bib2graph es
@@ -30,7 +30,7 @@ El rubric pide no sumar los nueve en un puntaje, sino mirar **dónde dos grietas
 crean riesgo**. Tres grietas reales, en orden de palanca:
 
 1. **No hay introspección versionada de la superficie** (principio 9) — el agente que
-   arranca en frío no puede preguntarle a la herramienta "qué comandos/flags tenés y en
+   arranca en frío no puede preguntarle a la herramienta "qué comandos/flags tienes y en
    qué versión del contrato estás" por el mismo canal que usa para actuar; tiene que ir a
    `docs/API.md` (el *hop* débil).
 2. **El error de red no distingue reintentable de no-reintentable** (principio 3) — todo
@@ -100,7 +100,7 @@ reversible mientras no se aplica (`curate.py:139,193`). Falta: no hay `--dry-run
 `curate filter/accept/reject`, `snapshot create/restore` ni `init`; ninguno muestra
 footprint antes de comprometerse. Y la **idempotencia existe pero no se declara**:
 `curate apply` y los `Source.persist` son idempotentes (ADR 0009), pero el envelope no
-expone `idempotent: bool` que le diga al agente "reintentá sin miedo". Mitigado fuerte por
+expone `idempotent: bool` que le diga al agente "reintenta sin miedo". Mitigado fuerte por
 bajo blast radius: store DuckDB local, sin `delete/reset/purge`, `snapshot restore` como red.
 
 **5. Secretos fuera del razonamiento — `Sound` en la superficie viva, residuo en el alias deprecado.**

@@ -54,7 +54,7 @@ Borrar `docs/ROADMAP/`, mover todo a Issues/Project de GitHub.
   frágiles (sin permalinks a líneas concretas, rotos si el repo se mueve).
 - ❌ Un agente que abre el repo para entender el dominio no ve "qué viene" sin
   además consumir la API de GitHub.
-- ❌ Conclusión: te dejás sin plan, solo con tareas.
+- ❌ Conclusión: te dejas sin plan, solo con tareas.
 
 ### B. Espejo
 
@@ -133,7 +133,7 @@ ahora. Eso es **plan**, no **trabajo**.
 - El plan queda versionado con el código que describe.
 - Board visual sin overhead de plan paralelo.
 
-**Perdés:**
+**Pierdes:**
 - La ilusión de que "todo está en GitHub". No lo está ni debería: GitHub es la
   **superficie de trabajo**, el repo es la **superficie de conocimiento**.
   Mezclar las dos te cuesta.

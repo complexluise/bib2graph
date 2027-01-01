@@ -122,7 +122,7 @@ documentando que el 2º nivel se materializa como **`cited_by_id`** (8b): "citan
 > - **`build` ya NO es estrictamente "puro/sin red".** La frase de la decisión ("`build` sigue
 >   puro/sin red") **deja de ser cierta**: `build` hace requests `cited_by` a OpenAlex **cuando hay
 >   semillas aceptadas**. **Por qué (decisión del PO):** la co-citación necesita las semillas
->   **aceptadas**, que recién están disponibles en *build-time* (después de curar); correrla en `build`
+>   **aceptadas**, que solo están disponibles en *build-time* (después de curar); correrla en `build`
 >   es lo que hace que el camino one-shot del ADR 0037 produzca la red de co-citación sin un verbo
 >   aparte. **Sin semillas aceptadas, `build` es no-op de red (cero requests)** y mantiene su pureza
 >   de proyección (los proyectores siguen puros, ADR 0014). La pasada solo *puebla `cited_by_id`*; no

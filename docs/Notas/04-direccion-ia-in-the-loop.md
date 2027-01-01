@@ -98,8 +98,8 @@ El proyecto se movió de "tools bibliométricos" (metaknowledge/bibliometrix) ha
   tratan la **biblioteca curada longeva + las N bibliometrías como contexto** como columna.
 
 Frase de posicionamiento candidata (a validar):
-> *"La biblioteca de investigación abierta y curada por vos, donde la estructura de citación
-> es el contexto y la IA entra en los puntos que elegís — para encontrar no solo los papers,
+> *"La biblioteca de investigación abierta y curada por ti, donde la estructura de citación
+> es el contexto y la IA entra en los puntos que eliges — para encontrar no solo los papers,
 > sino las tensiones alrededor de tus ideas."*
 
 ## 6. Tensiones de diseño que este giro abre (sin resolver)
