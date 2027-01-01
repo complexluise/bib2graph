@@ -354,7 +354,7 @@ def run_curate_dump(
         raise DataError(
             f"No hay {scope_label} para exportar. "
             "Usá --scope all para exportar todo el corpus, o ejecutá "
-            "``b2g chain`` para agregar candidatos."
+            "'b2g chain' para agregar candidatos."
         )
 
     out_path = Path(out_path)
@@ -433,7 +433,7 @@ def run_curate_from_csv(
     if not csv_path.exists():
         raise DataError(
             f"El archivo CSV '{csv_path}' no existe. "
-            "Generalo primero con ``b2g curate dump``."
+            "Generalo primero con 'b2g curate dump'."
         )
 
     rows: list[dict[str, str]] = []
@@ -448,7 +448,7 @@ def run_curate_from_csv(
             raise DataError(
                 f"El CSV '{csv_path}' no tiene las columnas requeridas: "
                 f"{sorted(missing)}. "
-                "Asegurate de exportar con ``b2g curate dump`` y no borrar "
+                "Asegurate de exportar con 'b2g curate dump' y no borrar "
                 "las columnas obligatorias (id, decision)."
             )
 

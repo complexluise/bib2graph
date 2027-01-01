@@ -176,10 +176,12 @@ _EXIT_CODES: list[dict[str, Any]] = [
 
 #: Resumen de la superficie del CLI, para que un agente en frío sepa dónde
 #: parado sin salir del canal de invocación (ADR 0045 §Consecuencias:
-#: "10 verbos del ciclo + skill + schema").
+#: "verbos del ciclo + skill + schema"; ``hydrate`` se sumó con ADR 0068).
+#: Un test verifica que nombre a todos los comandos registrados en ``b2g``.
 _SURFACE_SUMMARY = (
-    "10 verbos del ciclo (init, seed, chain, build, export, status, validate, "
-    "read, curate, snapshot) + 2 comandos meta fuera del ciclo (skill, schema). "
+    "11 verbos del ciclo (init, seed, chain, hydrate, build, export, status, "
+    "validate, read, curate, snapshot) + 2 comandos meta fuera del ciclo "
+    "(skill, schema). "
     "'schema' no transiciona la FSM ni resuelve workspace."
 )
 
