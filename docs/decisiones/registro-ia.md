@@ -539,3 +539,14 @@ Hallazgos O1/O3 de la e2e de 0.16.0 (#385, #384). Diseño concreto propuesto por
 | 0058.1 | **Caché como tabla lateral `ref_doi_cache` por carril, sin subir `schema_version`** | Es derivada (perderla solo cuesta requests), como `paper_equivalences` (0055.4); una migración sería BREAKING sin datos que migrar | Alta: borrar la tabla no pierde información | Pendiente |
 | 0058.2 | **El caché guarda solo lo de filas incompletas** y se poda al completarse cada fila | Lo de filas completas ya está en `references_doi`; así el caché queda acotado al trabajo pendiente | Alta | Pendiente |
 | 0058.3 | **`chain` hace el merge sobre una copia en memoria** (#399): solo `persist_replace` escribe el carril | El merge sobre el corpus del store escribía en el `.duckdb` antes de dedup/refs→DOI; una corrida abortada dejaba el carril crecido y el reintento daba el ranking forward vacío | Alta | Pendiente |
+
+## 2026-12-31 — `curate dedup`: versiones del mismo trabajo (ADR 0070)
+
+Hallazgos G4-6 / G2-8 (#441). Diseño concreto propuesto por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0070.1 | **Umbral 0.90 con `token_sort_ratio`** y bloqueo por apellido del primer autor | Es el umbral que usó `salario_minimo/consolidar.py` (`difflib` > 0.9); el bloqueo evita fundir títulos genéricos de autores distintos y baja el costo | Alta: `--threshold` | Pendiente |
+| 0070.2 | **Grupo con dos DOIs publicados distintos → descartado** | Artículo vs capítulo o partes de una serie: no se adivina cuál es el trabajo (mismo criterio que 0055.3 con dos `doi:`) | Alta | Pendiente |
+| 0070.3 | **La nota `duplicado_de` va en el `source` del evento de rechazo** | Campo existente de provenance: sin cambio de schema ni migración | Alta | Pendiente |
+| 0070.4 | **Servicio en `service/dedup.py`**, no en `service/curate.py` | Aislar el cambio del trabajo paralelo de tags (#440) sobre `curate` | Alta | Pendiente |
