@@ -64,7 +64,7 @@ dependencies = [
     # comunidades Louvain; DECLARADO, nunca usado sin declarar (lección 7)
     "pyyaml>=6.0.3",
     # parser de specs declarativas (NetworkSpec YAML, Hito 9)
-    "rapidfuzz>=3,<4",
+    "rapidfuzz>=3,<5",
     # dedup fuzzy determinista (core desde #88; antes extra [dedup])
     # nx.pagerank (usado en intra_community_pagerank, ADR 0052 D3, #321)
     # requiere scipy via _pagerank_scipy; falla ruidoso sin esto
