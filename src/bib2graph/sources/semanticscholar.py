@@ -602,7 +602,9 @@ class SemanticScholarSource:
             data: list[dict[str, Any] | None] = resp.json()
             return data
 
-    def fetch_works_by_ids(self, ids: list[str]) -> Corpus:
+    def fetch_works_by_ids(
+        self, ids: list[str], *, source_kind: SourceKind | None = None
+    ) -> Corpus:
         """Trae papers completos de S2 a partir de una lista de IDs.
 
         Batchea en lotes de hasta 500 IDs (``POST /paper/batch``, límite del
@@ -617,6 +619,9 @@ class SemanticScholarSource:
 
         Args:
             ids: Lista de IDs de S2 (``paperId`` o ``DOI:10.…``).
+            source_kind: ``"chaining_backward"`` marca los papers como
+                referencias forrajeadas (``chain --materialize``, ADR 0064);
+                ``None`` (default) = evento ``fetched_by_id``.
 
         Returns:
             ``Corpus`` con los papers encontrados. IDs inexistentes (``None``
@@ -635,13 +640,25 @@ class SemanticScholarSource:
             for paper in papers:
                 if not paper:
                     continue  # ID no encontrado (S2 devuelve null posicional)
-                row = _paper_to_row(
-                    paper,
-                    equation_id="fetched_by_id",
-                    fetched_at=fetched_at,
-                    is_seed=False,
-                    action="fetched_by_id",
-                )
+                if source_kind == "chaining_backward":
+                    row = _paper_to_row(
+                        paper,
+                        equation_id=None,
+                        fetched_at=fetched_at,
+                        is_seed=False,
+                        action="fetched",
+                        chaining_hop=1,
+                        source_tag="chaining:backward",
+                        source_kind=source_kind,
+                    )
+                else:
+                    row = _paper_to_row(
+                        paper,
+                        equation_id="fetched_by_id",
+                        fetched_at=fetched_at,
+                        is_seed=False,
+                        action="fetched_by_id",
+                    )
                 all_rows.append(row)
 
         rows_with_ids = _rows_with_ids(all_rows)

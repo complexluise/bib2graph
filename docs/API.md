@@ -47,7 +47,7 @@ comandos de nivel superior, ni uno más):
 
 - **10 verbos del ciclo:** `init`, `seed`, `chain`, `curate` (grupo), `build`, `read` (grupo),
   `export`, `snapshot` (grupo), `status`, `validate`. (El par EXPORT/SNAPSHOT cuenta como uno; ADR 0037.)
-- **3 grupos noun-verb:** `read {list,stats,show,top}`, `curate {dump,apply,accept,reject,filter,dedup}`,
+- **3 grupos noun-verb:** `read {list,stats,show,top,refs}`, `curate {dump,apply,accept,reject,filter,dedup}`,
   `snapshot {create,restore}`. Un grupo **sin subcomando** imprime ayuda y sale **exit 0**; el `command`
   del envelope usa la **ruta completa** (`"read list"`).
 - **2 comandos meta** fuera del set de 10 (no son pasos del ciclo; ni FSM ni workspace):
@@ -259,7 +259,28 @@ en forward, default 50), **`--email`**, **`--preview`** (dry-run sin red ni tran
 desde `references_id`; forward exacto solo si hay `cited_by_id`). Transiciona a **`FORAGED`** y corre
 **automática la pasada refs→DOI** (§Enricher absorbido): el `--json` suma `data["enrichment"]`. `data =
 {candidates_found, new_candidates, total_papers, direction, depth, ranking_preview, observed_refs_count,
-loop_state, round, enrichment, budget_used, budget_stopped, workspace, provider}`.
+loop_state, round, enrichment, budget_used, budget_stopped, registered_refs, registered_refs_total,
+materialized, materialize?, next_commands?, workspace, provider}`.
+
+- **La base intelectual: el backward registra y, con `--materialize`, incorpora** (ADR [0064](decisiones/0064-base-intelectual-read-refs-y-backward-materialize.md), #435).
+  Sin flags, el backward solo registra lo observado en `referenced_but_not_fetched` (#54). La salida dice
+  cuántas quedaron: **`registered_refs`** (nuevas en esta corrida), **`registered_refs_total`** (del
+  carril) y **`materialized`**; en backward/both con referencias registradas suma
+  **`next_commands`** = `["b2g read refs --top 20", "b2g chain --direction backward --materialize
+  --min-scent 2"]` (con el `--scope` de la corrida, si se pasó), que el modo humano imprime.
+  - **`--materialize`** (solo `--direction backward`/`both`; con `forward` → exit 1) trae por id las
+    referencias backward elegidas y las incorpora como **candidatas** (`is_seed=false`,
+    `curation_status=candidate`), provenance `action="fetched"`, `chaining_hop=1`,
+    `source="chaining:backward"`, `source_kind="chaining_backward"`. Salen de
+    `referenced_but_not_fetched`; las no traídas siguen registradas. **Exige un tope:**
+    **`--min-scent N`** (citadas por al menos N papers-origen) y/o `--max-candidates N` (las N más
+    citadas; `--top` ya es la unidad escopada de semillas). Sin tope → exit 1 (sugiere `--min-scent 1`);
+    `--min-scent` sin `--materialize` → exit 1. Un request por lote de 100 ids, contado contra
+    `--budget`; al agotarse para limpio (`budget_stopped=true` + warning). Un fallo de red en la
+    materialización degrada con warning (no tira lo forrajeado). Suma
+    **`data["materialize"] = {selected, fetched, not_found, pending, min_scent}`**. La pasada refs→DOI
+    corre después y cubre las filas nuevas. `--preview --materialize` suma `materialize_estimate` y
+    `materialize_calls`.
 
 - **Forrajeo acotado — guardarraíles anti-footgun (#309, MVP aditivo).** El forrajeo forward es
   **multiplicativo** (cada semilla dispara sus propias llamadas) y su costo es invisible hasta que ya se
@@ -623,7 +644,7 @@ transición la define el verbo.
   `run_snapshot(provider=None)` fotografía todos los carriles y `run_restore` devuelve `provider` como
   token (`str`) solo si el parquet trae un carril; el CLI lo envuelve.
 
-**`read {list,stats,show,top}`** (grupo noun-verb, #156/#157): lectura pura del corpus (no transiciona).
+**`read {list,stats,show,top,refs}`** (grupo noun-verb, #156/#157; `refs` en #435): lectura pura del corpus (no transiciona).
 Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **solo ese carril**
 (default `workspace.json.source`; ADR 0053 D2.1); `data.provider` ecoa cuál (§`--source`).
 
@@ -681,6 +702,22 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   resolution, n_communities}`: `source = "build"` si usó la partición de `networks/<kind>/` (cache del
   carril consultado, no stale y sellada con el mismo `--scope`) —la misma `community` que viaja en
   `nodos.csv`/GraphML/Arrow—; si no, `"recomputed"` (mismo camino que `get_network`).
+- **`read refs`** — **la base intelectual** (ADR [0064](decisiones/0064-base-intelectual-read-refs-y-backward-materialize.md), #435): las referencias de `references_id` que
+  **no** están en el carril (ni por `id`, ni por `source_id`, ni por DOI), ordenadas por cuántos papers
+  del scope las citan (desempate id asc). Consolida en una entrada los ids de motor con el mismo DOI
+  y, entre las resueltas por red, las versiones de la misma obra (`group_work_versions` de
+  `curate dedup`, ADR 0070); los citantes se unen y los demás ids van a `aliases`. **`--top N`/`-n`** (default 20), **`--scope
+  [active|all|accepted|seeds]`** (qué papers cuentan como citantes; default `active`), **`--min-count
+  N`** (default 1), **`--no-network`**, **`--budget N`**, `--email`, `--source`. Título, año y DOI de las
+  N listadas se resuelven **por lotes de 100** (`fetch_works_by_ids`, un request por lote contra
+  `--budget`); con `--no-network` se usa lo local (DOI del par alineado `references_id`/`references_doi`
+  y del caché `ref_doi_cache`; título/año `null`) y se avisa. Un fallo de red degrada a lo local con
+  warning (exit 0). Es **read-only**. `data = {scope, top, min_count, total, refs: [{ref_id, count,
+  title, year, doi, aliases, registered}], resolved, network, budget_used, budget_stopped,
+  registered_total, fix_command, reason?}`; `fix_command` = `b2g chain --direction backward
+  --materialize --scope <scope> --min-scent <count de la última listada>`. Sin referencias → `refs: []`
+  + `reason` (exit 0). `--no-network` con `--budget`/`--email` → exit 1; `--top`/`--min-count` ≤ 0 →
+  `DataError` exit 2.
 
 **`skill add [--provider claude-code|opencode] [--user|--project] [--force]`** (comando meta, ADR
 [0039](decisiones/0039-skill-comando-meta-distribucion.md), enmendado por ADR
@@ -768,7 +805,7 @@ buscando `workspace.json`. Sin ninguno → error accionable que sugiere `b2g ini
 **`--source` — proveedor por invocación (ADR [0053](decisiones/0053-multiproveedor-seleccion-coexistencia-identidad.md) D1, #251, v1).**
 Opción **local** (después del verbo, como `--json`). En **`init`, `seed`, `chain` y `build`** elige la
 `Source` (Corte 1, #251). Desde el Corte 3b de #253 elige también el **carril** que leen o escriben
-**`curate {dump,apply,accept,reject,filter,dedup}`, `read {list,stats,show,top}`, `status`, `validate`,
+**`curate {dump,apply,accept,reject,filter,dedup}`, `read {list,stats,show,top,refs}`, `status`, `validate`,
 `export` y `snapshot create`** (en `snapshot create` el default no es un carril sino **todos**, ADR
 0059 D1). `snapshot restore` **no** la tiene: usa el carril del parquet (§`snapshot`). Valores: `click.Choice` derivado del registro de proveedores
 (`sources/registry.py::PROVIDERS`): hoy **`openalex | s2 | doaj`** (`doaj` entró con #252, Corte 5;
@@ -1190,6 +1227,24 @@ def get_top(ws: Workspace, *, n=10, kind="bibliographic_coupling", scope="active
     by_community=True (ADR 0065) suma by_community, singletons y partition (ver §`read top`).
     Raises DataError si kind inválido, n <= 0, k <= 0 con by_community, o la red
     falla genuinamente; StoreError si el store falla. (Detrás de `read top`.)"""
+
+def get_refs(ws: Workspace, *, n=20, scope="active", min_count=1, provider=None,
+             source=None, budget=None) -> dict[str, Any]:
+    """La base intelectual (ADR 0064, #435): referencias NO incorporadas (id/source_id/DOI) por nº
+    de papers del `scope` que las citan, consolidadas por DOI y por versiones de la misma obra
+    (`consolidate_refs`). `source=None` = sin red (DOIs locales: par alineado +
+    `ref_doi_cache`); con `source` resuelve título/año/DOI de las n listadas por lotes de 100
+    (`fetch_works_by_ids`), contando requests contra `budget`; un fallo de red degrada con warning.
+    Read-only. Devuelve {scope, top, min_count, total, refs: [{ref_id, count, title, year, doi,
+    aliases, registered}], resolved, network, budget_used, budget_stopped, registered_total,
+    fix_command, warnings, reason?}. Raises DataError si n/min_count <= 0 o budget < 0; StoreError.
+    (Detrás de `read refs`.)"""
+
+def consolidate_refs(entries: list[dict]) -> list[dict]:
+    """Une entradas {ref_id, citers: set, doi, title, year, aliases, authors_raw?} que son el mismo
+    trabajo: (1) mismo DOI (principal = más citantes, desempate id asc); (2) versiones según
+    `preprocessors.dedup.group_work_versions` (ADR 0070; necesita título/año/autores; principal =
+    su canónico). Citantes unidos; el resto de ids en `aliases`. Pura."""
 
 
 # --- Resolución inversa id→DOI/URL (#212, opción 1; sin red, sobre el corpus cargado) ---
@@ -2076,8 +2131,10 @@ el `Forager` y el `Enricher`):
   work]]`**: variante que **conserva la metadata** (`works_map`) que la misma request ya trae (cero red
   extra). La consume el Forager para materializar filas reales en el forward (no placeholders).
 - **`fetch_dois_for(ids) -> dict`**: resuelve `references_id`→DOI batcheando por OR (≤100, `select=id,doi`).
-- **`fetch_works_by_ids(ids) -> Corpus`**: materializa works desde sus IDs OpenAlex (batcheo OR ≤100).
-  Devuelve un `Corpus` con `is_seed=False`, `candidate`, `provenance[action="fetched_by_id"]`; IDs
+- **`fetch_works_by_ids(ids, *, source_kind=None) -> Corpus`**: materializa works desde sus IDs OpenAlex (batcheo OR ≤100).
+  Devuelve un `Corpus` con `is_seed=False`, `candidate`, `provenance[action="fetched_by_id"]`; con
+  `source_kind="chaining_backward"` (lo usa `chain --materialize`, ADR 0064) el evento es
+  `action="fetched"`, `chaining_hop=1`, `source="chaining:backward"` (mismo kwarg en S2); IDs
   inexistentes se omiten sin error; orden determinista; lista vacía → `Corpus` vacío sin tocar la red. Es
   el primitivo que materializaría lo observado por el backward chaining. Centraliza el mapeo JSON→Arrow
   vía `_work_to_row` (parametrizado por `is_seed`/`action`/`chaining_hop`/`source_tag`).
@@ -2183,7 +2240,8 @@ Desde el Corte 3a de ADR 0053 el `.duckdb` guarda **un carril por proveedor** y 
 a uno (§4.0). El contrato `TabularBackend` (Protocol) y su firma completa viven en **§1.4** (`to_arrow`, `add_paper`,
 `merge`, `apply_curation`, `filter_view`, `corpus_hash`, `__len__`, `__eq__`, y la tabla hermana
 append-only `referenced_but_not_fetched` vía `add_referenced_refs`/`referenced_refs_count`/
-`referenced_refs`, fuera del `corpus_hash`; §1.4 + §5). El `Store` de abajo es la costura de
+`referenced_refs` y `discard_referenced_refs` (quita las que `chain --materialize` incorporó, ADR 0064),
+fuera del `corpus_hash`; §1.4 + §5). El `Store` de abajo es la costura de
 persistencia/intercambio **externa**, distinta del backend del `Corpus`.
 
 ```python
@@ -3130,6 +3188,7 @@ b2g curate dump                                   # vuelca candidatos a exports/
 b2g curate apply curacion.csv                     # aplica accepted/rejected en lote
 b2g build --max-citing 50 --email tu@correo.org   # → BUILT; co-citación (cited_by) sobre las aceptadas
 b2g read top --kind bibliographic_coupling        # salida de investigación (nodos centrales + co-citación)
+b2g read refs --top 20                            # base intelectual: referencias más citadas aún no incorporadas
 b2g export --format graphml                        # serializa networks/ a exports/
 b2g export --format arrow --scope accepted         # corpus.arrow (Feather autoverificable, p/ consumidor programático)
 b2g export --format bibtex                          # corpus.bib (BibTeX, entry-type inferido)

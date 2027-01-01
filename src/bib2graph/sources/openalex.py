@@ -1165,7 +1165,9 @@ class OpenAlexSource:
 
         return resultado
 
-    def fetch_works_by_ids(self, ids: list[str]) -> Corpus:
+    def fetch_works_by_ids(
+        self, ids: list[str], *, source_kind: str | None = None
+    ) -> Corpus:
         """Trae works completos de OpenAlex a partir de una lista de IDs.
 
         Batchea la consulta en lotes de hasta 100 IDs por request, usando el
@@ -1186,6 +1188,11 @@ class OpenAlexSource:
         Args:
             ids: Lista de IDs de OpenAlex (p. ej. ``["W12345", "W67890"]``).
                 Se acepta con o sin prefijo URL; se normalizan a ID corto.
+            source_kind: ``"chaining_backward"`` marca los works como
+                referencias forrajeadas (``chain --materialize``, ADR 0064):
+                provenance ``action="fetched"``, ``chaining_hop=1``,
+                ``source="chaining:backward"``.  ``None`` (default) = evento
+                ``fetched_by_id`` sin ``source_kind``.
 
         Returns:
             ``Corpus`` con los works encontrados.  ``is_seed=False``,
@@ -1210,15 +1217,27 @@ class OpenAlexSource:
             filter_str = "openalex_id:" + "|".join(lote)
             works = self._fetch_batch_select(filter_str, select=_FIELDS)
             for work in works:
-                row = _work_to_row(
-                    work,
-                    equation_id="fetched_by_id",
-                    fetched_at=fetched_at,
-                    is_seed=False,
-                    action="fetched_by_id",
-                    # ADR 0050 D2 (#320): fetch_works_by_ids no es ni seed ni
-                    # chain — source_kind queda None (default).
-                )
+                if source_kind == "chaining_backward":
+                    row = _work_to_row(
+                        work,
+                        equation_id=None,
+                        fetched_at=fetched_at,
+                        is_seed=False,
+                        action="fetched",
+                        chaining_hop=1,
+                        source_tag="chaining:backward",
+                        source_kind=source_kind,
+                    )
+                else:
+                    row = _work_to_row(
+                        work,
+                        equation_id="fetched_by_id",
+                        fetched_at=fetched_at,
+                        is_seed=False,
+                        action="fetched_by_id",
+                        # ADR 0050 D2 (#320): fetch_works_by_ids no es ni seed
+                        # ni chain — source_kind queda None (default).
+                    )
                 all_rows.append(row)
 
         rows_with_ids = _rows_with_ids(all_rows)
