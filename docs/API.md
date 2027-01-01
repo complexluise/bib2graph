@@ -36,7 +36,11 @@ contrato del ADR [0021](decisiones/0021-cli-agente-native-contrato.md). Cada sub
 (envelope estable/versionado, también activable con **`B2G_JSON=1`**, ver §Envelope JSON) y exit codes
 (`0` éxito · `1` uso (B2GError `UsageError`) · `2` datos (`DataError`; también errores de parseo de
 Click tras la enmienda 2026-10-11 #283, re-canalizados como envelope en modo JSON) · `3` dependencia ·
-`4` red · `5` store/snapshot corrupto o bloqueado).
+`4` red · `5` store/snapshot corrupto o bloqueado). Una excepción **inesperada** (bug) también respeta
+el canal: con `--json` sale un envelope `ok:false`, `error.code="INTERNAL_ERROR"`, exit 1, y el
+traceback va a stderr; si el lector cierra el pipe del stdout (`b2g … --json | head`) el proceso sale
+con exit 1 sin traceback (ADR [0063](decisiones/0063-pulido-cli-y-envelope-ante-errores-inesperados.md)).
+La salida (envelope o texto) es siempre UTF-8, aun con la consola en cp1252.
 **Sin estado entre invocaciones:** el estado vive en el `library.duckdb` del **workspace** (opción global
 **opcional** `--workspace`; `--store` fue eliminada en #75).
 
@@ -48,7 +52,7 @@ comandos de nivel superior, ni uno más):
 - **11 verbos del ciclo:** `init`, `seed`, `chain`, `hydrate`, `curate` (grupo), `build`, `read`
   (grupo), `export`, `snapshot` (grupo), `status`, `validate`. (El par EXPORT/SNAPSHOT cuenta como uno;
   ADR 0037; `hydrate` por ADR [0068](decisiones/0068-sembrar-desde-listas-autores-institucion-e-hidratar.md).)
-- **3 grupos noun-verb:** `read {list,stats,show,top}`, `curate {dump,apply,accept,reject,filter,dedup}`,
+- **3 grupos noun-verb:** `read {list,stats,show,top,refs}`, `curate {dump,apply,accept,reject,filter,dedup}`,
   `snapshot {create,restore}`. Un grupo **sin subcomando** imprime ayuda y sale **exit 0**; el `command`
   del envelope usa la **ruta completa** (`"read list"`).
 - **2 comandos meta** fuera del set de 10 (no son pasos del ciclo; ni FSM ni workspace):
@@ -64,7 +68,9 @@ retiraron el **entry-point legado `bib2graph`** (queda solo `b2g`), el flag **`b
 alias: se retiró por completo** (su capacidad es `build --thesaurus`, #164).
 
 **`status`** expone el ciclo: estado actual del FSM (`SEEDED/FORAGED/FILTERED/BUILT/MONITORED`, dominio
-en `bib2graph.cycle`), `transitions_available`, `curation_available` (`accept`/`reject` siempre
+en `bib2graph.cycle`), `transitions_available` (solo **verbos reales** del CLI, `cycle.CLI_VERBS`:
+re-sembrar = `seed`, curar = `curate`, leer = `read`; ADR
+[0063](decisiones/0063-pulido-cli-y-envelope-ante-errores-inesperados.md)), `curation_available` (`accept`/`reject` siempre
 disponibles, curación transversal), `round` (contador de ronda con `reseed`), conteos por
 `curation_status`, `workspace: {root, source}` (el bloque hoy es **universal** en los comandos del
 ciclo, ADR 0045 #259 — ver §Envelope), `migration_v4_conflicts` (hasta 10 ids con conflicto de curación de la
@@ -145,7 +151,8 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
   0 papers sepa aflojar la ecuación en vez de agregarle términos).
 - **`--spec equation.yaml`** — la misma siembra parametrizada por un YAML versionable (clave raíz
   `equation:`, modelo `EquationSpec`, §2; paridad 1:1 flag ⇄ campo).
-- **`--from-bib <archivo.bib>`** — siembra desde BibTeX local **sin red** (`BibtexSource.load`);
+- **`--from-bib <archivo.bib>`** — siembra desde BibTeX local **sin red** (`BibtexSource.load`; un
+  `.bib` que no es UTF-8 se lee como cp1252 con un `warning`, ADR 0063);
   `is_seed=True`/`candidate`, transiciona a `SEEDED` (o reseed → ronda++). `data = {papers_added,
   papers_fetched, papers_existing, papers_duplicated_in_batch, untitled, skipped_entries, total_papers, round, reseeded}` (sin
   `executed_query`/`translation_report`). **Conteos (todas las formas de `seed`, #359):** `papers_added`
@@ -297,7 +304,28 @@ en forward, default 50), **`--email`**, **`--preview`** (dry-run sin red ni tran
 desde `references_id`; forward exacto solo si hay `cited_by_id`). Transiciona a **`FORAGED`** y corre
 **automática la pasada refs→DOI** (§Enricher absorbido): el `--json` suma `data["enrichment"]`. `data =
 {candidates_found, new_candidates, total_papers, direction, depth, ranking_preview, observed_refs_count,
-loop_state, round, enrichment, budget_used, budget_stopped, workspace, provider}`.
+loop_state, round, enrichment, budget_used, budget_stopped, registered_refs, registered_refs_total,
+materialized, materialize?, next_commands?, workspace, provider}`.
+
+- **La base intelectual: el backward registra y, con `--materialize`, incorpora** (ADR [0064](decisiones/0064-base-intelectual-read-refs-y-backward-materialize.md), #435).
+  Sin flags, el backward solo registra lo observado en `referenced_but_not_fetched` (#54). La salida dice
+  cuántas quedaron: **`registered_refs`** (nuevas en esta corrida), **`registered_refs_total`** (del
+  carril) y **`materialized`**; en backward/both con referencias registradas suma
+  **`next_commands`** = `["b2g read refs --top 20", "b2g chain --direction backward --materialize
+  --min-scent 2"]` (con el `--scope` de la corrida, si se pasó), que el modo humano imprime.
+  - **`--materialize`** (solo `--direction backward`/`both`; con `forward` → exit 1) trae por id las
+    referencias backward elegidas y las incorpora como **candidatas** (`is_seed=false`,
+    `curation_status=candidate`), provenance `action="fetched"`, `chaining_hop=1`,
+    `source="chaining:backward"`, `source_kind="chaining_backward"`. Salen de
+    `referenced_but_not_fetched`; las no traídas siguen registradas. **Exige un tope:**
+    **`--min-scent N`** (citadas por al menos N papers-origen) y/o `--max-candidates N` (las N más
+    citadas; `--top` ya es la unidad escopada de semillas). Sin tope → exit 1 (sugiere `--min-scent 1`);
+    `--min-scent` sin `--materialize` → exit 1. Un request por lote de 100 ids, contado contra
+    `--budget`; al agotarse para limpio (`budget_stopped=true` + warning). Un fallo de red en la
+    materialización degrada con warning (no tira lo forrajeado). Suma
+    **`data["materialize"] = {selected, fetched, not_found, pending, min_scent}`**. La pasada refs→DOI
+    corre después y cubre las filas nuevas. `--preview --materialize` suma `materialize_estimate` y
+    `materialize_calls`.
 
 - **Forrajeo acotado — guardarraíles anti-footgun (#309, MVP aditivo).** El forrajeo forward es
   **multiplicativo** (cada semilla dispara sus propias llamadas) y su costo es invisible hasta que ya se
@@ -396,7 +424,10 @@ la sincroniza a las filas del mismo `id` en los otros carriles (§4.0, ADR 0053 
   CSV sin `id`/`decision` o `decision` inválida → `DataError` exit 2. IDs huérfanos → `not_found_count` +
   aviso (no no-op silencioso). `data = {accepted_count, rejected_count, skipped_count, not_found_count,
   total_rows}`. **`note` se ignora en apply** (advisory). Lee el CSV con `utf-8-sig`: **tolera el
-  BOM UTF-8** que Excel-Windows agrega al guardar como UTF-8 (#238, política Excel-friendly de #214).
+  BOM UTF-8** que Excel-Windows agrega al guardar como UTF-8 (#238, política Excel-friendly de #214); si
+  el archivo no es UTF-8 (Excel lo guardó en cp1252) lo lee como cp1252 y lo avisa en `warnings`. La
+  columna `id` acepta id interno, DOI en cualquier forma (`https://doi.org/…`, `DOI: …`, mayúsculas) o
+  `source_id`, igual que `curate accept`/`reject` (ADR 0063).
 - **`curate accept [--ids ...] [SELECTOR] [--by NOMBRE]`** / **`curate reject [--ids ...] [SELECTOR]
   [--by NOMBRE]`** — acepta/rechaza por **identificador** y/o por **selector declarativo** (curación
   masiva, #308). **`--ids` ya NO es obligatorio.** **Cada `--ids` acepta las tres formas: id interno,
@@ -483,6 +514,9 @@ Sin `--fields` sale todo lo presente menos `abstract`. Campo desconocido, lista 
 transiciona** la FSM. A diferencia de `graphml`/`csv` (que serializan **redes de build** releyendo
 `networks/`), estos serializan el **corpus** del store vivo:
 
+- **Nombre por carril** (ADR 0063): el carril `openalex` escribe `corpus.arrow`/`corpus.bib`; cualquier
+  otro lleva el carril en el nombre (`corpus.s2.arrow`, `corpus.doaj.bib`), así exportar un carril no
+  pisa el archivo de otro. Un `--out-dir` relativo se devuelve absoluto en `data.out_dir`.
 - **`--format arrow`** → escribe **`corpus.arrow`** = **Feather / Arrow IPC** (**no** parquet), vía
   `ArrowExporter` (`exporters/arrow.py`). Si hay `b2g build` previo del kind pedido, la tabla se
   extiende con la **red tipada** (columnas struct anidadas + metadata `network_type`/…; ADR 0052 D1) —
@@ -621,7 +655,10 @@ cambia** (la pasada 8b de co-citación sigue atada a `accepted`, ADR 0025). **`-
 `empty_networks`, `maturity` (ver Apéndice), `enrichment` (si la pasada de red `cited_by` falla —
 timeout, 401/403—, `build` **no falla**: construye las redes con lo que hay, suma un `warning`
 accionable y `enrichment = {"cited_by_failed": true}`; 0.16.0), `thesaurus` (si se pasó `--thesaurus`),
-`workspace` y `provider` (§`--source`).
+`workspace` y `provider` (§`--source`). **Build sin papers** (ADR 0063): si el carril está vacío el
+`warning` pide sembrar y `data.fix_command = "b2g seed --equation '<ecuación>'"`; si el scope filtró todo,
+el `warning` dice cuántos papers quedaron afuera y `fix_command` propone otro scope (`--scope active` para
+`accepted`/`seeds`, `--scope all` si todo está rechazado).
 
 **`snapshot {create, restore}`** (grupo noun-verb, #163). Fuente única en `service/snapshot.py`. La
 transición la define el verbo.
@@ -630,7 +667,10 @@ transición la define el verbo.
   (parquet + `manifest.json`, ADR 0017). **`--out-dir`** override opcional (default
   `<workspace>/snapshots/`). **NO transiciona.** `data = {snapshot_dir, corpus_hash, total_papers,
   schema_version, maturity, providers}`; `providers = {<carril>: <papers>}` de lo que lleva el
-  snapshot.
+  snapshot; `snapshot_dir` siempre absoluto. El `manifest.json` trae las `equations` de la tabla lateral
+  y un `chaining` **derivado de la procedencia** (`direction` según los eventos `chaining_forward`/
+  `chaining_backward` y las refs backward observadas, `depth` = `chaining_hop` máximo,
+  `max_candidates = null`); `null` si nunca se encadenó (ADR 0063).
 - **`snapshot restore --from-corpus <parquet>`** (= ex verbo plano `restore`): **rehidrata un corpus ya
   curado SIN red** (lee con `CORPUS_SCHEMA`, `Corpus.from_arrow`, merge+dedup+persist; cero llamadas a
   OpenAlex). **Preserva la curación** (`decision`/`curation_status`/`is_seed`, D3) y **reconstruye la
@@ -661,7 +701,7 @@ transición la define el verbo.
   `run_snapshot(provider=None)` fotografía todos los carriles y `run_restore` devuelve `provider` como
   token (`str`) solo si el parquet trae un carril; el CLI lo envuelve.
 
-**`read {list,stats,show,top}`** (grupo noun-verb, #156/#157): lectura pura del corpus (no transiciona).
+**`read {list,stats,show,top,refs}`** (grupo noun-verb, #156/#157; `refs` en #435): lectura pura del corpus (no transiciona).
 Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **solo ese carril**
 (default `workspace.json.source`; ADR 0053 D2.1); `data.provider` ecoa cuál (§`--source`).
 
@@ -719,6 +759,22 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   resolution, n_communities}`: `source = "build"` si usó la partición de `networks/<kind>/` (cache del
   carril consultado, no stale y sellada con el mismo `--scope`) —la misma `community` que viaja en
   `nodos.csv`/GraphML/Arrow—; si no, `"recomputed"` (mismo camino que `get_network`).
+- **`read refs`** — **la base intelectual** (ADR [0064](decisiones/0064-base-intelectual-read-refs-y-backward-materialize.md), #435): las referencias de `references_id` que
+  **no** están en el carril (ni por `id`, ni por `source_id`, ni por DOI), ordenadas por cuántos papers
+  del scope las citan (desempate id asc). Consolida en una entrada los ids de motor con el mismo DOI
+  y, entre las resueltas por red, las versiones de la misma obra (`group_work_versions` de
+  `curate dedup`, ADR 0070); los citantes se unen y los demás ids van a `aliases`. **`--top N`/`-n`** (default 20), **`--scope
+  [active|all|accepted|seeds]`** (qué papers cuentan como citantes; default `active`), **`--min-count
+  N`** (default 1), **`--no-network`**, **`--budget N`**, `--email`, `--source`. Título, año y DOI de las
+  N listadas se resuelven **por lotes de 100** (`fetch_works_by_ids`, un request por lote contra
+  `--budget`); con `--no-network` se usa lo local (DOI del par alineado `references_id`/`references_doi`
+  y del caché `ref_doi_cache`; título/año `null`) y se avisa. Un fallo de red degrada a lo local con
+  warning (exit 0). Es **read-only**. `data = {scope, top, min_count, total, refs: [{ref_id, count,
+  title, year, doi, aliases, registered}], resolved, network, budget_used, budget_stopped,
+  registered_total, fix_command, reason?}`; `fix_command` = `b2g chain --direction backward
+  --materialize --scope <scope> --min-scent <count de la última listada>`. Sin referencias → `refs: []`
+  + `reason` (exit 0). `--no-network` con `--budget`/`--email` → exit 1; `--top`/`--min-count` ≤ 0 →
+  `DataError` exit 2.
 
 **`skill add [--provider claude-code|opencode] [--user|--project] [--force]`** (comando meta, ADR
 [0039](decisiones/0039-skill-comando-meta-distribucion.md), enmendado por ADR
@@ -758,7 +814,8 @@ resultado en cualquier invocación). `data = {contract_version, envelope_schema,
 surface_summary}`: **`contract_version`** = `ENVELOPE_SCHEMA_VERSION` (hoy `"1"`); **`envelope_schema`**
 = JSON-schema Draft-07 simplificado del envelope `{schema, ok, command, exit_code, data, warnings,
 error}` (incluye `error.subcode` como propiedad opcional); **`exit_codes`** = los 6 (0–5) con `name` y
-`meaning` (el 4 menciona `subcode`); **`surface_summary`** = descripción textual de la superficie
+`meaning` (el 4 menciona `subcode`; el 1 suma `also_exit_codes: [2]` —los errores de parseo de Click
+llevan `USAGE_ERROR` con exit 2— y `also_error_codes: ["INTERNAL_ERROR"]`, ADR 0063); **`surface_summary`** = descripción textual de la superficie
 ("10 verbos del ciclo + skill + schema"). Ver `cli/commands/schema.py::build_schema_data()`.
 
 ```bash
@@ -771,7 +828,9 @@ b2g schema             # resumen humano: versión, exit codes y superficie (stde
 `doi != NULL AND source_id IS NULL`, consulta OpenAlex
 (`OpenAlexSource.fetch_dois_to_openalex_ids` vía `service/resolve.py::resolve_dois`) y puebla
 `source_id`; **idempotente**, persiste con `persist_replace`. **`--email`** (polite pool). Suma
-`data["resolve"] = {resolved, total_with_doi, already_resolved, total_papers}`. **NO transiciona.** Red
+`data["resolve"] = {resolved, total_with_doi, already_resolved, total_papers, unresolved,
+unresolved_dois}` (`unresolved_dois`: los DOIs canónicos que OpenAlex no reconoció, hasta 50; un
+`warning` los nombra, ADR 0063). **NO transiciona.** Red
 caída → `NetworkError` exit 4; store bloqueado → `StoreError` exit 5. (El ex verbo suelto `b2g resolve`
 se retiró en 0.12.0: su ruta única es `seed --from-bib --resolve`.) Desde ADR 0068 `--resolve` además hidrata las filas del `.bib` (§`hydrate`); para completar un corpus existente, `b2g hydrate`.
 
@@ -820,7 +879,7 @@ buscando `workspace.json`. Sin ninguno → error accionable que sugiere `b2g ini
 **`--source` — proveedor por invocación (ADR [0053](decisiones/0053-multiproveedor-seleccion-coexistencia-identidad.md) D1, #251, v1).**
 Opción **local** (después del verbo, como `--json`). En **`init`, `seed`, `chain` y `build`** elige la
 `Source` (Corte 1, #251). Desde el Corte 3b de #253 elige también el **carril** que leen o escriben
-**`curate {dump,apply,accept,reject,filter,dedup}`, `read {list,stats,show,top}`, `status`, `validate`,
+**`curate {dump,apply,accept,reject,filter,dedup}`, `read {list,stats,show,top,refs}`, `status`, `validate`,
 `export` y `snapshot create`** (en `snapshot create` el default no es un carril sino **todos**, ADR
 0059 D1). `snapshot restore` **no** la tiene: usa el carril del parquet (§`snapshot`). Valores: `click.Choice` derivado del registro de proveedores
 (`sources/registry.py::PROVIDERS`): hoy **`openalex | s2 | doaj`** (`doaj` entró con #252, Corte 5;
@@ -1244,6 +1303,24 @@ def get_top(ws: Workspace, *, n=10, kind="bibliographic_coupling", scope="active
     by_community=True (ADR 0065) suma by_community, singletons y partition (ver §`read top`).
     Raises DataError si kind inválido, n <= 0, k <= 0 con by_community, o la red
     falla genuinamente; StoreError si el store falla. (Detrás de `read top`.)"""
+
+def get_refs(ws: Workspace, *, n=20, scope="active", min_count=1, provider=None,
+             source=None, budget=None) -> dict[str, Any]:
+    """La base intelectual (ADR 0064, #435): referencias NO incorporadas (id/source_id/DOI) por nº
+    de papers del `scope` que las citan, consolidadas por DOI y por versiones de la misma obra
+    (`consolidate_refs`). `source=None` = sin red (DOIs locales: par alineado +
+    `ref_doi_cache`); con `source` resuelve título/año/DOI de las n listadas por lotes de 100
+    (`fetch_works_by_ids`), contando requests contra `budget`; un fallo de red degrada con warning.
+    Read-only. Devuelve {scope, top, min_count, total, refs: [{ref_id, count, title, year, doi,
+    aliases, registered}], resolved, network, budget_used, budget_stopped, registered_total,
+    fix_command, warnings, reason?}. Raises DataError si n/min_count <= 0 o budget < 0; StoreError.
+    (Detrás de `read refs`.)"""
+
+def consolidate_refs(entries: list[dict]) -> list[dict]:
+    """Une entradas {ref_id, citers: set, doi, title, year, aliases, authors_raw?} que son el mismo
+    trabajo: (1) mismo DOI (principal = más citantes, desempate id asc); (2) versiones según
+    `preprocessors.dedup.group_work_versions` (ADR 0070; necesita título/año/autores; principal =
+    su canónico). Citantes unidos; el resto de ids en `aliases`. Pura."""
 
 
 # --- Resolución inversa id→DOI/URL (#212, opción 1; sin red, sobre el corpus cargado) ---
@@ -1973,7 +2050,7 @@ ausentes** (no `null`/no vacías — el Arrow no las trae, el schema no las decl
 ```json
 {
   "warnings": [
-    "no network computed; run 'b2g build' first to attach a typed network to the export"
+    "no hay red calculada: el corpus se exporta sin columnas de red. Corré 'b2g build' para adjuntar una red tipada al export (o pasá --no-network para exportar sin red y sin este aviso)."
   ]
 }
 ```
@@ -2130,10 +2207,12 @@ el `Forager` y el `Enricher`):
   work]]`**: variante que **conserva la metadata** (`works_map`) que la misma request ya trae (cero red
   extra). La consume el Forager para materializar filas reales en el forward (no placeholders).
 - **`fetch_dois_for(ids) -> dict`**: resuelve `references_id`→DOI batcheando por OR (≤100, `select=id,doi`).
-- **`fetch_works_by_ids(ids, *, is_seed=False, equation_id="fetched_by_id", action="fetched_by_id",
-  source_kind=None) -> Corpus`**: materializa works desde sus IDs OpenAlex (batcheo OR ≤100).
-  Por defecto devuelve un `Corpus` con `is_seed=False`, `candidate`, `provenance[action="fetched_by_id"]`
-  (`seed --from-list` pasa `is_seed=True` y el `equation_id` de la lista); IDs
+- **`fetch_works_by_ids(ids, *, source_kind=None, equation_id=None) -> Corpus`**: materializa works desde sus IDs OpenAlex (batcheo OR ≤100).
+  Devuelve un `Corpus` con `is_seed=False`, `candidate`, `provenance[action="fetched_by_id"]`; con
+  `source_kind="chaining_backward"` (lo usa `chain --materialize`, ADR 0064) el evento es
+  `action="fetched"`, `chaining_hop=1`, `source="chaining:backward"` (mismo kwarg en S2); con
+  `source_kind="seed_equation"` y `equation_id` (`seed --from-list`, ADR 0068) entran como
+  semillas de esa ecuación; IDs
   inexistentes se omiten sin error; orden determinista; lista vacía → `Corpus` vacío sin tocar la red. Es
   el primitivo que materializaría lo observado por el backward chaining. Centraliza el mapeo JSON→Arrow
   vía `_work_to_row` (parametrizado por `is_seed`/`action`/`chaining_hop`/`source_tag`).
@@ -2246,7 +2325,8 @@ Desde el Corte 3a de ADR 0053 el `.duckdb` guarda **un carril por proveedor** y 
 a uno (§4.0). El contrato `TabularBackend` (Protocol) y su firma completa viven en **§1.4** (`to_arrow`, `add_paper`,
 `merge`, `apply_curation`, `filter_view`, `corpus_hash`, `__len__`, `__eq__`, y la tabla hermana
 append-only `referenced_but_not_fetched` vía `add_referenced_refs`/`referenced_refs_count`/
-`referenced_refs`, fuera del `corpus_hash`; §1.4 + §5). El `Store` de abajo es la costura de
+`referenced_refs` y `discard_referenced_refs` (quita las que `chain --materialize` incorporó, ADR 0064),
+fuera del `corpus_hash`; §1.4 + §5). El `Store` de abajo es la costura de
 persistencia/intercambio **externa**, distinta del backend del `Corpus`.
 
 ```python
@@ -2689,7 +2769,9 @@ class Preprocessor:
     (R2): un único datetime.now(UTC) por invocación, igual que `decided_at` en curación."""
     def normalize(self, corpus: Corpus, *, applied_at: datetime | None = None) -> Corpus:
         """Normalización CONSERVADORA (decisión b=A): authors_id (lowercase + quitar acentos +
-        colapso de espacios) y language (subtag ISO 639-1 primario). SIN fuzzy (eso es el dedup,
+        colapso de espacios) y language (subtag ISO 639-1 primario); además repara a UTF-8 válido
+        los textos libres (title/abstract/source/publisher y listas *_raw): mojibake cp1252 en el
+        rango C1 y sustitutos sueltos (ADR 0063). SIN fuzzy (eso es el dedup,
         §11), SIN columna de periodización. Idempotente. NO muta el corpus de entrada. Corre
         AUTOMÁTICAMENTE en la ingesta (helper `normalize_and_dedup`, ADR 0031)."""
     def apply_thesaurus(self, corpus: Corpus, thesaurus: dict | Path, *,
@@ -3193,6 +3275,7 @@ b2g curate dump                                   # vuelca candidatos a exports/
 b2g curate apply curacion.csv                     # aplica accepted/rejected en lote
 b2g build --max-citing 50 --email tu@correo.org   # → BUILT; co-citación (cited_by) sobre las aceptadas
 b2g read top --kind bibliographic_coupling        # salida de investigación (nodos centrales + co-citación)
+b2g read refs --top 20                            # base intelectual: referencias más citadas aún no incorporadas
 b2g export --format graphml                        # serializa networks/ a exports/
 b2g export --format arrow --scope accepted         # corpus.arrow (Feather autoverificable, p/ consumidor programático)
 b2g export --format bibtex                          # corpus.bib (BibTeX, entry-type inferido)

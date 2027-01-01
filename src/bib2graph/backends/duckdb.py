@@ -2004,6 +2004,27 @@ class DuckDBBackend:
         ).fetchall()
         return {str(p): int(n) for p, n in rows}
 
+    def discard_referenced_refs(self, ref_ids: list[str]) -> int:
+        """Quita del carril los IDs ya incorporados al corpus (ADR 0064).
+
+        Args:
+            ref_ids: IDs a quitar de ``referenced_but_not_fetched``.
+
+        Returns:
+            Número de filas quitadas (IDs ausentes no cuentan).
+        """
+        if not ref_ids:
+            return 0
+        lane = self._provider.value
+        before = self.referenced_refs_count()
+        with self._transaction():
+            self._con.executemany(
+                "DELETE FROM referenced_but_not_fetched "
+                "WHERE provider = ? AND ref_id = ?",
+                [[lane, rid] for rid in sorted(set(ref_ids))],
+            )
+        return before - self.referenced_refs_count()
+
     def referenced_refs_count(self) -> int:
         """Número de IDs en ``referenced_but_not_fetched``.
 

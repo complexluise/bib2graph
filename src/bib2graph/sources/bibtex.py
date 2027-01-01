@@ -27,9 +27,9 @@ from __future__ import annotations
 import logging
 import warnings
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
+from bib2graph._text import read_text_lenient
 from bib2graph.constants import (
     DEFAULT_PROVIDER,
     Col,
@@ -318,7 +318,10 @@ class BibtexSource:
                 "o uv sync --extra bibtex"
             ) from exc
 
-        bib_text = Path(path).read_text(encoding="utf-8")
+        # G3-18: un .bib en cp1252 (gestores viejos en Windows) no revienta.
+        bib_text, encoding_warning = read_text_lenient(path)
+        if encoding_warning is not None:
+            warnings.warn(encoding_warning, UserWarning, stacklevel=2)
 
         try:
             entries = _parse_bib_entries(bib_text, path=path)

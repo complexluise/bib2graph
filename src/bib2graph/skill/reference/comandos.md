@@ -16,7 +16,9 @@ esta lista no coincide con el `--help` instalado, manda el `--help`.
   `--email`
 - `chain` — `--direction backward|forward|both` (default `both`) · `--depth 1` ·
   `--max-candidates` · `--max-citing` (default 50) · `--preview` · `--since` ·
-  origen acotado (excluyentes): `--ids` | `--top N` | `--scope` · `--budget N`
+  origen acotado (excluyentes): `--ids` | `--top N` | `--scope` · `--budget N` ·
+  `--materialize` + `--min-scent N` y/o `--max-candidates N` (el backward
+  incorpora sus referencias como candidatas; sin él solo las registra)
 - `curate dump` (`--scope candidates|seeds|all`, `--out`) · `curate apply <csv>`
   (`--by`) · `curate accept|reject` (`--ids`, `--query`, `--year-gte/--year-lte`,
   `--language`, `--type`, `--min-citations`, `--by`) · `curate filter` (mismos
@@ -25,7 +27,9 @@ esta lista no coincide con el `--help` instalado, manda el `--help`.
   `--min-weight` · `--max-citing` · `--thesaurus` · `--out-dir` · `--email`
 - `read list` (`--query`, `--status`, `--seeds|--candidates`, `--year`) ·
   `read stats --group-by status|year|is_seed|language|provider` ·
-  `read show --id` (id interno, DOI o W…) · `read top` (`--top N`, `--kind`, `--scope`)
+  `read show --id` (id interno, DOI o W…) · `read top` (`--top N`, `--kind`, `--scope`) ·
+  `read refs` (referencias más citadas aún no incorporadas: `--top N`, `--scope`,
+  `--min-count`, `--no-network`, `--budget`)
 - `export` — `--format graphml|csv|arrow|bibtex` · `--scope` (arrow/bibtex) ·
   `--network-type` · `--no-network` · `--out-dir`
 - `snapshot create` (`--out-dir`) · `snapshot restore --from-corpus` · `status` ·
@@ -40,8 +44,6 @@ versión. No los inventes; usá el camino disponible y decíselo al usuario.
 | Necesidad | No existe | Camino actual |
 |---|---|---|
 | Ver cuántos resultados tiene una ecuación | conteo en `seed --preview` | `scripts/contar.py` con el filtro del preview (`ecuaciones.md` §Medir) |
-| Ver las referencias más citadas con título | un verbo de lectura de referencias | ranking en `chain --direction backward --json` + conteo sobre `exports/corpus.arrow`; traerlas con `seed --native` (`forrajeo.md`) |
-| Incorporar las referencias del backward al corpus | materializar desde `chain` | escribí los `W…` en un `.txt` y `seed --from-list refs.txt --label backward` (entran como semillas) |
 | Filtrar por tipo o idioma al sembrar | campos `type`/`language` en `--spec` | `seed --native` con `type:` y `language:` |
 | Etiquetas o capas (núcleo / contraste) | etiquetas de curación | prefijo en la `note` del CSV de curación y una tabla propia |
 | Deduplicar versiones del mismo trabajo | dedup por título | marcarlas en la curación (rechazar la versión no publicada) |

@@ -37,7 +37,7 @@ import pyarrow as pa
 from bib2graph.constants import Col, CurationStatus, Provider, normalize_doi
 from bib2graph.corpus import Corpus, EquationRef, _rows_with_ids
 from bib2graph.foraging.base import CallBudget
-from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent, SourceKind
+from bib2graph.schemas import CORPUS_SCHEMA, ProvenanceEvent
 from bib2graph.service.errors import NetworkError
 from bib2graph.sources._http import (
     HTTP_TIMEOUT,
@@ -1176,10 +1176,8 @@ class OpenAlexSource:
         self,
         ids: list[str],
         *,
-        is_seed: bool = False,
-        equation_id: str | None = "fetched_by_id",
-        action: str = "fetched_by_id",
-        source_kind: SourceKind | None = None,
+        source_kind: str | None = None,
+        equation_id: str | None = None,
     ) -> Corpus:
         """Trae works completos de OpenAlex a partir de una lista de IDs.
 
@@ -1198,16 +1196,18 @@ class OpenAlexSource:
         Las filas del ``Corpus`` retornado se ordenan por ``id`` canónico (D1)
         para garantizar determinismo entre corridas (ADR 0017).
 
-        ``seed --from-list`` (ADR 0068) pasa ``is_seed=True`` con el
-        ``equation_id`` de la lista y ``source_kind="seed_equation"``.
-
         Args:
             ids: Lista de IDs de OpenAlex (p. ej. ``["W12345", "W67890"]``).
                 Se acepta con o sin prefijo URL; se normalizan a ID corto.
-            is_seed: Marca las filas como semilla.
-            equation_id: ``equation_id`` de la procedencia.
-            action: ``action`` de la procedencia.
-            source_kind: ``source_kind`` de la procedencia (ADR 0050 D2).
+            source_kind: ``"chaining_backward"`` marca los works como
+                referencias forrajeadas (``chain --materialize``, ADR 0064):
+                provenance ``action="fetched"``, ``chaining_hop=1``,
+                ``source="chaining:backward"``.  ``"seed_equation"`` los marca
+                como semillas de la ecuación ``equation_id`` (``seed
+                --from-list``, ADR 0068): ``is_seed=True``, ``action="fetched"``.
+                ``None`` (default) = evento ``fetched_by_id`` sin ``source_kind``.
+            equation_id: Ecuación de procedencia; solo con
+                ``source_kind="seed_equation"``.
 
         Returns:
             ``Corpus`` con los works encontrados.  Por defecto ``is_seed=False``,
@@ -1232,14 +1232,36 @@ class OpenAlexSource:
             filter_str = "openalex_id:" + "|".join(lote)
             works = self._fetch_batch_select(filter_str, select=_FIELDS)
             for work in works:
-                row = _work_to_row(
-                    work,
-                    equation_id=equation_id,
-                    fetched_at=fetched_at,
-                    is_seed=is_seed,
-                    action=action,
-                    source_kind=source_kind,
-                )
+                if source_kind == "chaining_backward":
+                    row = _work_to_row(
+                        work,
+                        equation_id=None,
+                        fetched_at=fetched_at,
+                        is_seed=False,
+                        action="fetched",
+                        chaining_hop=1,
+                        source_tag="chaining:backward",
+                        source_kind=source_kind,
+                    )
+                elif source_kind == "seed_equation":
+                    row = _work_to_row(
+                        work,
+                        equation_id=equation_id,
+                        fetched_at=fetched_at,
+                        is_seed=True,
+                        action="fetched",
+                        source_kind=source_kind,
+                    )
+                else:
+                    row = _work_to_row(
+                        work,
+                        equation_id="fetched_by_id",
+                        fetched_at=fetched_at,
+                        is_seed=False,
+                        action="fetched_by_id",
+                        # ADR 0050 D2 (#320): fetch_works_by_ids no es ni seed
+                        # ni chain — source_kind queda None (default).
+                    )
                 all_rows.append(row)
 
         rows_with_ids = _rows_with_ids(all_rows)

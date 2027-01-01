@@ -249,6 +249,8 @@ def apply_cmd(
     # ADR 0045 (#259): eco de workspace + warning accionable en walk-up.
     data["workspace"] = workspace_echo(ws)
     data["provider"] = provider_echo(provider, origin)
+    # G3-18: aviso de lectura en cp1252 (CSV guardado por Excel en Windows).
+    apply_warnings: list[str] = list(data.pop("warnings", None) or [])
 
     if json_mode(json_output):
         envelope = build_envelope(
@@ -256,10 +258,12 @@ def apply_cmd(
             ok=True,
             data=data,
             exit_code=0,
-            warnings=workspace_walkup_warning(ws) or None,
+            warnings=(apply_warnings + workspace_walkup_warning(ws)) or None,
         )
         emit(envelope)
     else:
+        for w in apply_warnings:
+            emit_human(f"Advertencia: {w}")
         emit_human(
             f"Importados: {data['accepted_count']} aceptados, "
             f"{data['rejected_count']} rechazados, "
@@ -269,7 +273,7 @@ def apply_cmd(
             emit_human(
                 f"Advertencia: {data['not_found_count']} IDs del CSV no se "
                 "encontraron en el corpus (posibles typos). "
-                "Verificá con ``b2g read list`` o ``b2g status``."
+                "Verificá con 'b2g read list' o 'b2g status'."
             )
 
 

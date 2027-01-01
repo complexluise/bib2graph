@@ -133,66 +133,74 @@ CURATION_ACTIONS: list[str] = ["accept", "reject"]
 
 # Transiciones de la cadena (permisivas: se muestran desde el estado más lógico
 # pero no se bloquean desde otros).  El mapa refleja el ciclo real de la Nota 05.
+# G2-23 (inventario 0.18.0): cada entrada es un verbo REAL del CLI (``b2g
+# <verbo>``); las acciones internas del FSM se traducen: ``reseed`` → ``seed``
+# (re-sembrar), ``filter`` → ``curate``, ``inspect`` → ``read``, ``monitor`` →
+# ``chain`` (``chain --since``).  Antes se ofrecían verbos que no existen.
 _AVAILABLE_TRANSITIONS: dict[str | None, list[str]] = {
     None: ["seed"],
     CycleState.SEEDED: [
         "chain",
-        "filter",
+        "curate",
         "build",
         "snapshot",
-        "inspect",
+        "read",
         "validate",
-        "reseed",
+        "seed",
     ],
     CycleState.FORAGED: [
-        "filter",
+        "curate",
         "build",
         "chain",
         "snapshot",
-        "inspect",
+        "read",
         "validate",
-        "reseed",
+        "seed",
     ],
     CycleState.FILTERED: [
         "build",
-        "filter",
+        "curate",
         "chain",
         "snapshot",
-        "inspect",
+        "read",
         "validate",
-        "reseed",
+        "seed",
     ],
     CycleState.BUILT: [
-        "monitor",
+        "read",
         "export",
         "build",
-        "filter",
+        "curate",
         "chain",
         "snapshot",
-        "inspect",
         "validate",
-        "reseed",
+        "seed",
     ],
     CycleState.MONITORED: [
-        "monitor",
-        "reseed",
-        "build",
-        "filter",
         "chain",
+        "seed",
+        "build",
+        "curate",
         "export",
         "snapshot",
-        "inspect",
+        "read",
         "validate",
     ],
 }
+
+#: Verbos reales del CLI que ``available_transitions`` puede nombrar (G2-23).
+CLI_VERBS: frozenset[str] = frozenset(
+    {"seed", "chain", "build", "export", "curate", "read", "snapshot", "validate"}
+)
 
 
 def available_transitions(state: CycleState | None) -> list[str]:
     """Devuelve la lista de transiciones disponibles desde el estado dado.
 
     Las transiciones son permisivas (no se bloquean saltos), pero la lista
-    refleja el ciclo lógico de la Nota 05.  ``reseed`` siempre está incluido
-    cuando hay un estado previo (no en ``None``).
+    refleja el ciclo lógico de la Nota 05.  Cada nombre es un verbo real del
+    CLI (``CLI_VERBS``); re-sembrar (la acción ``reseed`` del FSM) aparece como
+    ``seed`` cuando hay un estado previo (G2-23).
 
     La curación (``accept``/``reject``) es TRANSVERSAL: no aparece aquí sino
     en ``CURATION_ACTIONS``.  ``status`` los muestra por separado como
