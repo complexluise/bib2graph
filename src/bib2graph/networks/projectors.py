@@ -153,8 +153,15 @@ def _build_shared_refs_graph(
 
     Nodo = paper (``id``). Peso = nº de ítems de lista compartidos (D1, D2).
 
-    Algoritmo eficiente: para cada ítem de lista, registra todos los papers
-    que lo contienen; luego cuenta pares.
+    Algoritmo: índice inverso ``ítem → papers`` y conteo de pares como
+    producto disperso ``M · Mᵀ`` (``M`` = incidencia paper-ítem, binaria).
+    #455: el conteo con ``dict`` de tuplas en Python era O(Σ k²) en
+    intérprete (13 s y varios GB a 3 M aristas); el producto de ``scipy``
+    hace el mismo conteo en C.  El resultado es **idéntico** al algoritmo
+    anterior: mismo peso (ítems distintos compartidos), mismas aristas y el
+    mismo orden de inserción (pares ``(a, b)`` con ``a < b`` en orden
+    lexicográfico), del que depende el orden de nodos y, por lo tanto,
+    Louvain.
 
     Args:
         rows: Filas de la tabla.
@@ -165,19 +172,50 @@ def _build_shared_refs_graph(
     Returns:
         Grafo no dirigido con atributo ``weight``.
     """
+    import numpy as np
+    from scipy import sparse
+
     item_to_papers = collect_item_to_papers(rows, id_col, list_col)
 
-    pair_count: dict[tuple[str, str], int] = defaultdict(int)
-    for papers in item_to_papers.values():
-        sorted_papers = sorted(set(papers))
-        for a, b in combinations(sorted_papers, 2):
-            pair_count[(a, b)] += 1
+    # Solo cuentan los ítems compartidos por ≥2 papers distintos.
+    shared = [set(papers) for papers in item_to_papers.values()]
+    shared = [papers for papers in shared if len(papers) >= 2]
 
     g: _Graph = nx.Graph()
-    for (a, b), weight in sorted(pair_count.items()):
-        if weight >= min_weight:
-            g.add_edge(a, b, weight=weight)
+    if not shared:
+        return g
 
+    # Índice en orden lexicográfico: (i < j) ⇔ (id_i < id_j), así el orden de
+    # la matriz triangular reproduce ``sorted(pair_count.items())``.
+    paper_ids = sorted(set().union(*shared))
+    index = {pid: i for i, pid in enumerate(paper_ids)}
+    row_idx: list[int] = []
+    col_idx: list[int] = []
+    for j, papers in enumerate(shared):
+        row_idx.extend(index[p] for p in papers)
+        col_idx.extend([j] * len(papers))
+
+    n = len(paper_ids)
+    incidence = sparse.csr_matrix(
+        (np.ones(len(row_idx), dtype=np.int64), (row_idx, col_idx)),
+        shape=(n, len(shared)),
+    )
+    counts = sparse.triu(incidence @ incidence.T, k=1, format="csr")
+    counts.sort_indices()
+
+    sources = np.repeat(np.arange(n), np.diff(counts.indptr))
+    targets = counts.indices
+    weights = counts.data
+    keep = weights >= min_weight
+    g.add_edges_from(
+        (paper_ids[a], paper_ids[b], {"weight": w})
+        for a, b, w in zip(
+            sources[keep].tolist(),
+            targets[keep].tolist(),
+            weights[keep].tolist(),
+            strict=True,
+        )
+    )
     return g
 
 

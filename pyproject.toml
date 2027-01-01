@@ -205,6 +205,10 @@ ignore_missing_imports = true
 module = "rapidfuzz.*"
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = "scipy.*"
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
