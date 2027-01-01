@@ -5,7 +5,7 @@ repiten abajo). `b2g --workspace <ruta> <verbo>` apunta a otra investigación si
 moverte. Para cualquier flag, **`b2g <verbo> --help` es la fuente autoritativa**:
 si algo de esta lista no coincide con el `--help` instalado, manda el `--help`.
 Un test del repo exige que cada verbo y cada flag de la CLI aparezca en su
-entrada de esta lista, y que acá no haya flags que la CLI no tenga.
+entrada de esta lista, y que aquí no haya flags que la CLI no tenga.
 
 ## Verbos (en el orden del flujo)
 
@@ -118,29 +118,29 @@ Meta:
   sin tocar curación, y la próxima `seed` sigue incremental). Antes de migrar
   copia el archivo a `library.duckdb.schema-v<N>.pre-v5.bak` y lo avisa una vez
   en stderr; sin espacio para la copia, no migra (exit 5). Una bib2graph más
-  vieja ya no abre el store migrado: para volver atrás, usá el `.bak`
+  vieja ya no abre el store migrado: para volver atrás, usa el `.bak`
   (renombrado a `library.duckdb`). Después: `b2g hydrate --missing
   type,cited_by_count`.
-- **"Más nuevo que el que entiende esta bib2graph"**: actualizá bib2graph.
+- **"Más nuevo que el que entiende esta bib2graph"**: actualiza bib2graph.
 - **Archivo de un DuckDB más nuevo** (exit 5, "No está bloqueado"): el mensaje
   trae la receta para convertirlo; no es un bloqueo, no esperes.
 - **Bloqueado** (`StoreLockedError`): hay otro `b2g` o script con el store
-  abierto. Esperá a que termine (`windows.md`).
+  abierto. Espera a que termine (`windows.md`).
 - **Red desactualizada:** `status` y `export` (todos los formatos de red) avisan
   si la red de `networks/` no corresponde al corpus actual; `b2g build` y
-  re-exportá. `networks/` guarda un solo carril: si `status` dice que tiene las
-  redes de otro carril, corré `b2g build --source <carril>`.
+  reexporta. `networks/` guarda un solo carril: si `status` dice que tiene las
+  redes de otro carril, ejecuta `b2g build --source <carril>`.
 - Cualquier error inesperado sale igual como envelope `--json`
-  (`error.code = INTERNAL_ERROR`, exit 1); ruteá por `error.code`.
+  (`error.code = INTERNAL_ERROR`, exit 1); rutea por `error.code`.
 
 ## Lo que todavía no existe (y el camino honesto hoy)
 
 Pedidos frecuentes del uso real que **no** son comandos ni flags de esta
-versión. No los inventes; usá el camino disponible y decíselo al usuario.
+versión. No los inventes; usa el camino disponible y díselo al usuario.
 
 | Necesidad | No existe | Camino actual |
 |---|---|---|
-| Sembrar muchas ecuaciones de una | `seed --batch` sin `--preview` | `--batch` solo compara; sembrá cada una en serie con su `--label` |
+| Sembrar muchas ecuaciones de una vez | `seed --batch` sin `--preview` | `--batch` solo compara; siembra cada una en serie con su `--label` |
 | Matriz de solapamiento entre bloques | reporte por pares | `read stats --group-by label` (`papers_in_multiple_labels`) |
 | Fundir duplicados en un solo registro | merge de versiones | `curate dedup --apply` rechaza las no canónicas (quedan trazadas) |
 | Comunidad por paper en `read list` | columna de comunidad | `read top --by-community`, o `export --format csv --fields label,community` |

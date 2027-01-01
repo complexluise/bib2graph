@@ -2,7 +2,7 @@
 
 Todos los parámetros viven en `config/metodo.yaml` (los scripts lo leen y registran su
 sha256). La frontera con bib2graph es siempre un **archivo** exportado por la CLI (los
-comandos se corren parados en la investigación):
+comandos se ejecutan desde la carpeta de la investigación):
 
 | Archivo | Comando | Lo usan |
 |---|---|---|

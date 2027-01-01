@@ -404,8 +404,8 @@ def nota_rigor(evid, u) -> str:
             "> **Evidencia del clustering:** "
             + "; ".join(partes)
             + ". Pasa los criterios "
-            f"pre-registrados, pero **al límite** en: {', '.join(limite)}. Leé las corrientes con cautela "
-            "y declaralo en las limitaciones."
+            f"pre-registrados, pero **al límite** en: {', '.join(limite)}. Lee las corrientes con cautela "
+            "y decláralo en las limitaciones."
         )
     if ver.get("valida"):
         return (
@@ -495,7 +495,7 @@ def main():
     snap = snapshot_mas_reciente(ws)
     if snap is None and not args.sin_snapshot:
         raise SystemExit(
-            "ERROR: no hay snapshot. Congelá el corpus ANTES del informe:\n"
+            "ERROR: no hay snapshot. Congela el corpus ANTES del informe:\n"
             f"  b2g --workspace {ws} snapshot create\n(o --sin-snapshot, queda escrito)."
         )
 
@@ -663,7 +663,7 @@ semilla {mmeta.get("semilla", "—")}) y, dentro de cada corriente, por terciles
 - **Parámetros**: `{Path(proc["ruta"]).name}` (sha256 `{proc["sha256"]}`){" — ⚠ defaults de la skill, no hay config/metodo.yaml en la investigación" if proc.get("aviso") else ""}.
 - **Partición canónica**: `analisis/particion_canonica.json` (la columna `community_b2g` de `clusters.csv` es el Louvain de `b2g build`, solo de referencia{f"; ARI entre ambas = {evid['comparacion_b2g']['ARI_canonica_vs_louvain_b2g']:.2f}" if evid.get("comparacion_b2g") else ""}).
 - **Artefactos**: `analisis/clusters.csv`, `clustering_evidencia.json`, `muestra.csv`, `muestra_meta.json`, `fichas.jsonl`, `pidt.json`.
-- **Scripts** (sha256): {", ".join(f"`{k}` {v}" for k, v in scripts.items())}{"" if dentro else " — ⚠ corridos desde FUERA de la investigación: copialos a `<investigación>/scripts/` para que el informe sea auditable"}.
+- **Scripts** (sha256): {", ".join(f"`{k}` {v}" for k, v in scripts.items())}{"" if dentro else " — ⚠ corridos desde FUERA de la investigación: cópialos a `<investigación>/scripts/` para que el informe sea auditable"}.
 - **Limitaciones**: cobertura de abstract {cob_abs}% en la muestra (extracción marcada por confianza);{" " + salud_txt if salud_txt else ""}
   chaining: {chaining}; idiomas del corpus: {idioma_txt or idiomas}; duplicados de OpenAlex deduplicados
   por título+año ({mmeta.get("duplicados_descartados", "—")} descartados). Ver `pidt.json → vacios`.
@@ -679,7 +679,7 @@ semilla {mmeta.get("semilla", "—")}) y, dentro de cada corriente, por terciles
     print(f"OK -> {figs}/ (5 figuras)")
     if not dentro:
         print(
-            "AVISO: los scripts no están dentro de la investigación; copialos a <investigación>/scripts/."
+            "AVISO: los scripts no están dentro de la investigación; cópialos a <investigación>/scripts/."
         )
     print(
         "Entrega LOCAL: no publiques el reporte como Artifact ni en servicios externos."

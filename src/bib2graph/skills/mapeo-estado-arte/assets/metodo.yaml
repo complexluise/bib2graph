@@ -1,6 +1,6 @@
 # Parámetros del método — ÚNICA fuente de verdad. Los scripts A–E leen este archivo
-# (buscan <investigación>/config/metodo.yaml; o pasá --metodo <ruta>).
-# Copialo a <investigación>/config/ ANTES de correr nada y ajustalo con el usuario.
+# (buscan <investigación>/config/metodo.yaml; o pasa --metodo <ruta>).
+# Cópialo a <investigación>/config/ ANTES de correr nada y ajústalo con el usuario.
 # Cambiar un parámetro después de ver resultados = anotarlo en la bitácora (pre-registro).
 
 proyecto:

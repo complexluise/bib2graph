@@ -204,7 +204,7 @@ def main():
             print(
                 "NO SE MUESTREA: la partición no pasó el gate de a_clustering.py:\n  - "
                 + "\n  - ".join(ver.get("fallas", []))
-                + "\nAplicá el protocolo de remedios (SKILL.md) o, si el usuario lo decide "
+                + "\nAplica el protocolo de remedios (SKILL.md) o, si el usuario lo decide "
                 'explícitamente, --aceptar-particion-debil "<justificación>".'
             )
             sys.exit(3)
@@ -221,7 +221,7 @@ def main():
     if df.empty or not (df.comunidad != -1).any():
         raise SystemExit(
             f"ERROR: {ana / 'clusters.csv'} no tiene papers asignados a una comunidad "
-            "(todos -1): no hay nada que muestrear. Revisá el gate de a_clustering.py."
+            "(todos -1): no hay nada que muestrear. Revisa el gate de a_clustering.py."
         )
     clusters_todos = df.copy()
     if "curation_status" in df.columns:
