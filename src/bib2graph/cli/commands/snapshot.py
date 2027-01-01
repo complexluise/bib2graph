@@ -110,9 +110,11 @@ def create_cmd(
     source: str | None,
     json_output: bool,
 ) -> None:
-    """Exporta una foto sellada del corpus actual (parquet + manifest.json).
+    """Exporta una foto sellada del workspace (parquet + manifest.json).
 
-    No transiciona el CycleState.
+    \b
+    Lleva todos los carriles (proveedores) del workspace; con --source,
+    solo ese carril. No transiciona el CycleState.
 
     El directorio de salida por defecto es ``<workspace>/snapshots/``.
     Con ``--out-dir`` se puede especificar un directorio alternativo.
@@ -120,19 +122,20 @@ def create_cmd(
     # ADR 0029: usar snapshots_dir del workspace si no se especifica --out-dir
     ws = resolve_workspace(ctx.obj)
     effective_out_dir: Path = Path(out_dir) if out_dir is not None else ws.snapshots_dir
-    # ADR 0053 D2.3: un snapshot fotografía UN carril (--source > workspace).
-    provider, origin = resolve_provider(source, ws)
+    # ADR 0057 D1: sin --source, todos los carriles; con --source, solo ese.
+    provider = resolve_provider(source, ws) if source is not None else None
 
     data = run_snapshot(
         ws.library_path,
         out_dir=effective_out_dir,
-        provider=provider,
+        provider=provider[0] if provider is not None else None,
         legacy_provider=ws.provider,
     )
 
     # ADR 0045 (#259): eco de workspace + warning accionable en walk-up.
     data["workspace"] = workspace_echo(ws)
-    data["provider"] = provider_echo(provider, origin)
+    if provider is not None:
+        data["provider"] = provider_echo(*provider)
 
     if json_mode(json_output):
         envelope = build_envelope(
@@ -182,7 +185,7 @@ def restore_sub_cmd(
     Preserva las columnas de curación del parquet (curation_status, is_seed).
 
     
-    Restaura en el carril (proveedor) que declara el parquet; un parquet
+    Cada fila vuelve al carril (proveedor) que declara el parquet; un parquet
     anterior a la columna ``provider`` se restaura como openalex.
 
     \b
@@ -201,8 +204,10 @@ def restore_sub_cmd(
 
     # ADR 0045 (#259): eco de workspace + warning accionable en walk-up.
     data["workspace"] = workspace_echo(ws)
-    # El carril salió del parquet (no de --source): origin lo dice.
-    data["provider"] = provider_echo(Provider(data["provider"]), "snapshot")
+    # El carril salió del parquet (no de --source): origin lo dice. Un parquet
+    # de varios carriles no tiene carril único: solo data.providers.
+    if "provider" in data:
+        data["provider"] = provider_echo(Provider(data["provider"]), "snapshot")
 
     if json_mode(json_output):
         envelope = build_envelope(

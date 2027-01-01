@@ -157,8 +157,12 @@ def test_envelope_trae_data_provider(tmp_path: Path, cmd: list[str]) -> None:
     assert _json(flag)["data"]["provider"] == {"name": "s2", "origin": "flag"}
 
     default = _run(ws, *cmd, "--json")
+    if cmd == ["snapshot", "create"]:
+        # ADR 0057 D1: sin --source fotografía todos los carriles, sin eco único.
+        assert "provider" not in _json(default)["data"]
+        assert _json(default)["data"]["providers"] == {"openalex": 3, "s2": 2}
     # `read show --id x` no existe en openalex: el error no lleva data.
-    if default.exit_code == 0:
+    elif default.exit_code == 0:
         assert _json(default)["data"]["provider"] == {
             "name": "openalex",
             "origin": "workspace",
@@ -362,12 +366,27 @@ def test_restore_registra_external_ids_con_el_carril_del_parquet(
     assert got == [("s2", "s2paper1")]
 
 
-def test_restore_parquet_con_dos_carriles_falla(tmp_path: Path) -> None:
+def test_restore_parquet_con_dos_carriles_restaura_cada_uno(tmp_path: Path) -> None:
+    # ADR 0057 D1 (#393): antes era DataError; ahora cada fila vuelve a su carril.
     ws = _ws(tmp_path)
     parquet = _parquet(tmp_path / "c.parquet", [_row("a", "openalex"), _row("b", "s2")])
     result = _run(ws, "snapshot", "restore", "--from-corpus", str(parquet), "--json")
+    assert result.exit_code == 0, result.output
+    assert _json(result)["data"]["providers"] == {"openalex": 1, "s2": 1}
+    assert {(i, p) for i, p, _ in _statuses(ws.library_path)} == {
+        ("a", "openalex"),
+        ("b", "s2"),
+    }
+
+
+def test_restore_parquet_con_proveedor_desconocido_falla_sin_escribir(
+    tmp_path: Path,
+) -> None:
+    ws = _ws(tmp_path)
+    parquet = _parquet(tmp_path / "c.parquet", [_row("a", "openalex"), _row("b", "xx")])
+    result = _run(ws, "snapshot", "restore", "--from-corpus", str(parquet), "--json")
     assert result.exit_code == 2, result.output
-    assert "más de un proveedor" in _json(result)["error"]["message"]
+    assert "proveedor desconocido" in _json(result)["error"]["message"]
     assert _statuses(ws.library_path) == []
 
 

@@ -502,7 +502,8 @@ transición la define el verbo.
 - **`snapshot create`** (= ex `snapshot` plano, BREAKING sin alias): sella una foto reproducible
   (parquet + `manifest.json`, ADR 0017). **`--out-dir`** override opcional (default
   `<workspace>/snapshots/`). **NO transiciona.** `data = {snapshot_dir, corpus_hash, total_papers,
-  schema_version, maturity}`.
+  schema_version, maturity, providers}`; `providers = {<carril>: <papers>}` de lo que lleva el
+  snapshot.
 - **`snapshot restore --from-corpus <parquet>`** (= ex verbo plano `restore`): **rehidrata un corpus ya
   curado SIN red** (lee con `CORPUS_SCHEMA`, `Corpus.from_arrow`, merge+dedup+persist; cero llamadas a
   OpenAlex). **Preserva la curación** (`decision`/`curation_status`/`is_seed`, D3) y **reconstruye la
@@ -510,19 +511,25 @@ transición la define el verbo.
   sin manifest hermano (o `equations` ausente) → 0 ecuaciones, sin error—, cerrando el round-trip de
   procedencia con `snapshot create`. **Transiciona a `FILTERED`** (reusa la transición permisiva `filter`; válida desde cualquier estado, incluido store
   vacío). Parquet inexistente o schema no canónico → `DataError` exit 2. `data = {papers_loaded,
-  total_papers, state, round}`. (El verbo suelto `b2g restore` se retiró en 0.12.0; su capacidad es
-  `b2g snapshot restore`.)
-- **Carriles (ADR 0053 D2.3, Cortes 3a/3b).** `snapshot create --source <p>` fotografía **un**
-  carril (default: `workspace.json.source`; el parquet lleva la columna `provider` y
-  `schema_version = "4"`) y ecoa `data.provider` (§`--source`). `snapshot restore` **no tiene
-  `--source`**: restaura en el carril que **declara el parquet**. Lo lee con `read_corpus_parquet`
-  (§1.2), así que un parquet v1 (sin `provider`) se restaura como `openalex`, uno `< "3"` (según el metadata del
-  parquet o su `manifest.json` hermano, §1.2) recalcula sus ids `tt:` y uno `< "4"` sus ids `doi:` antes de mergear; un parquet con **más de
-  un** proveedor, o con un proveedor desconocido → `DataError` exit 2, sin escribir; un parquet vacío
-  (no declara carril) usa `workspace.json.source`. `data` suma `provider = {"name": <carril>, "origin":
-  "snapshot"}` (`origin` dice que el carril salió del parquet, no del flag ni del workspace). En Python,
-  `run_restore` devuelve `provider` como token (`str`); el CLI lo envuelve. (Hasta el Corte 3a, un
-  parquet de otro carril daba `DataError`; el Corte 3b lo reemplazó por el carril del parquet.)
+  total_papers, state, round, providers}`; `providers = {<carril>: <papers del parquet>}`. (El verbo
+  suelto `b2g restore` se retiró en 0.12.0; su capacidad es `b2g snapshot restore`.)
+- **Carriles (ADR [0057](decisiones/0057-snapshot-de-workspace-estado-y-fusion-v4.md) D1).**
+  `snapshot create` sin `--source` fotografía **todos** los carriles del workspace: cada fila lleva su
+  `provider` y la identidad es `(id, provider)`, como en el store. El `corpus_hash` ordena por
+  `(id, provider)` (en un carril da lo mismo que por `id`) y `manifest.equations`/`filters`/`enrichers`
+  unen los de todos los carriles. **`snapshot create --source <p>`** fotografía solo ese carril y ecoa
+  `data.provider` (§`--source`); sin el flag no hay `data.provider` (no hay un carril único).
+  `snapshot restore` **no tiene `--source`**: cada fila vuelve al carril que **declara el parquet**.
+  Lo lee con `read_corpus_parquet` (§1.2), así que un parquet v1 (sin `provider`) se restaura como
+  `openalex`, uno `< "3"` (según el metadata del parquet o su `manifest.json` hermano, §1.2) recalcula
+  sus ids `tt:` y uno `< "4"` sus ids `doi:` antes de mergear. Un proveedor desconocido → `DataError`
+  exit 2, sin escribir; un parquet vacío (no declara carril) usa `workspace.json.source`. Cada carril se
+  mergea, deduplica y persiste por separado (con sus `external_ids`); las ecuaciones del manifest vuelven
+  con su `engine` (sin `engine`: el carril del parquet, o `workspace.json.source` si trae varios). Si el
+  parquet trae **un** carril, `data` suma `provider = {"name": <carril>, "origin": "snapshot"}`
+  (`origin` dice que el carril salió del parquet); con varios, solo `data.providers`. En Python,
+  `run_snapshot(provider=None)` fotografía todos los carriles y `run_restore` devuelve `provider` como
+  token (`str`) solo si el parquet trae un carril; el CLI lo envuelve.
 
 **`read {list,stats,show,top}`** (grupo noun-verb, #156/#157): lectura pura del corpus (no transiciona).
 Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **solo ese carril**
@@ -642,8 +649,8 @@ buscando `workspace.json`. Sin ninguno → error accionable que sugiere `b2g ini
 Opción **local** (después del verbo, como `--json`). En **`init`, `seed`, `chain` y `build`** elige la
 `Source` (Corte 1, #251). Desde el Corte 3b de #253 elige también el **carril** que leen o escriben
 **`curate {dump,apply,accept,reject,filter}`, `read {list,stats,show,top}`, `status`, `validate`,
-`export` y `snapshot create`**. `snapshot restore` **no** la tiene: usa el carril del parquet
-(§`snapshot`). Valores: `click.Choice` derivado del registro de proveedores
+`export` y `snapshot create`** (en `snapshot create` el default no es un carril sino **todos**, ADR
+0057 D1). `snapshot restore` **no** la tiene: usa el carril del parquet (§`snapshot`). Valores: `click.Choice` derivado del registro de proveedores
 (`sources/registry.py::PROVIDERS`): hoy **`openalex | s2 | doaj`** (`doaj` entró con #252, Corte 5;
 no se publica un proveedor antes de que su `Source` exista). Un proveedor por invocación; no hay `--source a,b` ni
 variable de entorno.
@@ -658,7 +665,8 @@ variable de entorno.
   **`data.provider = {"name": <proveedor>, "origin": "flag" | "workspace" | "default"}`** (aditivo,
   `schema="1"` intacto); `seed --preview` también. `origin="workspace"` solo si `workspace.json`
   declara `source` explícitamente. `snapshot restore` ecoa `origin="snapshot"` (el carril sale del
-  parquet). **No** se toca `data.workspace.source`. `init` lo refleja en `data.manifest.source`.
+  parquet). Excepción: `snapshot create` sin `--source` y `snapshot restore` de un parquet con varios
+  carriles no traen `data.provider` (no hay carril único); traen `data.providers`. **No** se toca `data.workspace.source`. `init` lo refleja en `data.manifest.source`.
 - **Capacidades (proveedor como dato, no como `if`).** Cada proveedor declara capacidades en
   `PROVIDERS`; pedir una que no tiene falla **antes de abrir el store o tocar la red** con
   `DependencyError` **exit 3**: *"El proveedor 's2' no soporta la capacidad 'seed_filters' (declara:

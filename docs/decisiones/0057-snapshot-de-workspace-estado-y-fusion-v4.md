@@ -1,16 +1,23 @@
-# 0057 — Fusión determinista en la migración v4
+# 0057 — Snapshot de todo el workspace y fusión determinista en la migración v4
 
 - **Estado:** Propuesta
 - **Fecha:** 2026-12-31
 - **Decidido por:** IA (coder), a partir de los hallazgos de la e2e de 0.16.0; pendiente de
   validación del PO.
 - **Milestone:** 0.17.0.
-- **Enmienda a:** [0054](0054-normalizador-unico-doi-migracion-v4.md) D2 (regla de fusión de
-  colisiones).
-- **Origen:** [#383](https://github.com/complexluise/bib2graph/issues/383).
+- **Enmienda a:** [0053](0053-multiproveedor-seleccion-coexistencia-identidad.md) D2.3 (un snapshot
+  fotografiaba un solo carril) y [0054](0054-normalizador-unico-doi-migracion-v4.md) D2 (regla de
+  fusión de colisiones).
+- **Origen:** [#393](https://github.com/complexluise/bib2graph/issues/393) y
+  [#383](https://github.com/complexluise/bib2graph/issues/383).
 
 ## Contexto
 
+- **#393.** ADR 0053 D2.3 decidió que un snapshot fotografía **un** carril (default
+  `workspace.json.source`). En un workspace con OpenAlex (53) y DOAJ (30), `snapshot create` y
+  `snapshot restore` llevaban solo los 53 de OpenAlex sin avisar. El snapshot es el respaldo que la
+  documentación recomienda antes de actualizar (ADR 0017): un respaldo que deja afuera carriles sin
+  decirlo no sirve como respaldo. `restore` además rechazaba un parquet con más de un proveedor.
 - **#383.** La migración v3→v4 (ADR 0054) fusiona las filas de un carril que caen en el mismo DOI
   con `_merge_rows` en orden de `_seq`. Esa regla resuelve cada campo por separado: los escalares
   toman el de la fila más nueva, el `curation_status` toma el de la decisión humana más reciente.
@@ -19,6 +26,27 @@
   cronológico.
 
 ## Decisión
+
+### D1 — El snapshot es del workspace; `--source` lo acota a un carril
+
+- **`snapshot create` sin `--source`** fotografía **todos** los carriles: el parquet lleva cada fila
+  con su `provider` y la identidad es `(id, provider)`, la misma PK del store.
+  `manifest.equations`/`filters`/`enrichers` unen los de todos los carriles (cada `EquationRef` trae su
+  `engine`).
+- **`snapshot create --source <p>`** fotografía solo ese carril, como antes. El flag pasa de "elegir
+  el carril" a "acotar".
+- **`corpus_hash`** ordena por `(id, provider)` en vez de `id`, para que un parquet de varios carriles
+  (que repite `id`) dé un hash que no depende del orden de filas. En un carril el orden es el mismo:
+  **ningún hash existente cambia**.
+- **`snapshot restore`** restaura cada fila en el carril que declara; cada carril se mergea, deduplica
+  y persiste por separado, con sus `external_ids`. Un proveedor desconocido sigue siendo `DataError`
+  exit 2, sin escribir.
+- **Envelope (aditivo, `schema="1"` intacto):** `snapshot create` y `snapshot restore` suman
+  `data.providers = {<carril>: <papers>}`. `data.provider` aparece solo cuando hay un carril único
+  (`--source` en `create`, parquet de un carril en `restore`).
+- **Compatibilidad:** un snapshot viejo (de un carril, o sin columna `provider`) se restaura igual que
+  antes. Un bib2graph anterior no puede restaurar un snapshot nuevo de varios carriles (da el
+  `DataError` de "más de un proveedor"); con `--source` se sigue produciendo uno que sí puede.
 
 ### D3 — Fusión de colisiones en la migración v4 con fila ancla
 
@@ -38,10 +66,16 @@ El paso v2→v3 sigue con `_merge_rows` (ADR 0053): este ADR no lo toca.
 
 ## Consecuencias
 
-- Un store que ya migró a v4 en 0.16.0 no se re-migra: la regla aplica a los stores que migran
+- `b2g snapshot create` sin flags es ahora un respaldo completo del workspace.
+- Los scripts que leían `data.provider` de `snapshot create` sin `--source` tienen que leer
+  `data.providers` (o pasar `--source`).
+- Un store que ya migró a v4 en 0.16.0 no se re-migra: la regla D3 aplica a los stores que migran
   desde ahora.
 
 ## Alternativas descartadas
 
-- **Seguir resolviendo campo por campo y solo ordenar la provenance.** Deja el problema principal
-  (título de una fila, estado de otra).
+- **Snapshot por carril con aviso** (la otra opción de #393): obliga a correr `snapshot create` una
+  vez por carril y a restaurar N parquets para recuperar un workspace. El store ya guarda todos los
+  carriles en una tabla con PK `(id, provider)`; el snapshot puede hacer lo mismo.
+- **Seguir resolviendo campo por campo y solo ordenar la provenance** (#383). Deja el problema
+  principal (título de una fila, estado de otra).
