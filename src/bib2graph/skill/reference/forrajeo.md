@@ -31,6 +31,9 @@ La salida del backward dice cuántas referencias quedaron registradas
   Probá antes con `--preview` (`materialize_estimate`, `materialize_calls`) y
   usá el mismo `--scope` que en `read refs`; `read refs` da el comando exacto en
   `fix_command`. Anotá en la bitácora el umbral usado.
+- **Como semillas** (cuando el usuario decide que son parte del núcleo, no
+  candidatas): escribí los `W…` en un `.txt` y `b2g seed --from-list refs.txt
+  --label base-intelectual`.
 
 ## Qué red necesita qué pasada
 

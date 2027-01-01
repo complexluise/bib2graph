@@ -44,13 +44,14 @@ La salida (envelope o texto) es siempre UTF-8, aun con la consola en cp1252.
 **Sin estado entre invocaciones:** el estado vive en el `library.duckdb` del **workspace** (opción global
 **opcional** `--workspace`; `--store` fue eliminada en #75).
 
-**Superficie — 10 verbos del ciclo + `skill` + `schema` = 12 registros exactos** (ADR
+**Superficie — 11 verbos del ciclo + `skill` + `schema` = 13 registros exactos** (ADR
 [0037](decisiones/0037-superficie-cli-10-verbos-ciclo.md)/[0038](decisiones/0038-destino-verbos-huerfanos-0037.md)/[0039](decisiones/0039-skill-comando-meta-distribucion.md)/[0045](decisiones/0045-cerrar-tres-grietas-agent-native.md)).
-La superficie mapea 1:1 el ciclo (*más es menos*); el conteo es **verificable contra `b2g --help`** (12
+La superficie mapea 1:1 el ciclo (*más es menos*); el conteo es **verificable contra `b2g --help`** (13
 comandos de nivel superior, ni uno más):
 
-- **10 verbos del ciclo:** `init`, `seed`, `chain`, `curate` (grupo), `build`, `read` (grupo),
-  `export`, `snapshot` (grupo), `status`, `validate`. (El par EXPORT/SNAPSHOT cuenta como uno; ADR 0037.)
+- **11 verbos del ciclo:** `init`, `seed`, `chain`, `hydrate`, `curate` (grupo), `build`, `read`
+  (grupo), `export`, `snapshot` (grupo), `status`, `validate`. (El par EXPORT/SNAPSHOT cuenta como uno;
+  ADR 0037; `hydrate` por ADR [0068](decisiones/0068-sembrar-desde-listas-autores-institucion-e-hidratar.md).)
 - **3 grupos noun-verb:** `read {list,stats,show,top,refs}`, `curate {dump,apply,accept,reject,filter,dedup}`,
   `snapshot {create,restore}`. Un grupo **sin subcomando** imprime ayuda y sale **exit 0**; el `command`
   del envelope usa la **ruta completa** (`"read list"`).
@@ -134,8 +135,10 @@ library_path, manifest}`; `manifest` = el contenido de `workspace.json` (`name`,
 **proveedor por defecto de la investigación** y lo escribe como `"source"` en `workspace.json`
 (sin el flag: `openalex`). Ver §`--source`.
 
-**`seed`** (ADR [0030](decisiones/0030-ecuacion-declarativa-corpus-ejemplo.md)): **TRES modos
-mutuamente excluyentes** (exactamente uno; ninguno o más de uno → exit 1):
+**`seed`** (ADR [0030](decisiones/0030-ecuacion-declarativa-corpus-ejemplo.md)): **modos
+mutuamente excluyentes** (exactamente uno; ninguno o más de uno → exit 1): `--equation`, `--spec`,
+`--from-bib`, `--from-list`, `--authors`/`--institution` (un solo modo, se combinan entre sí) y
+`--batch` (solo con `--preview`).
 
 El proveedor de la siembra lo elige **`--source`** (default = `workspace.json.source`, y si falta,
 `openalex`; ver §`--source`). Lo que sigue describe el comportamiento con **OpenAlex**; con
@@ -166,7 +169,42 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
     **`--email`** se permite con `--from-bib` solo junto a `--resolve` (se propaga al polite pool).
     Si `resolve.total_with_doi == 0` (el `.bib` no trae `doi`) o si ningún DOI pendiente se resolvió,
     emite un `warning` con la causa y el siguiente paso (#266). Los `warnings` son aditivos: la forma
-    de `data` no cambia.
+    de `data` no cambia. **Trae el registro completo** (ADR
+    [0068](decisiones/0068-sembrar-desde-listas-autores-institucion-e-hidratar.md) D7): tras resolver,
+    hidrata todos los campos vacíos de las filas del `.bib` (ver §`hydrate`) y suma `data["hydrate"]`.
+- **`--from-list <refs.txt|.csv|.tsv>`** (ADR
+  [0068](decisiones/0068-sembrar-desde-listas-autores-institucion-e-hidratar.md) D1–D3, capacidad
+  `seed_list`): siembra las obras de una lista. `.txt` = una por línea (`#` comenta; separadores y
+  numeración se ignoran); `.csv`/`.tsv` = encabezado con alguna de `doi`, `arxiv`,
+  `openalex_id`/`id`, `title`, `year`, `author`, `citation`/`reference` (sin ninguna → exit 2). Cada
+  entrada se resuelve por DOI → id de OpenAlex → arXiv (DOI `10.48550/arxiv.<id>`) → título (si un id
+  no está en OpenAlex y hay título, se intenta por título). **Cita libre**: parseo por reglas
+  (título, año, primer autor), candidatos `title.search` y confianza determinista
+  (`sources.reflist.score_candidate`); se acepta con **`--min-confidence`** (0–1, default 0.85; solo
+  con `--from-list`, si no exit 1). Lo resuelto entra como semilla con su registro completo; la lista
+  se guarda en `equations` como `raw_query = "list:<archivo>"` (`params_json` con cada resolución) y
+  acepta **`--label`**. `data` = conteos de `seed` + `list = {path, entries, resolved, unresolved,
+  by_method, min_confidence}`, `resolved = [{line, input, kind, method, openalex_id, confidence,
+  (matched_title, matched_year, alternatives, note)}]`, `unresolved = [{line, input, kind, reason,
+  best_candidate}]`, `equation_id`, `seeded`, `label`. **Lo no resuelto no se siembra** (`warning` con
+  las líneas); nada resuelto → `seeded=false` y el store no se toca. Los flags de filtro
+  (`--native`, `--max-results`, `--exclude`, años, `--type`, `--language`) → exit 1.
+  **`--preview`** resuelve sin escribir (`data.preview=true`, `resolved_online=true`); con
+  **`--offline`** solo parsea (`entries = [{line, input, kind, doi, arxiv, openalex_id, title, year,
+  author}]`).
+- **`--authors <roster.csv|.tsv|.txt>`** y/o **`--institution <ROR|I…>`** (repetible; ADR
+  [0068](decisiones/0068-sembrar-desde-listas-autores-institucion-e-hidratar.md) D4–D5): compilan el
+  filtro nativo `authorships.author.id:A1|A2` / `authorships.institutions.ror:https://ror.org/<ror>`
+  (ROR con o sin URL) o `authorships.institutions.id:I…` (no se mezclan ROR e `I…`: exit 1) y siguen
+  el camino de `--equation --native`: valen `--preview`, `--min-year`/`--max-year`, `--type`,
+  `--language`, `--max-results`, `--label` y el aviso de tope. Juntos se intersectan. Más de 100
+  valores → exit 1. El roster admite columnas `openalex_id`/`id`, `orcid` y `name`/`persona`
+  (`.txt`: un id `A…`, ORCID o nombre por línea). Los ORCID se resuelven a `A…` en lote; **un nombre
+  sin id no se siembra**: va a `data.authors.pending = [{line, name, orcid, reason, candidates: [{id,
+  display_name, orcid, works_count, cited_by_count, institutions}]}]` con un `warning`, para que el
+  usuario escriba el id en el roster. `data.authors = {ids, from_roster, by_orcid, pending}`. Si ningún
+  autor tiene id → `seeded=false`, no se siembra. `--authors` exige `seed_list` y ambos
+  `seed_filters` (S2/DOAJ → exit 3). Con `--preview --offline` solo cuentan los ids explícitos.
 
 Flags OpenAlex (**solo con `--equation`/`--spec`**): **`--max-results INT`** (default del source 200;
 muestras chicas); **`--exclude TEXT`** (repetible) = negaciones quirúrgicas inyectadas **dentro** de la
@@ -794,7 +832,21 @@ b2g schema             # resumen humano: versión, exit codes y superficie (stde
 unresolved_dois}` (`unresolved_dois`: los DOIs canónicos que OpenAlex no reconoció, hasta 50; un
 `warning` los nombra, ADR 0063). **NO transiciona.** Red
 caída → `NetworkError` exit 4; store bloqueado → `StoreError` exit 5. (El ex verbo suelto `b2g resolve`
-se retiró en 0.12.0: su ruta única es `seed --from-bib --resolve`.)
+se retiró en 0.12.0: su ruta única es `seed --from-bib --resolve`.) Desde ADR 0068 `--resolve` además hidrata las filas del `.bib` (§`hydrate`); para completar un corpus existente, `b2g hydrate`.
+
+**`hydrate`** (ADR [0068](decisiones/0068-sembrar-desde-listas-autores-institucion-e-hidratar.md)
+D6, capacidad `hydrate`): completa los campos **vacíos** de las filas del carril con el registro de
+OpenAlex (`service/hydrate.py::hydrate_on_store`), por `source_id` o, si falta, por DOI (y entonces
+puebla `source_id` y `external_ids`); lotes de 100. **`--missing a,b`** elige campos entre
+`abstract`, `references`, `authors` (nombres + ids + afiliaciones), `institutions`, `keywords`,
+`language`, `venue`, `year` (default: todos; desconocido → exit 1); un grupo se escribe entero cuando
+su columna testigo está vacía. **Nunca pisa** un valor presente ni toca `id`, DOI, curación o
+`is_seed`; suma un evento `hydrated` a la procedencia. **`--scope active|all|accepted|seeds`**
+(default `active`). **`--preview`** cuenta sin red ni escritura. `--email` (polite pool). `data =
+{fields, scope, papers_in_scope, candidates, without_identifier, requested, not_found,
+unavailable_upstream, hydrated, source_id_filled, filled: {campo: n}, missing_before,
+missing_after, dry_run, workspace, provider}`; `warnings` para lo que no tiene identificador, lo no
+encontrado y lo que OpenAlex tampoco tiene. **NO transiciona.** Red caída → exit 4.
 
 ### Formas canónicas de los verbos retirados
 
@@ -865,6 +917,8 @@ variable de entorno.
   | `enrich_refs_doi` | pasada refs→DOI automática de `chain` | sí | **no** → se omite con warning | **no** (no se llega: `chain` falla antes) |
   | `enrich_cited_by` | pasada `cited_by` automática de `build` | sí | sí | **no** → se omite (el aviso va dentro del warning único "no expone citas") |
   | `resolve_doi` | `seed --from-bib --resolve` | sí | **no** → exit 3 | **no** → exit 3 |
+  | `seed_list` | `seed --from-list` y `seed --authors` (ADR 0068) | sí | **no** → exit 3 | **no** → exit 3 |
+  | `hydrate` | `hydrate` (ADR 0068) | sí | **no** → exit 3 | **no** → exit 3 |
 
   `doaj` declara solo `seed`: es un proveedor **sembrador** (sin grafo de citas). Lo que eso implica en
   `build` está en §`build` (`--source`).
@@ -2153,13 +2207,22 @@ el `Forager` y el `Enricher`):
   work]]`**: variante que **conserva la metadata** (`works_map`) que la misma request ya trae (cero red
   extra). La consume el Forager para materializar filas reales en el forward (no placeholders).
 - **`fetch_dois_for(ids) -> dict`**: resuelve `references_id`→DOI batcheando por OR (≤100, `select=id,doi`).
-- **`fetch_works_by_ids(ids, *, source_kind=None) -> Corpus`**: materializa works desde sus IDs OpenAlex (batcheo OR ≤100).
+- **`fetch_works_by_ids(ids, *, source_kind=None, equation_id=None) -> Corpus`**: materializa works desde sus IDs OpenAlex (batcheo OR ≤100).
   Devuelve un `Corpus` con `is_seed=False`, `candidate`, `provenance[action="fetched_by_id"]`; con
   `source_kind="chaining_backward"` (lo usa `chain --materialize`, ADR 0064) el evento es
-  `action="fetched"`, `chaining_hop=1`, `source="chaining:backward"` (mismo kwarg en S2); IDs
+  `action="fetched"`, `chaining_hop=1`, `source="chaining:backward"` (mismo kwarg en S2); con
+  `source_kind="seed_equation"` y `equation_id` (`seed --from-list`, ADR 0068) entran como
+  semillas de esa ecuación; IDs
   inexistentes se omiten sin error; orden determinista; lista vacía → `Corpus` vacío sin tocar la red. Es
   el primitivo que materializaría lo observado por el backward chaining. Centraliza el mapeo JSON→Arrow
   vía `_work_to_row` (parametrizado por `is_seed`/`action`/`chaining_hop`/`source_tag`).
+- **Listas, autores e hidratación** (ADR 0068): `fetch_works_json(*, openalex_ids=None, dois=None) ->
+  list[dict]` (works crudos con `_FIELDS`, lotes ≤100; lo usa `hydrate`); `search_titles(title, *,
+  per_page=5)` (candidatos `title.search` de una cita libre); `search_authors(name, *, per_page=5)`
+  (candidatos de `/authors?search=`); `authors_by_orcid(orcids) -> {orcid: A…}`.
+  El parseo y el puntaje son núcleo puro: `sources/reflist.py` (`load_reference_list`,
+  `parse_citation`, `score_candidate`, `DEFAULT_MIN_CONFIDENCE = 0.85`) y `sources/roster.py`
+  (`load_author_roster`, `authors_filter`, `institution_filter`, `MAX_FILTER_VALUES = 100`).
 
 **`work_to_row` (ADR 0053 D1.5, v1).** Toda `Source` con capacidad `forward` expone
 `work_to_row(work, *, equation_id, fetched_at, is_seed=True, action="fetched", chaining_hop=None,
@@ -2173,7 +2236,7 @@ source_tag=<token>, source_kind=None) -> dict` (duck-typed): mapea un work crudo
 
 ```python
 class Capability(StrEnum):   # seed, seed_filters, preview_count, backward, forward,
-    ...                      # enrich_cited_by, enrich_refs_doi, resolve_doi
+    ...                      # enrich_cited_by, enrich_refs_doi, resolve_doi, seed_list, hydrate
 
 @dataclass(frozen=True)
 class ProviderSpec:

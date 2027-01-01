@@ -23,7 +23,7 @@
   de un **workspace** (carpeta con `workspace.json`, ADR 0029; `--store` y el modo `.duckdb` suelto
   no existen, un `.duckdb` legacy se adopta con `b2g init .`).
 - **Superficie CLI (verificable con `b2g --help`):** verbos del ciclo `init`, `seed`, `chain`,
-  `build`, `export`, `status`, `validate` + grupos noun-verb `read {list,stats,show,top,refs}`,
+  `hydrate`, `build`, `export`, `status`, `validate` + grupos noun-verb `read {list,stats,show,top,refs}`,
   `curate {dump,apply,accept,reject,filter,dedup}`, `snapshot {create,restore}` + meta `skill add`
   (ADR 0039/0046) y `schema` (contrato del envelope, ADR 0045). **No quedan aliases deprecados**:
   los verbos sueltos (`accept`/`reject`/`filter`/`inspect`/`monitor`/`networks`/`enrich`/`restore`/

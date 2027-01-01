@@ -171,7 +171,7 @@ viva. La experiencia visual library-centric vive en un **producto separado**, fu
   hacia adelante; por eso es ciudadano de primera.
 - **Snapshot exportable**: foto reproducible (ecuación, query, filtros, conteos, hash, fecha/versión de
   OpenAlex) derivada del estado vivo, para reportar y reproducir.
-- **CLI agente-native**: superficie de **10 verbos del ciclo** (`init, seed, chain, curate, build,
+- **CLI agente-native**: superficie de **11 verbos del ciclo** (`init, seed, chain, hydrate, curate, build,
   read, export, snapshot, status, validate`) + 3 grupos noun-verb (`read`/`curate`/`snapshot`) +
   `skill add` (meta), cada subcomando con `--json` y exit codes (ADR
   [0037](decisiones/0037-superficie-cli-10-verbos-ciclo.md)/[0038](decisiones/0038-destino-verbos-huerfanos-0037.md);

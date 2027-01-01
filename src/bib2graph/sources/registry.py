@@ -33,6 +33,10 @@ class Capability(StrEnum):
     ENRICH_CITED_BY = "enrich_cited_by"
     ENRICH_REFS_DOI = "enrich_refs_doi"
     RESOLVE_DOI = "resolve_doi"
+    # seed --from-list / --authors: resolver DOIs, arXiv, citas y autores (ADR 0068)
+    SEED_LIST = "seed_list"
+    # b2g hydrate: completar campos faltantes con el registro completo (ADR 0068)
+    HYDRATE = "hydrate"
 
 
 @dataclass(frozen=True)

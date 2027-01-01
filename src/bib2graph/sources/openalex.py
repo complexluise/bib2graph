@@ -72,6 +72,13 @@ _FIELDS = ",".join(
 # Preview (ADR 0067 D1): campos mínimos del top y tamaño del top.
 _PREVIEW_TOP = 10
 _PREVIEW_FIELDS = "id,doi,display_name,publication_year,cited_by_count,language,type"
+# Candidatos de una cita libre y de un autor por nombre (ADR 0068).
+_TITLE_CANDIDATE_FIELDS = (
+    "id,doi,display_name,publication_year,authorships,cited_by_count"
+)
+_AUTHOR_FIELDS = (
+    "id,display_name,orcid,works_count,cited_by_count,last_known_institutions"
+)
 
 
 def _preview_top_row(work: dict[str, Any]) -> dict[str, Any]:
@@ -1166,7 +1173,11 @@ class OpenAlexSource:
         return resultado
 
     def fetch_works_by_ids(
-        self, ids: list[str], *, source_kind: str | None = None
+        self,
+        ids: list[str],
+        *,
+        source_kind: str | None = None,
+        equation_id: str | None = None,
     ) -> Corpus:
         """Trae works completos de OpenAlex a partir de una lista de IDs.
 
@@ -1191,11 +1202,15 @@ class OpenAlexSource:
             source_kind: ``"chaining_backward"`` marca los works como
                 referencias forrajeadas (``chain --materialize``, ADR 0064):
                 provenance ``action="fetched"``, ``chaining_hop=1``,
-                ``source="chaining:backward"``.  ``None`` (default) = evento
-                ``fetched_by_id`` sin ``source_kind``.
+                ``source="chaining:backward"``.  ``"seed_equation"`` los marca
+                como semillas de la ecuación ``equation_id`` (``seed
+                --from-list``, ADR 0068): ``is_seed=True``, ``action="fetched"``.
+                ``None`` (default) = evento ``fetched_by_id`` sin ``source_kind``.
+            equation_id: Ecuación de procedencia; solo con
+                ``source_kind="seed_equation"``.
 
         Returns:
-            ``Corpus`` con los works encontrados.  ``is_seed=False``,
+            ``Corpus`` con los works encontrados.  Por defecto ``is_seed=False``,
             ``curation_status=CANDIDATE``, ``provenance[action="fetched_by_id"]``.
             Vacío si ningún ID es encontrado.
         """
@@ -1228,6 +1243,15 @@ class OpenAlexSource:
                         source_tag="chaining:backward",
                         source_kind=source_kind,
                     )
+                elif source_kind == "seed_equation":
+                    row = _work_to_row(
+                        work,
+                        equation_id=equation_id,
+                        fetched_at=fetched_at,
+                        is_seed=True,
+                        action="fetched",
+                        source_kind=source_kind,
+                    )
                 else:
                     row = _work_to_row(
                         work,
@@ -1253,6 +1277,100 @@ class OpenAlexSource:
                 schema=CORPUS_SCHEMA,
             )
         return Corpus.from_arrow(table)
+
+    def fetch_works_json(
+        self,
+        *,
+        openalex_ids: list[str] | None = None,
+        dois: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Works crudos (JSON, campos ``_FIELDS``) por id de OpenAlex y/o por DOI.
+
+        Lotes de 100 por request (``openalex_id:…`` y ``doi:…``).  Los que no
+        existen simplemente no vuelven.  Lo usa ``hydrate`` (ADR 0068) para
+        completar campos faltantes sin reemplazar filas.
+        """
+        works: list[dict[str, Any]] = []
+        for key, values in (
+            ("openalex_id", [_oa_id_short(i) or i for i in openalex_ids or []]),
+            ("doi", [d for d in (normalize_doi(x) for x in dois or []) if d]),
+        ):
+            unique = list(dict.fromkeys(values))
+            for start in range(0, len(unique), 100):
+                lote = unique[start : start + 100]
+                works.extend(
+                    self._fetch_batch_select(f"{key}:" + "|".join(lote), select=_FIELDS)
+                )
+        return works
+
+    def _get_json(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
+        """GET con retry/backoff (misma política que ``seed``)."""
+
+        def _fetch() -> dict[str, Any]:
+            with self._client() as client:
+                resp = client.get(path, params=params)
+                resp.raise_for_status()
+                data: dict[str, Any] = resp.json()
+                return data
+
+        return self._with_retry(_fetch)
+
+    def search_titles(self, title: str, *, per_page: int = 5) -> list[dict[str, Any]]:
+        """Candidatos para una cita libre: ``title.search`` sobre el título dado.
+
+        Devuelve works con ``id``, ``doi``, ``display_name``,
+        ``publication_year``, ``authorships`` y ``cited_by_count`` (lo que
+        necesita el puntaje de ``sources.reflist.score_candidate``).  La
+        puntuación de filtro de OpenAlex (``, : | ( ) " !``) se quita del
+        título para no romper el parámetro ``filter``.
+        """
+        clean = re.sub(r'[,:|()"!*\\]+', " ", title)
+        clean = re.sub(r"\s+", " ", clean).strip()
+        if not clean:
+            return []
+        data = self._get_json(
+            "/works",
+            {
+                "filter": f"title.search:{clean}",
+                "per_page": per_page,
+                "select": _TITLE_CANDIDATE_FIELDS,
+            },
+        )
+        return list(data.get("results") or [])
+
+    def search_authors(self, name: str, *, per_page: int = 5) -> list[dict[str, Any]]:
+        """Candidatos de autor por nombre (``/authors?search=``), para desambiguar.
+
+        Cada candidato trae ``id``, ``display_name``, ``orcid``, ``works_count``,
+        ``cited_by_count`` y ``last_known_institutions``.  No elige: el usuario
+        confirma (ADR 0068).
+        """
+        data = self._get_json(
+            "/authors",
+            {"search": name, "per_page": per_page, "select": _AUTHOR_FIELDS},
+        )
+        return list(data.get("results") or [])
+
+    def authors_by_orcid(self, orcids: list[str]) -> dict[str, str]:
+        """``{orcid: A…}`` para los ORCID que OpenAlex conoce (lotes de 100)."""
+        out: dict[str, str] = {}
+        unique = list(dict.fromkeys(orcids))
+        for start in range(0, len(unique), 100):
+            lote = unique[start : start + 100]
+            data = self._get_json(
+                "/authors",
+                {
+                    "filter": "orcid:" + "|".join(lote),
+                    "per_page": 100,
+                    "select": "id,orcid",
+                },
+            )
+            for author in data.get("results") or []:
+                orcid = _oa_id_short(author.get("orcid"))
+                short = _oa_id_short(author.get("id"))
+                if orcid and short:
+                    out[orcid.upper()] = short
+        return out
 
     def _fetch_batch_select(
         self, filter_str: str, *, select: str
