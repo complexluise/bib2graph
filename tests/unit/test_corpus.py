@@ -326,6 +326,40 @@ def test_merge_union_listas() -> None:
 
 
 @pytest.mark.unit
+def test_merge_lista_con_nulos_internos_no_rompe() -> None:
+    """references_doi trae None internos (ref sin DOI): el merge no falla.
+
+    Regresión 0.17.0: tras una pasada refs→DOI, ``chain`` forward mergeaba en
+    memoria y ``sorted`` fallaba con ``None`` vs ``str``.  El merge en memoria
+    descarta los nulos igual que ``list_distinct`` del backend DuckDB.
+    """
+    shared_id = "doi:cafecafecafecafe"
+    row_a = _make_minimal_row(
+        id=shared_id,
+        source_id=None,
+        doi="10.1111/union",
+        title="Union test",
+        year=2022,
+        references_id=["W2", "W1"],
+        references_doi=["10.1/b", None],
+    )
+    row_b = _make_minimal_row(
+        id=shared_id,
+        source_id=None,
+        doi="10.1111/union",
+        title="Union test",
+        year=2022,
+        references_id=["W2", "W1"],
+    )
+    c_a = Corpus.from_arrow(_make_table([row_a]))
+    c_b = Corpus.from_arrow(_make_table([row_b]))
+
+    result_row = c_a.merge(c_b).table.to_pylist()[0]
+    assert result_row["references_doi"] == ["10.1/b"]
+    assert result_row["references_id"] == ["W1", "W2"]
+
+
+@pytest.mark.unit
 def test_merge_preserva_provenance_append_only() -> None:
     """merge con provenances distintos une eventos sin duplicar (append-only).
 
