@@ -94,6 +94,7 @@ def main():
                 "idioma": d.get("language"),
                 "autores": d.get("authors") or d.get("authors_raw") or [],
                 "citas_openalex": d.get("citas_openalex"),
+                "tipo_obra": d.get("work_type"),
                 "cluster": d["comunidad"],
                 "centralidad": round(d["centralidad_compuesta"], 4),
                 "estrato_muestreo": d["estrato_muestreo"],

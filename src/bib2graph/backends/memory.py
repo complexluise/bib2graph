@@ -80,6 +80,11 @@ def compute_corpus_hash(table: pa.Table) -> str:
     consumidor que hashea el ``.arrow`` exportado obtiene el mismo hash con y
     sin red.
 
+    ADR 0072: ``cited_by_count`` (conteo global del proveedor, cambia con cada
+    consulta) también se excluye — es una observación del momento del fetch,
+    no identidad del corpus —, y ``work_type`` entra solo si tiene valor, así
+    un store migrado a v5 (columna en ``NULL``) conserva el hash de antes.
+
     Algoritmo: convertir a lista de dicts **sin** ``provenance`` ni red,
     ordenar por ``(id, provider)`` (la PK; un snapshot de varios carriles
     repite ``id``, ADR 0059 D1), dentro de cada fila ordenar las listas de
@@ -101,6 +106,8 @@ def compute_corpus_hash(table: pa.Table) -> str:
             if k == Col.PROVENANCE or k in ARROW_NETWORK_COLUMNS:
                 # R2: provenance es auditoría; la red es proyección (ADR 0052)
                 continue
+            if k == Col.CITED_BY_COUNT or (k == Col.WORK_TYPE and v is None):
+                continue  # ADR 0072: observación volátil / dato ausente
             if isinstance(v, list):
                 norm_row[k] = sorted(str(x) for x in v if x is not None)
             else:

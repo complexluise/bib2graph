@@ -694,11 +694,14 @@ def list_papers(
     year: int | None = None,
     provider: Provider | str | None = None,
     tags: list[str] | None = None,
+    work_types: list[str] | None = None,
+    sort: str = "order",
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """Lista papers del corpus con filtros opcionales.
 
     Devuelve un payload mínimo por paper (id, title, year, curation_status,
-    is_seed) más el conteo total.  Diseñado para listar en el CLI/SPA sin
+    is_seed, work_type, cited_by_count) más el conteo total.  Diseñado para listar en el CLI/SPA sin
     cargar campos pesados (abstract, referencias, autores).
 
     Filtros combinables (todos opcionales, se aplican con AND lógico):
@@ -708,8 +711,14 @@ def list_papers(
     - ``is_seed``: ``True`` → solo semillas; ``False`` → solo no-semillas.
     - ``year``: año exacto de publicación.
     - ``tags``: papers con AL MENOS UNA de esas etiquetas (ADR 0069).
+    - ``work_types``: papers cuyo ``work_type`` es uno de esos (ADR 0072).
 
     Cada paper lleva además ``tags`` (sus etiquetas de curación, ordenadas).
+
+    Orden (ADR 0072): ``sort="order"`` (default) = orden de primera aparición;
+    ``"cited_by_count"`` = citas globales del proveedor desc (sin dato al
+    final); ``"year"`` = año desc (sin año al final).  Empates: orden de
+    aparición.  ``limit`` recorta tras ordenar; ``count`` = total filtrado.
 
     Args:
         ws: Workspace resuelto.
@@ -717,13 +726,25 @@ def list_papers(
         status: Valor exacto de ``curation_status``.
         is_seed: Filtro por campo is_seed.
         year: Año exacto de publicación.
+        work_types: Tipos de obra aceptados (``None`` = todos).
+        sort: ``"order"``, ``"cited_by_count"`` o ``"year"``.
+        limit: Máximo de papers devueltos (tras ordenar); ``None`` = todos.
 
     Returns:
-        Dict con ``papers`` (lista de dicts mínimos) y ``count`` (int).
+        Dict con ``papers`` (lista de dicts mínimos), ``count`` (int, total
+        filtrado, antes de ``limit``) y ``sort``.
 
     Raises:
+        DataError: Si ``sort`` no es válido o ``limit <= 0``.
         StoreError: Si el store no existe o está bloqueado.
     """
+    if sort not in LIST_SORTS:
+        raise DataError(
+            f"sort '{sort}' no válido. Valores admitidos: {', '.join(LIST_SORTS)}."
+        )
+    if limit is not None and limit <= 0:
+        raise DataError(f"limit debe ser un entero positivo; se recibió {limit}.")
+    wanted_types = {t.strip().lower() for t in work_types or [] if t.strip()}
     wanted: set[str] = set()
     if tags:
         from bib2graph.tags import normalize_tags
@@ -762,6 +783,9 @@ def list_papers(
             if row_year is None or int(row_year) != year:
                 continue
 
+        if wanted_types and str(row.get(Col.WORK_TYPE) or "") not in wanted_types:
+            continue
+
         result.append(
             {
                 "id": row.get(Col.ID),
@@ -769,11 +793,24 @@ def list_papers(
                 "year": row.get(Col.YEAR),
                 "curation_status": row.get(Col.CURATION_STATUS),
                 "is_seed": row.get(Col.IS_SEED),
+                "work_type": row.get(Col.WORK_TYPE),
+                "cited_by_count": row.get(Col.CITED_BY_COUNT),
                 "tags": paper_tags,
             }
         )
 
-    return {"papers": result, "count": len(result)}
+    if sort != "order":
+        key = "cited_by_count" if sort == "cited_by_count" else "year"
+        # sorted() es estable: los empates conservan el orden de aparición.
+        result = sorted(result, key=lambda p: (p[key] is None, -(p[key] or 0)))
+    count = len(result)
+    if limit is not None:
+        result = result[:limit]
+    return {"papers": result, "count": count, "sort": sort}
+
+
+#: Órdenes válidos de ``read list --sort`` (ADR 0072).
+LIST_SORTS: tuple[str, ...] = ("order", "cited_by_count", "year")
 
 
 _GROUP_BY_COL: dict[str, str] = {
@@ -784,6 +821,8 @@ _GROUP_BY_COL: dict[str, str] = {
     "provider": Col.PROVIDER.value,
     # ADR 0065 (#436): dimensión categórica de alta cardinalidad.
     "venue": Col.SOURCE.value,
+    # ADR 0072 (#453): tipo de obra (article, preprint, book…; key null = sin dato).
+    "type": Col.WORK_TYPE.value,
 }
 
 #: Dimensiones multivaluadas (ADR 0065): columna de id + columna de nombre
@@ -795,7 +834,7 @@ _MULTI_GROUP_BY_COLS: dict[str, tuple[str, str | None]] = {
 }
 
 #: Dimensiones ordenadas por conteo desc (no por clave): las de alta cardinalidad.
-_BY_COUNT_GROUP_BY: frozenset[str] = frozenset({"venue", *_MULTI_GROUP_BY_COLS})
+_BY_COUNT_GROUP_BY: frozenset[str] = frozenset({"venue", "type", *_MULTI_GROUP_BY_COLS})
 
 #: Dimensiones válidas de ``read stats --group-by`` (ADR 0057 + ADR 0065;
 #: ``label`` = etiqueta de la ecuación, ADR 0067 D5, también multivaluada).
@@ -872,7 +911,8 @@ def corpus_stats(
         group_by: Dimensión de agrupación.  Valores válidos:
             ``"status"`` (default), ``"year"``, ``"is_seed"``, ``"language"``
             (``key=None`` = sin idioma), ``"provider"``, ``"venue"``,
-            ``"author"``, ``"institution"`` y ``"keyword"``.
+            ``"author"``, ``"institution"``, ``"keyword"`` y ``"type"``
+            (``work_type``, ADR 0072; ``key=None`` = sin tipo).
         provider: Carril consultado (``None`` = el de la investigación).
             Ignorado con ``group_by="provider"``.
         limit: Máximo de grupos devueltos (tras ordenar); ``None`` = todos.

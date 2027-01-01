@@ -65,6 +65,10 @@ class Col(StrEnum):
     REFERENCES_DOI = "references_doi"
     CITED_BY_ID = "cited_by_id"
 
+    # Tipo de obra y conteo global de citas del proveedor (ADR 0072)
+    WORK_TYPE = "work_type"
+    CITED_BY_COUNT = "cited_by_count"
+
 
 class CurationStatus(StrEnum):
     """Valores canónicos del campo ``curation_status``.

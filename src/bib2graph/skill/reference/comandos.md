@@ -12,15 +12,17 @@ esta lista no coincide con el `--help` instalado, manda el `--help`.
   `--from-bib`: también trae abstract y referencias) · `--min-confidence` (con
   `--from-list`, default 0.85) · `--email`
 - `hydrate` — completa lo vacío desde OpenAlex: `--missing abstract,references,…`
-  (default todo) · `--scope` (default `active`) · `--preview` (cuenta sin red) ·
-  `--email`
+  (default todo; `--missing type,cited_by_count` completa tipo de obra y citas en
+  un store que viene de una versión anterior) · `--scope` (default `active`) ·
+  `--preview` (cuenta sin red) · `--email`
 - `chain` — `--direction backward|forward|both` (default `both`) · `--depth 1` ·
   `--max-candidates` · `--max-citing` (default 50) · `--preview` · `--since` ·
   origen acotado (excluyentes): `--ids` | `--top N` | `--scope` · `--budget N` ·
   `--materialize` + `--min-scent N` y/o `--max-candidates N` (el backward
   incorpora sus referencias como candidatas; sin él solo las registra)
 - `curate dump` (`--scope candidates|seeds|all`, `--out`; trae `abstract`,
-  `topics`, `tags`, `cited_by_count`; re-dumpear conserva tus columnas y la `note`)
+  `topics`, `tags`, `work_type`, `cited_by_count` (citas globales del proveedor) y
+  `cited_by_in_corpus`; re-dumpear conserva tus columnas y la `note`)
   · `curate apply <csv>` (`--by`; también aplica la columna `tags`) · `curate
   accept|reject` (`--ids`, `--query`, `--year-gte/--year-lte`, `--language`,
   `--type`, `--exclude-type`, `--min-citations`, `--by`) · `curate tag --tag X`
@@ -29,13 +31,15 @@ esta lista no coincide con el `--help` instalado, manda el `--help`.
   que NO cumple; `--exclude-type` saca un tópico/subfield de OpenAlex)
 - `build` — `--scope active|all|accepted|seeds` (default `active`) · `--tag` ·
   `--spec` · `--min-weight` · `--max-citing` · `--thesaurus` · `--out-dir` · `--email`
-- `read list` (`--query`, `--status`, `--seeds|--candidates`, `--year`, `--tag`) ·
-  `read stats --group-by status|year|is_seed|language|provider` ·
+- `read list` (`--query`, `--status`, `--seeds|--candidates`, `--year`, `--tag`,
+  `--type` (tipo de obra), `--sort order|cited_by_count|year`, `--limit`) ·
+  `read stats --group-by status|year|is_seed|language|provider|venue|author|`
+  `institution|keyword|label|type` ·
   `read show --id` (id interno, DOI o W…) · `read top` (`--top N`, `--kind`, `--scope`) ·
   `read refs` (referencias más citadas aún no incorporadas: `--top N`, `--scope`,
   `--min-count`, `--no-network`, `--budget`)
 - `export` — `--format graphml|csv|arrow|bibtex` · `--scope`/`--tag` (arrow/bibtex) ·
-  `--network-type` · `--no-network` · `--out-dir`
+  `--network-type` · `--no-network` · `--fields` (csv/graphml) · `--out-dir`
 - `snapshot create` (`--label`, `--out-dir`; nunca pisa uno anterior) ·
   `snapshot restore --from-corpus` · `status` ·
   `validate` · `schema` · `skill add` (`--user|--project`, `--force`,

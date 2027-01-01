@@ -105,13 +105,24 @@ CREATE TABLE IF NOT EXISTS {name} (
     references_doi       VARCHAR[],
     cited_by_id          VARCHAR[],
     _seq                 BIGINT,
+    work_type            VARCHAR,
+    cited_by_count       BIGINT,
     PRIMARY KEY (id, provider)
 )
 """
 _DDL_CORPUS = _DDL_CORPUS_TEMPLATE.format(name="corpus")
 
+# ADR 0072: ``work_type``/``cited_by_count`` van DESPUÉS de ``_seq`` en la DDL
+# porque la migración v4 -> v5 las agrega con ``ALTER TABLE ADD COLUMN`` (al
+# final de la tabla, sin reescribirla): así un store migrado y uno nuevo tienen
+# el mismo orden físico y ``SELECT * EXCLUDE (_seq)`` da ``CORPUS_SCHEMA``.
+_V5_COLUMNS: tuple[tuple[str, str], ...] = (
+    (Col.WORK_TYPE.value, "VARCHAR"),
+    (Col.CITED_BY_COUNT.value, "BIGINT"),
+)
+
 # ADR 0053 D2.4: versión del esquema del store.  Ausente = "1" (pre-#253).
-_STORE_SCHEMA_VERSION = "4"
+_STORE_SCHEMA_VERSION = "5"
 # ADR 0055 D4: sello de la población inicial de ``paper_equivalences``.
 _EQUIVALENCES_VERSION = "1"
 _DDL_STORE_META = """
@@ -303,6 +314,8 @@ def _build_upsert_sql() -> str:
         "source",
         "language",
         "publisher",
+        "work_type",
+        "cited_by_count",
         "is_seed",
     ]
     list_cols = list(LIST_COLUMNS)
@@ -367,6 +380,8 @@ def _build_bulk_update_existing_sql() -> str:
         "source",
         "language",
         "publisher",
+        "work_type",
+        "cited_by_count",
         "is_seed",
     ]
     list_cols = list(LIST_COLUMNS)
@@ -959,7 +974,7 @@ class DuckDBBackend:
             )
         else:
             version = self._schema_version()
-            if version in ("1", "2", "3"):
+            if version in ("1", "2", "3", "4"):
                 self._migrate(version)
             elif version != _STORE_SCHEMA_VERSION:
                 raise StoreSchemaError(
@@ -978,19 +993,23 @@ class DuckDBBackend:
     def _migrate(self, version: str) -> None:
         """Migra el store a la versión vigente en UNA transacción (ADR 0053 D2.4/D3).
 
-        Encadena ``v1 -> v2``, ``v2 -> v3`` y ``v3 -> v4`` (ADR 0054) según
-        ``version``, así un store v1 llega a v4 en una sola apertura.  Si algo
-        falla, ``ROLLBACK`` y el store queda en su versión original
-        (reintentable).  One-shot: la reapertura ve ``schema_version = "4"`` y
-        no hace nada.
+        Encadena ``v1 -> v2``, ``v2 -> v3``, ``v3 -> v4`` (ADR 0054) y
+        ``v4 -> v5`` (ADR 0072) según ``version``, así un store v1 llega a v5 en
+        una sola apertura.  Las columnas de v5 se agregan PRIMERO: las
+        migraciones anteriores leen y escriben ``corpus`` por los nombres de
+        ``CORPUS_SCHEMA`` (que ya las incluye).  Si algo falla, ``ROLLBACK`` y el
+        store queda en su versión original (reintentable).  One-shot: la
+        reapertura ve ``schema_version = "5"`` y no hace nada.
         """
         self._con.execute("BEGIN TRANSACTION")
         try:
+            self._migrate_v4_to_v5()
             if version == "1":
                 self._migrate_v1_to_v2()
             if version in ("1", "2"):
                 self._migrate_v2_to_v3()
-            self._migrate_v3_to_v4()
+            if version in ("1", "2", "3"):
+                self._migrate_v3_to_v4()
             self._con.execute(
                 "INSERT OR REPLACE INTO store_meta (key, value) "
                 "VALUES ('schema_version', ?)",
@@ -1000,6 +1019,22 @@ class DuckDBBackend:
         except Exception:
             self._con.execute("ROLLBACK")
             raise
+
+    def _migrate_v4_to_v5(self) -> None:
+        """Cuerpo de la migración v4 -> v5 (ADR 0072, #453); corre dentro de ``_migrate``.
+
+        Agrega ``work_type``/``cited_by_count`` (nullable, sin default) con
+        ``ALTER TABLE ADD COLUMN``: no reescribe la tabla ni toca ``_seq``, ids,
+        curación o las tablas hermanas, así que cuesta lo mismo con 100 papers
+        que con 16 000.  Idempotente (``IF NOT EXISTS``).  Los valores quedan
+        ``NULL`` hasta que una ingesta o ``b2g hydrate --missing type,cited_by_count``
+        los traiga.  No invalida la huella ``ingest_fixpoint`` (ADR 0071): la
+        huella no cubre estas columnas y la pipeline de ingesta no las reescribe.
+        """
+        for name, sql_type in _V5_COLUMNS:
+            self._con.execute(
+                f"ALTER TABLE corpus ADD COLUMN IF NOT EXISTS {name} {sql_type}"
+            )
 
     def _migrate_v1_to_v2(self) -> None:
         """Cuerpo de la migración v1 -> v2 (ADR 0053 D2.4, R7); corre dentro de ``_migrate``.

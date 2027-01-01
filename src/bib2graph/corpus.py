@@ -111,6 +111,13 @@ def read_corpus_parquet(
                 schema_version = None if raw is None else str(raw)
             except (OSError, json.JSONDecodeError, AttributeError):
                 schema_version = None  # manifest ilegible: versión desconocida
+    # ADR 0072: un snapshot < "5" no trae ``work_type``/``cited_by_count``;
+    # se completan con nulos (el dato no estaba, no se inventa).
+    for field in CORPUS_SCHEMA:
+        if field.name not in table.column_names:
+            table = table.append_column(
+                field, pa.array([None] * len(table), type=field.type)
+            )
     table = table.select(CORPUS_SCHEMA.names).cast(CORPUS_SCHEMA)
     if pre_v3 or _is_pre_v3(schema_version):
         table = _recompute_tt_ids(table)

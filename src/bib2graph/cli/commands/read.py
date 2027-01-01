@@ -123,6 +123,33 @@ def read_grp(ctx: click.Context) -> None:
     multiple=True,
     help="Solo papers con esta etiqueta de curación (repetible = cualquiera).",
 )
+@click.option(
+    "--type",
+    "work_types",
+    multiple=True,
+    help=(
+        "Solo papers de este tipo de obra (work_type: article, preprint, book…; "
+        "repetible = cualquiera). Ver 'b2g read stats --group-by type'."
+    ),
+)
+@click.option(
+    "--sort",
+    "sort",
+    default="order",
+    show_default=True,
+    type=click.Choice(["order", "cited_by_count", "year"]),
+    help=(
+        "Orden: 'order' = primera aparición; 'cited_by_count' = citas globales "
+        "del proveedor desc (sin dato al final); 'year' = más recientes primero."
+    ),
+)
+@click.option(
+    "--limit",
+    "limit",
+    default=None,
+    type=click.IntRange(min=1),
+    help="Máximo de papers a mostrar (tras ordenar). data.count dice cuántos hay.",
+)
 @source_option
 @json_option
 @click.pass_context
@@ -135,6 +162,9 @@ def list_cmd(
     candidates: bool,
     year: int | None,
     tags: tuple[str, ...],
+    work_types: tuple[str, ...],
+    sort: str,
+    limit: int | None,
     source: str | None,
     json_output: bool,
 ) -> None:
@@ -144,7 +174,12 @@ def list_cmd(
     Sin filtros devuelve todos los papers.
 
     Campos devueltos por paper: id, title, year, curation_status, is_seed,
-    tags.
+    work_type, cited_by_count, tags.
+
+    \b
+    Ejemplos:
+      b2g read list --sort cited_by_count --limit 20
+      b2g read list --type preprint --json
     """
     if seeds and candidates:
         raise UsageError("--seeds y --candidates son mutuamente excluyentes.")
@@ -167,6 +202,9 @@ def list_cmd(
         year=year,
         provider=provider,
         tags=list(tags) if tags else None,
+        work_types=list(work_types) if work_types else None,
+        sort=sort,
+        limit=limit,
     )
     data["workspace"] = workspace_echo(ws)
     data["provider"] = provider_echo(provider, origin)
@@ -186,11 +224,15 @@ def list_cmd(
         for paper in data["papers"]:
             seed_marker = " [seed]" if paper.get("is_seed") else ""
             tag_marker = f" {{{', '.join(paper['tags'])}}}" if paper.get("tags") else ""
+            cites = paper.get("cited_by_count")
+            cite_marker = f"  ({cites} citas)" if cites is not None else ""
             emit_human(
                 f"  {paper['id']}  {paper.get('year') or '----'}"
                 f"  [{paper.get('curation_status')}]{seed_marker}{tag_marker}"
-                f"  {paper.get('title') or ''}"
+                f"  {paper.get('title') or ''}{cite_marker}"
             )
+        if len(data["papers"]) < count:
+            emit_human(f"  … {count - len(data['papers'])} papers más (--limit)")
 
 
 # read stats
@@ -213,6 +255,7 @@ def list_cmd(
             "institution",
             "keyword",
             "label",
+            "type",
         ]
     ),
     show_default=True,
@@ -223,7 +266,8 @@ def list_cmd(
         "por conteo desc; las tres últimas son multivaluadas (un paper cuenta una "
         "vez por cada autor/institución/keyword). 'label' agrupa por la etiqueta "
         "de la ecuación que trajo cada paper (seed --label; un paper puede sumar "
-        "en varias)."
+        "en varias). 'type' agrupa por tipo de obra (article, preprint, book…; "
+        "key null = sin dato: completalo con 'b2g hydrate --missing type')."
     ),
 )
 @click.option(
@@ -247,7 +291,7 @@ def stats_cmd(
     """Estadísticas del corpus agrupadas por una dimensión.
 
     Dimensiones válidas: status (default), year, is_seed, language, provider,
-    venue, author, institution, keyword, label.
+    venue, author, institution, keyword, label, type.
     """
     from bib2graph.service.reads import corpus_stats
 

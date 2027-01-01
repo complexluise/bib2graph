@@ -1,6 +1,6 @@
 """schemas — schema Arrow canónico, validación de filas y modelos base.
 
-Única fuente de verdad del schema de 24 columnas (API.md §1.1).
+Única fuente de verdad del schema de 26 columnas (API.md §1.1).
 Ningún otro módulo define columnas; todos importan de aquí.
 
 R1 (ADR 0023):
@@ -26,7 +26,7 @@ from bib2graph.constants import Col, CurationStatus
 _SOURCE_KIND_VALUES = ("seed_equation", "chaining_forward", "chaining_backward")
 SourceKind = Literal["seed_equation", "chaining_forward", "chaining_backward"]
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 
 
 class ProvenanceEvent(BaseModel):
@@ -203,6 +203,10 @@ CORPUS_SCHEMA: pa.Schema = pa.schema(
         pa.field(Col.REFERENCES_ID, _LIST_STR, nullable=True),
         pa.field(Col.REFERENCES_DOI, _LIST_STR, nullable=True),
         pa.field(Col.CITED_BY_ID, _LIST_STR, nullable=True),
+        # Tipo de obra y citas globales del proveedor (ADR 0072): al final para
+        # que un store migrado (``ALTER TABLE ADD COLUMN``) conserve el orden.
+        pa.field(Col.WORK_TYPE, pa.string(), nullable=True),
+        pa.field(Col.CITED_BY_COUNT, pa.int64(), nullable=True),
     ]
 )
 
@@ -304,6 +308,8 @@ class PaperRow(BaseModel):
     references_id: list[str] | None = None
     references_doi: list[str] | None = None
     cited_by_id: list[str] | None = None
+    work_type: str | None = None
+    cited_by_count: int | None = None
 
     @field_validator(Col.DOI)
     @classmethod
