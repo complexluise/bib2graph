@@ -406,7 +406,17 @@ def run_chain(
         # tabla auxiliar ``referenced_but_not_fetched`` (#54, opción B).
         # El reloj se fija UNA vez por invocación (R2).
         ingest_at = datetime.now(UTC)
-        merged = corpus.merge(ranked.corpus)
+        # #399: el merge corre sobre una copia en memoria.  ``corpus`` viene del
+        # store y su backend DuckDB apunta al archivo: mergear sobre él escribía
+        # los citantes en disco ANTES de dedup/refs→DOI/persist_replace, así que
+        # una corrida abortada (Ctrl-C, error no-de-red) dejaba el carril crecido
+        # con el estado sin transicionar y el reintento los veía como ya
+        # presentes (ranking forward vacío).  Ahora solo ``persist_replace``
+        # escribe el carril.
+        from bib2graph.corpus import Corpus as _Corpus
+
+        working = _Corpus.from_arrow(corpus.to_arrow()).with_manifest(corpus.manifest)
+        merged = working.merge(ranked.corpus)
         merged_deduped = normalize_and_dedup(merged, applied_at=ingest_at)
 
         # Pasada refs→DOI: enriquecer el corpus mergeado+dedup con el mismo source

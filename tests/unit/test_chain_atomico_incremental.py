@@ -379,3 +379,71 @@ class TestF2WarningNeutro:
         from bib2graph.cli.commands.chain import _refs_doi_failure_warning
 
         assert "por red" in _refs_doi_failure_warning(httpx.ConnectError("dns"))
+
+
+def _eleven_citers() -> list[dict[str, Any]]:
+    return [
+        _citing_work(f"W90{n:02d}", cites_ids=["W1" if n % 2 else "W2"])
+        for n in range(11)
+    ]
+
+
+class TestRankingForwardTrasCorridaAbortada:
+    """#399: una corrida abortada tras el merge no deja el carril crecido.
+
+    Causa raíz: ``corpus.merge`` sobre el corpus cargado del store clonaba el
+    backend DuckDB apuntando al MISMO archivo y hacía el upsert en disco antes
+    de dedup, refs→DOI y ``persist_replace``.  Si la corrida abortaba después
+    del merge (Ctrl-C en una pasada refs→DOI larga, un error que no es de
+    red), los citantes quedaban persistidos con el estado sin transicionar; al
+    reintentar ya estaban en ``corpus_ids``, el forward los excluía y el
+    ranking salía vacío aunque el carril había crecido.
+    """
+
+    def test_aborto_tras_merge_no_persiste_y_el_reintento_rankea(
+        self, tmp_path: Path
+    ) -> None:
+        from bib2graph.cli.commands.chain import run_chain
+
+        path = tmp_path / "lib.duckdb"
+        _seed_store_with_rows(
+            path,
+            [
+                _row("P1", source_id="W1", references_id=["R1", "R2"]),
+                _row("P2", source_id="W2", references_id=["R3"]),
+            ],
+        )
+
+        def aborting(request: httpx.Request) -> httpx.Response:
+            flt = dict(request.url.params).get("filter", "")
+            if flt.startswith("openalex_id:"):
+                raise RuntimeError("corte a mitad de la pasada refs→DOI")
+            results = _eleven_citers() if "cites:" in flt else []
+            return httpx.Response(
+                200,
+                json={"results": results, "meta": {"count": len(results)}},
+                headers=_HDR,
+            )
+
+        with pytest.raises(RuntimeError):
+            run_chain(
+                path,
+                direction="forward",
+                top=2,
+                transport=httpx.MockTransport(aborting),
+            )
+
+        # Nada del intento abortado quedó en el archivo.
+        state, n = _store_state(path)
+        assert state is None
+        assert n == 2
+
+        result = run_chain(
+            path,
+            direction="forward",
+            top=2,
+            transport=_transport(calls=[], citing=_eleven_citers()),
+        )
+        assert result["new_candidates"] == 11
+        assert result["candidates_found"] == 11
+        assert len(result["ranking_preview"]) == 10
