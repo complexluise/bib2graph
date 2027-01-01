@@ -517,6 +517,10 @@ def test_corpus_stats_group_by_label(tmp_path: Path) -> None:
     assert data["total"] == len(SAMPLE_WORKS)
     assert data["groups"] == [{"key": "A", "count": 2}, {"key": "B", "count": 2}]
     assert data["papers_in_multiple_labels"] == 1
+    assert data["multi_valued"] is True and data["n_groups"] == 2
+    limited = corpus_stats(ws, group_by="label", limit=1)
+    assert limited["groups"] == [{"key": "A", "count": 2}]
+    assert limited["n_groups"] == 2
 
 
 def test_cli_read_stats_group_by_label(tmp_path: Path) -> None:
