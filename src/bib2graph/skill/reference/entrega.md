@@ -45,12 +45,13 @@ b2g export --format bibtex --scope accepted
 ## Snapshot al cerrar (y por ronda)
 
 ```
-b2g snapshot create --out-dir snapshots/ronda-01
+b2g snapshot create --label ronda-01
 ```
 
 - Congela el corpus (todos los carriles) en parquet + `manifest.json` con hash.
-- Sin `--out-dir`, un snapshot nuevo **pisa** al anterior: usá una carpeta por
-  ronda para tener la trazabilidad tipo PRISMA.
+- Nunca pisa uno anterior: con `--label` queda en `snapshots/<label>/` (un label
+  repetido es error); sin él, en una carpeta con fecha y hash. Un label por ronda
+  da la trazabilidad tipo PRISMA. Las etiquetas de curación viajan en `tags.parquet`.
 - Anotá el hash y la ruta en la bitácora. Si el informe cita scripts o
   figuras, tienen que estar en `scripts/` e `informes/` al momento del snapshot.
 - Para retomar en otra máquina o consolidar: `b2g snapshot restore --from-corpus snapshots/ronda-01/corpus.parquet`.

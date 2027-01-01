@@ -150,9 +150,14 @@ def networks_cache_staleness(
         return False, sealed_lane
     store = _open_lane(ws, sealed_lane)
     try:
-        live_hash = compute_corpus_hash(
-            store.load().scoped(ws.read_networks_scope()).to_arrow()
-        )
+        live = store.load().scoped(ws.read_networks_scope())
+        # ADR 0069 D6: mismo recorte por etiquetas que selló ``build --tag``.
+        sealed_tags = ws.read_networks_tags()
+        if sealed_tags:
+            from bib2graph.tags import restrict_to_ids
+
+            live = restrict_to_ids(live, store.backend.ids_with_tags(sealed_tags))
+        live_hash = compute_corpus_hash(live.to_arrow())
     finally:
         store.close()
     return ws.is_networks_cache_stale(live_hash), sealed_lane
@@ -685,6 +690,7 @@ def list_papers(
     is_seed: bool | None = None,
     year: int | None = None,
     provider: Provider | str | None = None,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Lista papers del corpus con filtros opcionales.
 
@@ -698,6 +704,9 @@ def list_papers(
       (``"candidate"``, ``"accepted"``, ``"rejected"``).
     - ``is_seed``: ``True`` → solo semillas; ``False`` → solo no-semillas.
     - ``year``: año exacto de publicación.
+    - ``tags``: papers con AL MENOS UNA de esas etiquetas (ADR 0069).
+
+    Cada paper lleva además ``tags`` (sus etiquetas de curación, ordenadas).
 
     Args:
         ws: Workspace resuelto.
@@ -712,13 +721,28 @@ def list_papers(
     Raises:
         StoreError: Si el store no existe o está bloqueado.
     """
+    wanted: set[str] = set()
+    if tags:
+        from bib2graph.tags import normalize_tags
+
+        try:
+            wanted = set(normalize_tags(tags))
+        except ValueError as exc:
+            raise DataError(f"--tag inválido: {exc}") from exc
+
     store = _open_lane(ws, provider)
-    corpus = store.load()
-    table = corpus.to_arrow()
-    rows = table.to_pylist()
+    try:
+        rows = store.load().to_arrow().to_pylist()
+        tags_by_id = store.backend.load_tags()
+    finally:
+        store.close()
 
     result: list[dict[str, Any]] = []
     for row in rows:
+        paper_tags = tags_by_id.get(str(row.get(Col.ID)), [])
+        if wanted and not wanted.intersection(paper_tags):
+            continue
+
         if query is not None:
             title_val = str(row.get(Col.TITLE) or "")
             if query.lower() not in title_val.lower():
@@ -742,6 +766,7 @@ def list_papers(
                 "year": row.get(Col.YEAR),
                 "curation_status": row.get(Col.CURATION_STATUS),
                 "is_seed": row.get(Col.IS_SEED),
+                "tags": paper_tags,
             }
         )
 

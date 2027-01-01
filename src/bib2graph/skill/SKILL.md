@@ -213,7 +213,7 @@ b2g export --format arrow --network-type bibliographic_coupling --json
 b2g read top --top 20 --scope accepted     # + leer abstracts
 ✋ esquema de la síntesis antes de escribirla
 #   ↳ el humano lee, muta la ecuación, vuelve a seed   ⟲
-b2g snapshot create --out-dir snapshots/ronda-01
+b2g snapshot create --label ronda-01
 ```
 
 La skill **ejecuta** seed/chain/build/read y **prepara** la curación; aceptar,
@@ -242,8 +242,8 @@ Si necesitás algo defendible o más preciso, puedo ayudarte a profundizar.
 
 - Bibliografía: `b2g export --format bibtex --scope accepted` →
   `exports/corpus.bib`, importable en Zotero o usable con Pandoc.
-- Set reproducible: `b2g snapshot create --out-dir snapshots/<ronda>` (sin
-  `--out-dir`, un snapshot nuevo pisa al anterior).
+- Set reproducible: `b2g snapshot create --label <ronda>` (nunca pisa uno
+  anterior; sin `--label` usa una carpeta con fecha y hash).
 - Informe en `.md` o `.html` autónomo dentro de la carpeta; cada afirmación
   sobre un paper sale de su abstract o metadatos.
 - Bitácora cerrada con versión, ecuaciones, conteos y decisiones.

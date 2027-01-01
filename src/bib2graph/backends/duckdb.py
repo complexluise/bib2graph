@@ -187,6 +187,21 @@ CREATE TABLE IF NOT EXISTS ref_doi_cache (
 )
 """
 
+# ADR 0069 (#440): etiquetas (capas) de curación por paper.  Lateral y aditiva
+# (``CREATE TABLE IF NOT EXISTS``): sin bump de ``schema_version``, un store con
+# esta tabla sigue siendo legible por una bib2graph anterior y por DuckDB 1.x
+# (ADR 0061).  NO es derivable (es juicio del investigador): viaja en el
+# snapshot como ``tags.parquet``.  Fuera de ``CORPUS_SCHEMA`` y del ``corpus_hash``.
+_DDL_PAPER_TAGS = """
+CREATE TABLE IF NOT EXISTS paper_tags (
+    id        VARCHAR NOT NULL,
+    tag       VARCHAR NOT NULL,
+    tagged_by VARCHAR,
+    tagged_at VARCHAR,
+    PRIMARY KEY (id, tag)
+)
+"""
+
 # No tiene PK UNIQUE: la idempotencia la maneja la capa de servicio (persist_filter_steps).
 _DDL_FILTER_LOG = """
 CREATE TABLE IF NOT EXISTS filter_log (
@@ -654,6 +669,7 @@ _DATA_TABLES = (
     "equations",
     "paper_equivalences",
     "ref_doi_cache",
+    "paper_tags",
 )
 
 
@@ -897,6 +913,7 @@ class DuckDBBackend:
         self._con.execute(_DDL_EQUATIONS)
         self._con.execute(_DDL_PAPER_EQUIVALENCES)
         self._con.execute(_DDL_REF_DOI_CACHE)
+        self._con.execute(_DDL_PAPER_TAGS)
         self._register_udfs()
         if not had_corpus:
             self._con.execute(
@@ -1784,15 +1801,24 @@ class DuckDBBackend:
 
         new_backend = self._clone()
         id_set = set(ids)
-        for row in updated_rows:
-            if str(row.get("id")) in id_set:
-                # ADR 0024: las filas actualizadas ya existen → ON CONFLICT preserva _seq.
-                # Se pasa _seq=0 como placeholder; el DO UPDATE no lo sobrescribe.
-                params = [*_row_to_params(row), 0]
-                new_backend._con.execute(_UPSERT_SQL, params)
-        # ADR 0053 D2.2: el estado de curación es del paper; se propaga a los
-        # demás carriles (el evento de provenance queda solo en este carril).
-        new_backend._sync_curation_across_lanes(list(id_set))
+        touched = [row for row in updated_rows if str(row.get("id")) in id_set]
+        if not touched:
+            return new_backend
+        # ADR 0069 D4 (#440): UN solo UPDATE set-based en UNA transacción, con la
+        # misma semántica de merge D3 que el upsert por fila (las filas ya existen,
+        # así que el ON CONFLICT siempre caía en el DO UPDATE; ``_seq`` no se
+        # toca).  El UPSERT fila a fila tardaba ~60 ms por fila en disco: 612
+        # decisiones de ``curate apply`` eran minutos.
+        batch = pa.Table.from_pylist(touched, schema=CORPUS_SCHEMA)
+        new_backend._con.register("_incoming_upsert", batch)
+        try:
+            with new_backend._transaction():
+                new_backend._con.execute(_BULK_UPDATE_EXISTING_SQL)
+                # ADR 0053 D2.2: el estado de curación es del paper; se propaga a
+                # los demás carriles (el evento de provenance queda en este carril).
+                new_backend._sync_curation_across_lanes(list(id_set))
+        finally:
+            new_backend._con.unregister("_incoming_upsert")
         return new_backend
 
     def filter_view(self, view: Literal["seeds", "candidates", "accepted"]) -> pa.Table:
@@ -1988,6 +2014,157 @@ class DuckDBBackend:
                     "INSERT INTO ref_doi_cache (provider, ref_id, doi) VALUES (?, ?, ?)",
                     [[lane, ref_id, doi] for ref_id, doi in sorted(mapping.items())],
                 )
+
+    # Etiquetas de curación (ADR 0069, #440) — tabla lateral ``paper_tags``.
+
+    def load_tags(self) -> dict[str, list[str]]:
+        """Etiquetas de todos los papers: ``{id: [tag, …]}`` (tags ordenados).
+
+        Son del paper (``id``), no del carril: la tabla no tiene ``provider``.
+        """
+        rows = self._con.execute(
+            "SELECT id, tag FROM paper_tags ORDER BY id, tag"
+        ).fetchall()
+        out: dict[str, list[str]] = {}
+        for paper_id, tag in rows:
+            out.setdefault(str(paper_id), []).append(str(tag))
+        return out
+
+    def ids_with_tags(self, tags: list[str]) -> set[str]:
+        """Ids de los papers que tienen AL MENOS UNA de ``tags`` (OR)."""
+        if not tags:
+            return set()
+        placeholders = ", ".join("?" for _ in tags)
+        rows = self._con.execute(
+            f"SELECT DISTINCT id FROM paper_tags WHERE tag IN ({placeholders})",
+            list(tags),
+        ).fetchall()
+        return {str(r[0]) for r in rows}
+
+    def add_tags(
+        self,
+        ids: list[str],
+        tags: list[str],
+        *,
+        by: str | None = None,
+        tagged_at: str | None = None,
+    ) -> int:
+        """Agrega cada ``tag`` a cada ``id`` (idempotente).
+
+        Un par ``(id, tag)`` ya presente conserva su ``tagged_by``/``tagged_at``
+        originales.  Las etiquetas llegan ya normalizadas (``tags.normalize_tag``).
+
+        Returns:
+            Cantidad de pares ``(id, tag)`` nuevos.
+        """
+        if not ids or not tags:
+            return 0
+        pairs = [[i, t, by, tagged_at] for i in sorted(set(ids)) for t in tags]
+        before = self._count_tags()
+        with self._transaction():
+            self._con.executemany(
+                "INSERT OR IGNORE INTO paper_tags (id, tag, tagged_by, tagged_at) "
+                "VALUES (?, ?, ?, ?)",
+                pairs,
+            )
+        return self._count_tags() - before
+
+    def remove_tags(self, ids: list[str], tags: list[str]) -> int:
+        """Quita cada ``tag`` de cada ``id``.
+
+        Returns:
+            Cantidad de pares ``(id, tag)`` borrados.
+        """
+        if not ids or not tags:
+            return 0
+        before = self._count_tags()
+        with self._transaction():
+            self._con.executemany(
+                "DELETE FROM paper_tags WHERE id = ? AND tag = ?",
+                [[i, t] for i in sorted(set(ids)) for t in tags],
+            )
+        return before - self._count_tags()
+
+    def set_tags(
+        self,
+        mapping: dict[str, list[str]],
+        *,
+        by: str | None = None,
+        tagged_at: str | None = None,
+    ) -> int:
+        """Deja las etiquetas de cada ``id`` de ``mapping`` exactamente como se dan.
+
+        Semántica de reemplazo por paper (la de ``curate apply`` con columna
+        ``tags``): agrega las que faltan y quita las que sobran; los pares que no
+        cambian conservan su ``tagged_by``/``tagged_at``.  Ids fuera de
+        ``mapping`` no se tocan.
+
+        Returns:
+            Cantidad de papers cuyas etiquetas cambiaron.
+        """
+        current = self.load_tags()
+        to_add: list[list[Any]] = []
+        to_del: list[list[Any]] = []
+        changed = 0
+        for paper_id, wanted in sorted(mapping.items()):
+            have = set(current.get(paper_id, []))
+            want = set(wanted)
+            if have == want:
+                continue
+            changed += 1
+            to_add.extend([paper_id, t, by, tagged_at] for t in sorted(want - have))
+            to_del.extend([paper_id, t] for t in sorted(have - want))
+        if changed:
+            with self._transaction():
+                if to_del:
+                    self._con.executemany(
+                        "DELETE FROM paper_tags WHERE id = ? AND tag = ?", to_del
+                    )
+                if to_add:
+                    self._con.executemany(
+                        "INSERT INTO paper_tags (id, tag, tagged_by, tagged_at) "
+                        "VALUES (?, ?, ?, ?)",
+                        to_add,
+                    )
+        return changed
+
+    def import_tags(self, rows: list[dict[str, Any]]) -> int:
+        """Inserta filas ``{id, tag, tagged_by, tagged_at}`` (restore; idempotente).
+
+        Un par ``(id, tag)`` ya presente se conserva tal cual.
+
+        Returns:
+            Cantidad de pares nuevos.
+        """
+        if not rows:
+            return 0
+        before = self._count_tags()
+        with self._transaction():
+            self._con.executemany(
+                "INSERT OR IGNORE INTO paper_tags (id, tag, tagged_by, tagged_at) "
+                "VALUES (?, ?, ?, ?)",
+                [
+                    [
+                        str(r["id"]),
+                        str(r["tag"]),
+                        r.get("tagged_by"),
+                        r.get("tagged_at"),
+                    ]
+                    for r in rows
+                ],
+            )
+        return self._count_tags() - before
+
+    def tags_table(self) -> pa.Table:
+        """La tabla ``paper_tags`` completa como Arrow (para el snapshot)."""
+        return _fetch_arrow(
+            self._con,
+            "SELECT id, tag, tagged_by, tagged_at FROM paper_tags ORDER BY id, tag",
+        )
+
+    def _count_tags(self) -> int:
+        row = _fetchone(self._con, "SELECT COUNT(*) FROM paper_tags")
+        return int(row[0]) if row else 0
 
     def lane_counts(self) -> dict[str, int]:
         """Papers por carril de TODO el store (``GROUP BY provider``, barato).

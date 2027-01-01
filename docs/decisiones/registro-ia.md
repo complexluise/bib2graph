@@ -576,3 +576,17 @@ Hallazgos G2-5, G4-10, G3-11, G3-16, G3-17 y G4-14 del inventario de investigaci
 | 0065.6 | **Autor/institución por id**, nombre como `label`; un paper cuenta una vez por valor | El nombre parte variantes y junta homónimos | Media | Pendiente |
 | 0065.7 | **Dimensiones nuevas ordenadas por conteo desc**, `null` al final | Son de alta cardinalidad: lo útil es el ranking | Alta | Pendiente |
 | 0065.8 | **`--group-by type` diferido** | No hay columna de tipo en el schema; agregarla es migración de store | Alta | Pendiente |
+
+## 2026-12-31 — Curación rica: etiquetas, tópicos, apply en lote y snapshot sin pisar (ADR 0069)
+
+Hallazgos G4-5, G1-7, G2-17, G4-11, G4-9 y G4-3 del inventario de uso real (#440). Forma concreta propuesta por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0069.1 | **Etiquetas en tabla lateral `paper_tags`, por `id` (sin carril), sin bump de `schema_version`** | Una columna en `corpus` entraría en el `corpus_hash` y exigiría migración v5 y merge entre carriles; la tabla no rompe a bib2graph anteriores ni a DuckDB 1.x | Alta: migrarla a columna después es posible | Pendiente |
+| 0069.2 | **La columna `tags` de `curate apply` reemplaza** las etiquetas de cada id del CSV (vacía = ninguna); sin la columna no se tocan | El dump escribe las etiquetas actuales, así que reemplazar es lo que el usuario ve en la planilla; sumar impediría quitar | Media | Pendiente |
+| 0069.3 | **`research_areas` de OpenAlex = `[tópico, subfield, field, domain]`** y un solo `--exclude-type` (no `--exclude-subfield`/`--exclude-topic`) | Los nombres de cada nivel son distintos, así que un filtro por igualdad sobre la lista alcanza para cualquier nivel; simétrico al `--type` existente | Alta | Pendiente |
+| 0069.4 | **`cited_by_count` = largo de `cited_by_id`** (citantes que el store conoce), no el conteo global de OpenAlex | Es la misma medida que `--min-citations`; el conteo global pediría otro campo en el schema | Alta | Pendiente |
+| 0069.5 | **Re-dump conserva `note` y columnas extra por id** leyendo el CSV previo en la misma ruta | La matriz del investigador vive en esa planilla; persistir columnas libres en el store es otra decisión | Alta | Pendiente |
+| 0069.6 | **`snapshot create` por defecto en `snapshots/<AAAAMMDD-HHMMSS>-<hash8>/`; `--label` ocupado = error; `--out-dir` sin label = carpeta exacta** | Nunca pisar es el pedido; `list_snapshots`/`read` ya esperaban subcarpetas; el `--out-dir` explícito conserva su contrato | Media: cambia dónde queda el snapshot por defecto | Pendiente |
+| 0069.7 | **`build --tag` recorta después del scope y sella `networks/.tags`** (staleness con el mismo recorte) | Sin sello, un build recortado quedaría *stale* para siempre (mismo problema que resolvió 0056.2) | Alta | Pendiente |

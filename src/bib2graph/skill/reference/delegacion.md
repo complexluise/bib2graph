@@ -57,8 +57,8 @@ Para corpus de cientos de candidatos:
    `id,decision,note` (`decision` ∈ `accepted|rejected|undecided`). No corre `b2g`.
 4. Orquestador: consolidá, marcá duplicados entre versiones (working paper vs
    artículo, ES vs EN) y revisá con el usuario los dudosos.
-5. Un solo `b2g curate apply lotes/decision_final.csv --by <curador>`. Puede
-   tardar minutos sin mostrar progreso; no lo cortes.
+5. Un solo `b2g curate apply lotes/decision_final.csv --by <curador>`: aplica
+   en lote y muestra el progreso por fase.
 
-Capas extra (núcleo/contraste) no existen como campo: usá un prefijo en la
-`note` (`[NUCLEO]`, `[CONTRASTE]`) y mantené la tabla de capas en `lotes/`.
+Capas extra (núcleo/contraste): columna `tags` del CSV (`nucleo | contraste`) o
+`b2g curate tag --tag nucleo --ids …`; después `b2g build --tag nucleo`.

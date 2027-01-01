@@ -117,6 +117,12 @@ def read_grp(ctx: click.Context) -> None:
     type=int,
     help="Filtrar por año exacto de publicación.",
 )
+@click.option(
+    "--tag",
+    "tags",
+    multiple=True,
+    help="Solo papers con esta etiqueta de curación (repetible = cualquiera).",
+)
 @source_option
 @json_option
 @click.pass_context
@@ -128,6 +134,7 @@ def list_cmd(
     seeds: bool,
     candidates: bool,
     year: int | None,
+    tags: tuple[str, ...],
     source: str | None,
     json_output: bool,
 ) -> None:
@@ -136,7 +143,8 @@ def list_cmd(
     Los filtros se combinan con AND lógico.
     Sin filtros devuelve todos los papers.
 
-    Campos devueltos por paper: id, title, year, curation_status, is_seed.
+    Campos devueltos por paper: id, title, year, curation_status, is_seed,
+    tags.
     """
     if seeds and candidates:
         raise UsageError("--seeds y --candidates son mutuamente excluyentes.")
@@ -152,7 +160,13 @@ def list_cmd(
     ws = resolve_workspace(ctx.obj)
     provider, origin = resolve_provider(source, ws)
     data = list_papers(
-        ws, query=query, status=status, is_seed=is_seed, year=year, provider=provider
+        ws,
+        query=query,
+        status=status,
+        is_seed=is_seed,
+        year=year,
+        provider=provider,
+        tags=list(tags) if tags else None,
     )
     data["workspace"] = workspace_echo(ws)
     data["provider"] = provider_echo(provider, origin)
@@ -171,9 +185,10 @@ def list_cmd(
         emit_human(f"Papers encontrados: {count}")
         for paper in data["papers"]:
             seed_marker = " [seed]" if paper.get("is_seed") else ""
+            tag_marker = f" {{{', '.join(paper['tags'])}}}" if paper.get("tags") else ""
             emit_human(
                 f"  {paper['id']}  {paper.get('year') or '----'}"
-                f"  [{paper.get('curation_status')}]{seed_marker}"
+                f"  [{paper.get('curation_status')}]{seed_marker}{tag_marker}"
                 f"  {paper.get('title') or ''}"
             )
 

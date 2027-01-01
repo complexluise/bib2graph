@@ -266,6 +266,7 @@ def _export_corpus(
     network_type: str,
     provider: Provider | str = DEFAULT_PROVIDER,
     legacy_provider: Provider | str | None = None,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Serializa el corpus (scopeado) a Arrow (Feather) o BibTeX.
 
@@ -333,6 +334,11 @@ def _export_corpus(
     store = open_store_readonly(store_path, provider, legacy_provider or provider)
     try:
         corpus = store.load().scoped(scope)
+        # ADR 0069 D6: recorte por etiquetas de curación (intersección con scope).
+        if tags:
+            from bib2graph.tags import restrict_to_ids
+
+            corpus = restrict_to_ids(corpus, store.backend.ids_with_tags(tags))
         # Materializar la tabla ANTES de cerrar el store: para scope='all',
         # corpus.scoped() devuelve el mismo Corpus respaldado por el
         # DuckDBBackend vivo (lazy); to_arrow() debe correr con la conexión
@@ -549,6 +555,7 @@ def run_export(
     network_type: str = "bibliographic_coupling",
     provider: Provider | str = DEFAULT_PROVIDER,
     legacy_provider: Provider | str | None = None,
+    tags: list[str] | None = None,
     fields: list[str] | None = None,
 ) -> dict[str, Any]:
     """Serializa artefactos al formato pedido.
@@ -582,6 +589,9 @@ def run_export(
             ``"bibliographic_coupling"`` (la más robusta en one-shot, D2).
             ``""`` = sin red (lo que pide ``--no-network``). Solo aplica a
             ``--format arrow``.
+        tags: Etiquetas de curación (ADR 0069): recorta el corpus de
+            ``arrow``/``bibtex`` a los papers con alguna de ellas.  Con
+            ``graphml``/``csv`` se ignora con warning (usá ``build --tag``).
         fields: Campos por nodo de ``--fields`` (ADR 0065). Solo aplica a
             ``graphml``/``csv``; ``None`` = todos los presentes menos
             ``abstract``.
@@ -603,8 +613,22 @@ def run_export(
         ImportError: Si falta ``bibtexparser`` (formato ``bibtex``).
     """
     warnings: list[str] = []
+    norm_tags: list[str] = []
+    if tags:
+        from bib2graph.tags import normalize_tags
+
+        try:
+            norm_tags = normalize_tags(tags)
+        except ValueError as exc:
+            raise DataError(f"--tag inválido: {exc}") from exc
 
     if format in _NETWORK_FORMATS:
+        if norm_tags:
+            warnings.append(
+                f"--tag se ignora con --format {format}: las redes ya vienen "
+                "recortadas por 'b2g build --tag'. --tag solo aplica a "
+                "--format arrow|bibtex."
+            )
         if scope_explicit:
             warnings.append(
                 f"--scope se ignora con --format {format}: las redes de build ya "
@@ -664,6 +688,7 @@ def run_export(
             network_type=network_type,
             provider=provider,
             legacy_provider=legacy_provider,
+            tags=norm_tags or None,
         )
     else:
         raise DataError(
@@ -763,6 +788,15 @@ def run_export(
         "(default: <workspace>/exports/ o <store_dir>/exports/)."
     ),
 )
+@click.option(
+    "--tag",
+    "tags",
+    multiple=True,
+    help=(
+        "Solo papers con esta etiqueta de curación (repetible = cualquiera; "
+        "se intersecta con --scope). Aplica a --format arrow|bibtex."
+    ),
+)
 @source_option
 @json_option
 @click.pass_context
@@ -775,6 +809,7 @@ def export_cmd(
     no_network: bool,
     fields_spec: str | None,
     out_dir: str | None,
+    tags: tuple[str, ...],
     source: str | None,
     json_output: bool,
 ) -> None:
@@ -839,6 +874,7 @@ def export_cmd(
         network_type=network_type,
         provider=lane,
         legacy_provider=ws.provider,
+        tags=list(tags) if tags else None,
         fields=fields,
     )
 

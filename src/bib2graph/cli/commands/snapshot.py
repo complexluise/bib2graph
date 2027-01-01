@@ -28,8 +28,9 @@ Backward compat con tests existentes:
   ``snapshot_cmd`` = ``snapshot_grp`` (alias para tests que usaban el nombre viejo).
 
 Flujo canónico:
-    b2g snapshot create                         # exporta corpus.parquet + manifest.json
-    b2g snapshot create --out-dir mis_snaps/    # directorio alternativo
+    b2g snapshot create                         # snapshots/<AAAAMMDD-HHMMSS>-<hash8>/
+    b2g snapshot create --label ronda-2         # snapshots/ronda-2/ (no pisa)
+    b2g snapshot create --out-dir mis_snaps/    # directorio exacto
     b2g snapshot restore --from-corpus snap/corpus.parquet   # rehidrata
     b2g snapshot                                # imprime ayuda y sale con exit 0
 """
@@ -96,8 +97,17 @@ def snapshot_grp(ctx: click.Context) -> None:
     "--out-dir",
     default=None,
     help=(
-        "Directorio destino del snapshot "
-        "(default: <workspace>/snapshots/ o <store_dir>/snapshots/)."
+        "Carpeta exacta del snapshot; con --label, carpeta base donde crear "
+        "la subcarpeta <label> (default: <workspace>/snapshots/)."
+    ),
+)
+@click.option(
+    "--label",
+    default=None,
+    help=(
+        "Nombre del snapshot (subcarpeta de snapshots/), p. ej. 'ronda-2-curada'. "
+        "Si ya existe, error: nunca pisa uno anterior. Sin --label: "
+        "<AAAAMMDD-HHMMSS>-<hash8>."
     ),
 )
 @source_option
@@ -107,6 +117,7 @@ def snapshot_grp(ctx: click.Context) -> None:
 def create_cmd(
     ctx: click.Context,
     out_dir: str | None,
+    label: str | None,
     source: str | None,
     json_output: bool,
 ) -> None:
@@ -116,21 +127,24 @@ def create_cmd(
     Lleva todos los carriles (proveedores) del workspace; con --source,
     solo ese carril. No transiciona el CycleState.
 
-    El directorio de salida por defecto es ``<workspace>/snapshots/``.
-    Con ``--out-dir`` se puede especificar un directorio alternativo.
+    \b
+    Cada snapshot va a su propia subcarpeta de <workspace>/snapshots/
+    (--label o <AAAAMMDD-HHMMSS>-<hash8>) y nunca pisa uno anterior.
+    --out-dir sin --label escribe en esa carpeta exacta. Si hay etiquetas
+    de curación (curate tag), viajan en tags.parquet.
     """
-    # ADR 0029: usar snapshots_dir del workspace si no se especifica --out-dir
     ws = resolve_workspace(ctx.obj)
-    # #433: ruta absoluta en el envelope, como el resto de los comandos.
-    effective_out_dir: Path = (
-        Path(out_dir).resolve() if out_dir is not None else ws.snapshots_dir
-    )
     # ADR 0059 D1: sin --source, todos los carriles; con --source, solo ese.
     provider = resolve_provider(source, ws) if source is not None else None
 
     data = run_snapshot(
         ws.library_path,
-        out_dir=effective_out_dir,
+        # #433: ruta absoluta en el envelope, como el resto de los comandos.
+        out_dir=Path(out_dir).resolve() if out_dir is not None else None,
+        snapshots_dir=ws.snapshots_dir,
+        label=label,
+        # R2/ADR 0017: el reloj se inyecta en la frontera CLI.
+        created_at=datetime.now(UTC),
         provider=provider[0] if provider is not None else None,
         legacy_provider=ws.provider,
     )
