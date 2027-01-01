@@ -753,8 +753,8 @@ _GROUP_BY_COL: dict[str, str] = {
     "provider": Col.PROVIDER.value,
 }
 
-#: Dimensiones válidas de ``read stats --group-by`` (ADR 0057).
-GROUP_BY_DIMENSIONS: tuple[str, ...] = tuple(_GROUP_BY_COL)
+#: Dimensiones válidas de ``read stats --group-by`` (ADR 0057; ``label``: ADR 0067 D5).
+GROUP_BY_DIMENSIONS: tuple[str, ...] = (*_GROUP_BY_COL, "label")
 
 _VALID_GROUP_BY: frozenset[str] = frozenset(GROUP_BY_DIMENSIONS)
 
@@ -794,6 +794,8 @@ def corpus_stats(
         raise DataError(f"group_by '{group_by}' no válido. Valores admitidos: {valid}.")
 
     store = _open_lane(ws, provider)
+    if group_by == "label":
+        return _stats_by_label(store)
     col = _GROUP_BY_COL[group_by]
     # ADR 0057: ``provider`` es la única lectura deliberada de todos los
     # carriles (``main.corpus``); el resto lee el carril (``corpus_lane``).
@@ -816,6 +818,48 @@ def corpus_stats(
         "group_by": group_by,
         "total": total,
         "groups": groups,
+    }
+
+
+def _stats_by_label(store: Any) -> dict[str, Any]:
+    """Conteos por etiqueta de ecuación (ADR 0067 D5).
+
+    Cada paper cuenta en cada etiqueta de las ecuaciones que lo trajeron
+    (``provenance.equation_id`` → ``equations.label`` del carril): un paper
+    traído por dos bloques suma en ambos, así que la suma de ``groups`` puede
+    superar ``total``. ``key = null`` = ninguna ecuación etiquetada lo trajo
+    (chain, ``--from-bib``, ecuación sin ``--label``).
+
+    Returns:
+        ``{group_by, total, groups: [{key, count}], papers_in_multiple_labels}``.
+    """
+    label_of = {
+        str(eq["equation_id"]): str(eq["label"])
+        for eq in store.backend.load_equations()
+        if eq.get("label")
+    }
+    table = store.backend.query(f"SELECT {Col.PROVENANCE.value} FROM corpus_lane")
+    counts: dict[str | None, int] = {}
+    multi = 0
+    for row in table.to_pylist():
+        labels: set[str | None] = {
+            label_of[str(ev.get("equation_id"))]
+            for ev in parse_provenance_migrated(row.get(Col.PROVENANCE.value))
+            if str(ev.get("equation_id")) in label_of
+        }
+        if len(labels) > 1:
+            multi += 1
+        for key in labels or {None}:
+            counts[key] = counts.get(key, 0) + 1
+    groups = [
+        {"key": key, "count": counts[key]}
+        for key in sorted(counts, key=lambda k: (k is None, k or ""))
+    ]
+    return {
+        "group_by": "label",
+        "total": len(table),
+        "groups": groups,
+        "papers_in_multiple_labels": multi,
     }
 
 

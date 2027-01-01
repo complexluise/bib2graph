@@ -50,7 +50,7 @@ from bib2graph.sources._http import (
     TRANSIENT_ERRORS,
     timeout_network_error,
 )
-from bib2graph.sources.base import SeedResult
+from bib2graph.sources.base import SeedResult, new_equation_id
 
 _BASE_URL = "https://doaj.org/api/v4"
 
@@ -235,6 +235,11 @@ class DoajSource:
         self._max_results = max_results
         self._transport = transport
 
+    @property
+    def max_results(self) -> int:
+        """Tope efectivo de resultados de ``seed()`` (ADR 0067 D4)."""
+        return self._max_results
+
     def _client(self) -> httpx.Client:
         if self._transport is not None:
             return httpx.Client(
@@ -298,9 +303,14 @@ class DoajSource:
             ) from last_exc
         raise last_exc
 
-    def _fetch_search(self, query: str) -> list[dict[str, Any]]:
-        """Pagina ``/search/articles/{query}`` hasta ``max_results``."""
+    def _fetch_search(self, query: str) -> tuple[list[dict[str, Any]], int | None]:
+        """Pagina ``/search/articles/{query}`` hasta ``max_results``.
+
+        Devuelve ``(articles, universe)``; ``universe`` es el ``total`` de la
+        1.ª página (ADR 0067 D4).
+        """
         articles: list[dict[str, Any]] = []
+        universe: int | None = None
         page = 1
         # La query viaja en el path: se percent-encodea todo (incluida "/").
         path = f"/search/articles/{quote(query, safe='')}"
@@ -316,10 +326,12 @@ class DoajSource:
                 results: list[dict[str, Any]] = data.get("results") or []
                 articles.extend(results)
                 total = data.get("total")
+                if universe is None and isinstance(total, int):
+                    universe = total
                 if not results or (total is not None and len(articles) >= total):
                     break
                 page += 1
-        return articles[: self._max_results]
+        return articles[: self._max_results], universe
 
     def seed(self, query: str) -> SeedResult:
         """Siembra un ``Corpus`` desde una query nativa de DOAJ.
@@ -338,10 +350,10 @@ class DoajSource:
             NetworkError: 429/504 agotados (``RATE_LIMITED``/``UPSTREAM_TIMEOUT``).
             DataError: DOAJ rechazó la query (400).
         """
-        equation_id = f"eq-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
+        equation_id = new_equation_id()
         created_at = datetime.now(UTC).isoformat()
 
-        articles = self._fetch_search(query)
+        articles, universe = self._fetch_search(query)
         translation_report = [TRANSLATION_REPORT_LINE]
 
         rows = [
@@ -387,6 +399,7 @@ class DoajSource:
             corpus=corpus.with_manifest(manifest),
             executed_query=query,
             translation_report=translation_report,
+            universe=universe,
         )
 
     def load(self, path: str) -> Corpus:

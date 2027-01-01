@@ -64,7 +64,7 @@ from bib2graph.sources._http import (
     timeout_network_error,
 )
 
-from .base import SeedResult
+from .base import SeedResult, new_equation_id
 
 # Constantes internas
 
@@ -340,6 +340,11 @@ class SemanticScholarSource:
         self._max_results = max_results
         self._transport = transport
 
+    @property
+    def max_results(self) -> int:
+        """Tope efectivo de resultados de ``seed()`` (ADR 0067 D4)."""
+        return self._max_results
+
     # Construcción del cliente httpx
 
     def _client(self) -> httpx.Client:
@@ -426,7 +431,7 @@ class SemanticScholarSource:
 
     # Paginación de búsqueda
 
-    def _fetch_search(self, query: str) -> list[dict[str, Any]]:
+    def _fetch_search(self, query: str) -> tuple[list[dict[str, Any]], int | None]:
         """Recupera papers de ``/paper/search`` paginando con offset/limit.
 
         Cada página se pide con retry/backoff (#287, espejo de OpenAlex).
@@ -435,9 +440,11 @@ class SemanticScholarSource:
             query: Query nativa de S2 (sin traducción, D3).
 
         Returns:
-            Lista de objetos JSON de papers, acotada a ``self._max_results``.
+            Tupla ``(papers, universe)``: los papers acotados a
+            ``self._max_results`` y el ``total`` de la 1.ª página (ADR 0067 D4).
         """
         papers: list[dict[str, Any]] = []
+        universe: int | None = None
         offset = 0
         page_size = 100  # límite de página de /paper/search
 
@@ -459,15 +466,17 @@ class SemanticScholarSource:
                 data: dict[str, Any] = resp.json()
                 page_papers: list[dict[str, Any]] = data.get("data") or []
                 papers.extend(page_papers)
+                total = data.get("total")
+                if universe is None and isinstance(total, int):
+                    universe = total
 
                 if not page_papers:
                     break
                 offset += len(page_papers)
-                total = data.get("total")
                 if total is not None and offset >= total:
                     break
 
-        return papers[: self._max_results]
+        return papers[: self._max_results], universe
 
     # API pública
 
@@ -488,11 +497,11 @@ class SemanticScholarSource:
             NetworkError: Si tras reintentar S2 responde 429
                 (``subcode="RATE_LIMITED"``) o 504 (``"UPSTREAM_TIMEOUT"``).
         """
-        equation_id = f"eq-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
+        equation_id = new_equation_id()
         created_at = datetime.now(UTC).isoformat()
         fetched_at = created_at
 
-        papers = self._fetch_search(query)
+        papers, universe = self._fetch_search(query)
 
         translation_report = [TRANSLATION_REPORT_LINE]
 
@@ -540,6 +549,7 @@ class SemanticScholarSource:
             corpus=result_corpus,
             executed_query=query,
             translation_report=translation_report,
+            universe=universe,
         )
 
     def load(self, path: str) -> Corpus:

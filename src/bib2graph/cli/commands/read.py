@@ -180,11 +180,13 @@ def list_cmd(
     "--group-by",
     "group_by",
     default="status",
-    type=click.Choice(["status", "year", "is_seed", "language", "provider"]),
+    type=click.Choice(["status", "year", "is_seed", "language", "provider", "label"]),
     show_default=True,
     help=(
         "Dimensión de agrupación. 'language' agrupa por idioma (key null = sin "
-        "idioma). 'provider' cuenta todos los carriles del store e ignora --source."
+        "idioma). 'provider' cuenta todos los carriles del store e ignora --source. "
+        "'label' agrupa por la etiqueta de la ecuación que trajo cada paper "
+        "(seed --label; un paper puede sumar en varias)."
     ),
 )
 @source_option
@@ -199,7 +201,7 @@ def stats_cmd(
 ) -> None:
     """Estadísticas del corpus agrupadas por una dimensión.
 
-    Dimensiones válidas: status (default), year, is_seed, language, provider.
+    Dimensiones válidas: status (default), year, is_seed, language, provider, label.
     """
     from bib2graph.service.reads import corpus_stats
 
@@ -223,6 +225,10 @@ def stats_cmd(
         emit_human(f"Agrupado por: {data['group_by']}")
         for group in data["groups"]:
             emit_human(f"  {group['key']}: {group['count']}")
+        if data.get("papers_in_multiple_labels"):
+            emit_human(
+                f"Papers en más de una etiqueta: {data['papers_in_multiple_labels']}"
+            )
 
 
 # read show

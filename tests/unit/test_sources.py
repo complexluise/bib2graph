@@ -740,29 +740,35 @@ def test_seed_sin_exclude_comportamiento_intacto() -> None:
 
 
 @pytest.mark.unit
-def test_translate_native_ignora_exclude() -> None:
-    """Con ``native=True`` las exclusiones se ignoran: la query pasa cruda sin AND NOT."""
-    query = "title.search:ecologia"
-    executed, report = _translate(query, native=True, exclude=["machine learning"])
-
-    assert executed == query
-    assert "AND NOT" not in executed
-    # El report indica modo nativo pero no menciona exclusiones
-    assert any("nativa" in r.lower() for r in report)
+def test_translate_native_con_exclude_es_error() -> None:
+    """ADR 0067 D2: ``native`` + ``exclude`` ya no se ignora en silencio: error claro."""
+    with pytest.raises(ValueError, match="--exclude no se combina con --native"):
+        _translate("title.search:ecologia", native=True, exclude=["machine learning"])
 
 
 @pytest.mark.unit
-def test_seed_native_ignora_exclude() -> None:
-    """``seed(native=True, exclude=[...])`` no añade AND NOT a la query ejecutada."""
-    works = _load_fixture_works()
-    transport = _make_handler(works)
-    source = OpenAlexSource(transport=transport)
+def test_seed_native_con_exclude_falla_antes_de_la_red() -> None:
+    """``seed(native=True, exclude=[...])`` falla sin hacer requests."""
 
-    query = "title.search:ecologia"
-    result = source.seed(query, native=True, exclude=["machine learning", "algorithm"])
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("no debe tocar la red")
 
-    assert result.executed_query == query
-    assert "AND NOT" not in result.executed_query
+    source = OpenAlexSource(transport=httpx.MockTransport(boom))
+    with pytest.raises(ValueError, match="--native"):
+        source.seed("title.search:ecologia", native=True, exclude=["algorithm"])
+
+
+@pytest.mark.unit
+def test_translate_native_aplica_anios() -> None:
+    """ADR 0067 D2: min/max year se agregan al filtro nativo (antes se ignoraban)."""
+    executed, report = _translate(
+        "title.search:ecologia", native=True, min_year=2016, max_year=2020
+    )
+    assert executed == (
+        "title.search:ecologia,from_publication_date:2016-01-01,"
+        "to_publication_date:2020-12-31"
+    )
+    assert any("Filtro de año" in r for r in report)
 
 
 @pytest.mark.unit
