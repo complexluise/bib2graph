@@ -63,10 +63,17 @@ from matplotlib.lines import Line2D
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _comun import (
+    CAMPOS_NODOS,
     CORPUS_ARROW,
     cargar_metodo,
+    cargar_pidt,
     leer_corpus,
+    leer_csv_requerido,
+    leer_json_requerido,
+    leer_jsonl_requerido,
     leer_status,
+    requerir,
+    requerir_workspace,
     sha256_archivo,
     utf8_stdio,
 )
@@ -93,6 +100,26 @@ def paleta(cs) -> dict:
     out = {c: cols[i] for i, c in enumerate(cs)}
     out[-1] = (0.75, 0.75, 0.75, 1.0)
     return out
+
+
+def _por_comunidad(d: dict) -> dict:
+    """{"3": "nombre"} o {"C3": …} → {3: "nombre"}; claves no numéricas se ignoran."""
+    out = {}
+    for k, v in d.items():
+        try:
+            out[int(str(k).strip().lstrip("Cc"))] = v
+        except ValueError:
+            print(f"AVISO: corriente '{k}' no es un número de comunidad; se ignora.")
+    return out
+
+
+def _f(x, fmt: str = ".3f") -> str:
+    """Número formateado, o '—' si falta o no es finito (p. ej. ARI indefinido)."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return "—"
+    return format(v, fmt) if np.isfinite(v) else "—"
 
 
 def rotulo(nombres, cortos, c, ancho=38) -> str:
@@ -352,8 +379,8 @@ def nota_rigor(evid, u) -> str:
             f"frente al modelo nulo z = {sig['z_score']:.1f}, p = {sig['p_valor_empirico']:.3f}"
         )
     partes.append(
-        f"ARI mediano entre {evid['estabilidad_consenso']['n_corridas']} semillas = {ari:.2f} "
-        f"(umbral {u['ari_min']})"
+        f"ARI mediano entre {evid['estabilidad_consenso']['n_corridas']} semillas = "
+        f"{_f(ari, '.2f')} (umbral {u['ari_min']})"
     )
     frac = evid.get("frac_cluster_mayor")
     if frac is not None:
@@ -364,7 +391,7 @@ def nota_rigor(evid, u) -> str:
         p
         for p, ok in (
             ("Q", abs(Q - u["q_min"]) < 0.05),
-            ("ARI", abs(ari - u["ari_min"]) < 0.03),
+            ("ARI", _f(ari) != "—" and abs(float(ari) - u["ari_min"]) < 0.03),
             (
                 "cluster mayor",
                 frac is not None and abs(frac - u["max_frac_cluster_mayor"]) < 0.05,
@@ -434,24 +461,36 @@ def main():
         help="generar aunque no haya snapshot (queda escrito en el reporte)",
     )
     args = ap.parse_args()
-    ws = args.workspace
+    ws = requerir_workspace(args.workspace)
     cfg, proc = cargar_metodo(ws, args.metodo)
     ana = ws / "analisis"
-    clusters = pd.read_csv(ana / "clusters.csv", encoding="utf-8")
-    muestra = pd.read_csv(ana / "muestra.csv", encoding="utf-8")
-    evid = json.loads((ana / "clustering_evidencia.json").read_text(encoding="utf-8"))
+    a_cmd = "uv run scripts/a_clustering.py .  (Artefacto A)"
+    b_cmd = "uv run scripts/b_muestreo.py .  (Artefacto B)"
+    clusters = leer_csv_requerido(
+        ana / "clusters.csv",
+        a_cmd,
+        ("id", "comunidad", "centralidad_compuesta", "label", "year"),
+    )
+    muestra = leer_csv_requerido(
+        ana / "muestra.csv", b_cmd, ("id", "comunidad", "estrato_muestreo")
+    )
+    evid = leer_json_requerido(ana / "clustering_evidencia.json", a_cmd)
     mmeta_p = ana / "muestra_meta.json"
-    mmeta = json.loads(mmeta_p.read_text(encoding="utf-8")) if mmeta_p.is_file() else {}
-    pidt = json.loads((ana / "pidt.json").read_text(encoding="utf-8"))
-    aristas = pd.read_csv(
-        ws / "exports" / cfg["red"]["tipo"] / "aristas.csv", encoding="utf-8-sig"
+    mmeta = leer_json_requerido(mmeta_p, b_cmd) if mmeta_p.is_file() else {}
+    fichas = leer_jsonl_requerido(
+        ana / "fichas.jsonl", "uv run scripts/c_extraccion.py .  (Artefacto C)"
+    )
+    pidt = cargar_pidt(ana)
+    narrativa_p = requerir(
+        ana / "pidt_narrativa.md",
+        "uv run scripts/d_pidt.py .  (Artefacto D: valida pidt.json y escribe la narrativa)",
+    )
+    aristas = leer_csv_requerido(
+        ws / "exports" / cfg["red"]["tipo"] / "aristas.csv",
+        f"b2g export --format csv --fields {CAMPOS_NODOS}",
+        ("source", "target", "weight"),
     )
     status = leer_status(ws)
-    fichas = [
-        json.loads(x)
-        for x in (ana / "fichas.jsonl").read_text(encoding="utf-8").splitlines()
-        if x.strip()
-    ]
 
     snap = snapshot_mas_reciente(ws)
     if snap is None and not args.sin_snapshot:
@@ -460,8 +499,8 @@ def main():
             f"  b2g --workspace {ws} snapshot create\n(o --sin-snapshot, queda escrito)."
         )
 
-    nombres = {int(k): v for k, v in pidt["corrientes"].items()}
-    cortos = {int(k): v for k, v in (pidt.get("corrientes_cortas") or {}).items()}
+    nombres = _por_comunidad(pidt["corrientes"])
+    cortos = _por_comunidad(pidt["corrientes_cortas"])
     col = paleta(set(clusters.comunidad) - {-1})
     rep = ws / "reporte"
     figs = rep / "figuras"
@@ -476,7 +515,7 @@ def main():
 
     narrativa = "\n".join(
         x
-        for x in (ana / "pidt_narrativa.md").read_text(encoding="utf-8").splitlines()
+        for x in narrativa_p.read_text(encoding="utf-8").splitlines()
         if not x.startswith("# ")
     )
     nodo = pidt.get("nodo") or cfg["proyecto"]["nombre"] or ws.name
@@ -582,7 +621,7 @@ def main():
 | Partición canónica | {evid["algoritmo"]}; γ = {evid["gamma"]}, semilla = {evid.get("semilla")} → **{evid["n_comunidades"]} corrientes** |
 | Modularidad | Q ponderada = {evid["modularidad_Q"]:.3f} |
 {fila_nulo}
-| Estabilidad | ARI mediano = {evid["estabilidad_consenso"]["ARI_mediano"]:.3f} ({evid["estabilidad_consenso"]["n_corridas"]} semillas) |
+| Estabilidad | ARI mediano = {_f(evid["estabilidad_consenso"]["ARI_mediano"])} ({evid["estabilidad_consenso"]["n_corridas"]} semillas) |
 | Muestreo | {muestreo_fila} |
 | Extracción + PID+T | {len(fichas)} fichas ({cob_abs}% con abstract) + síntesis redundancia/unicidad/sinergia/tensiones |
 
