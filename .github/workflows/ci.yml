@@ -69,3 +69,23 @@ jobs:
         run: uv sync --upgrade --all-extras --dev
       - name: Pytest (sin red)
         run: uv run pytest -q -m "not network"
+
+  # El lock fija DuckDB 2.x; pyproject admite también 1.x (ADR 0061, #397).
+  # Este job superpone el último DuckDB 1.x sobre el entorno del lock para que
+  # ambos mayores queden cubiertos.
+  test-duckdb1:
+    name: test-duckdb1
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - name: Sync (dev + extras)
+        run: uv sync --all-extras --dev
+      - name: Verifica DuckDB 1.x en el entorno superpuesto
+        run: uv run --with "duckdb>=1.4.1,<2" python -c "import duckdb, sys; print(duckdb.__version__); sys.exit(not duckdb.__version__.startswith('1.'))"
+      - name: Pytest con DuckDB 1.x (sin red)
+        run: uv run --with "duckdb>=1.4.1,<2" pytest -q -m "not network"

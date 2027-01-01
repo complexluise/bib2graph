@@ -420,6 +420,84 @@ _BULK_UPDATE_EXISTING_SQL = _build_bulk_update_existing_sql()
 _BULK_INSERT_NEW_SQL = _build_bulk_insert_new_sql()
 _SIMPLE_INSERT_SQL = _build_simple_insert_sql()
 
+# Lectura de resultados compatible con DuckDB 1.x y 2.x (#397)
+#
+# DuckDB 2 deja abierto el resultado de ``execute()`` hasta que un fetch
+# devuelve "sin filas" y, mientras tanto, rechaza cualquier otra operación
+# sobre la conexión (``ResourceInUseException``: ``execute``, ``register``,
+# ``create_function``…).  ``fetchone()`` NO lo cierra aunque la consulta tenga
+# una sola fila.  Además quitó ``fetch_arrow_table()`` de los resultados de
+# ``execute()`` (``to_arrow_table()`` sigue, pero copia y emite un
+# ``UserWarning``).  Toda lectura del backend pasa por estos dos helpers, que
+# consumen el resultado completo y se comportan igual en ambos mayores.
+
+
+def _fetchone(
+    con: duckdb.DuckDBPyConnection,
+    sql: str,
+    params: list[object] | None = None,
+) -> tuple[Any, ...] | None:
+    """Primera fila de ``sql`` (o ``None``), consumiendo el resultado completo.
+
+    Equivale a ``con.execute(sql, params).fetchone()`` pero no deja un
+    resultado abierto en la conexión (DuckDB 2).  Pensado para consultas de
+    una fila (agregados, existencia, ``store_meta``).
+    """
+    rows = con.execute(sql, params).fetchall()
+    return rows[0] if rows else None
+
+
+def _fetch_arrow(
+    con: duckdb.DuckDBPyConnection,
+    sql: str,
+    params: list[object] | None = None,
+) -> pa.Table:
+    """Resultado de ``sql`` como tabla Arrow, sin dejar un resultado abierto.
+
+    Usa la API relacional (``con.sql(...).to_arrow_table()``), que materializa
+    el resultado entero y existe igual en DuckDB 1.x y 2.x.
+    """
+    rel = con.sql(sql, params=params)
+    if rel is None:  # DuckDB 1.x: sentencia sin resultado (no-SELECT)
+        return pa.table({})
+    table: pa.Table = rel.to_arrow_table()
+    return table
+
+
+# Formato de archivo portable entre DuckDB 1.x y 2.x (#397, ADR 0061).
+#
+# DuckDB 2 lee y escribe los archivos de 1.x sin reescribirlos (conservan su
+# versión de storage), pero un archivo NUEVO creado por 2.x usa el formato 2.0,
+# que ningún 1.x puede abrir.  Para que un workspace siga siendo portable entre
+# entornos con distinto mayor de DuckDB, los stores nuevos se crean con el
+# formato de storage de 1.0 (el mismo que escribe 1.x por defecto).  En 1.x es
+# el default, así que solo hace falta en 2.x.
+#
+# El ajuste se aplica SOLO al crear el archivo (conexión efímera) y después se
+# reabre con la configuración por defecto: el archivo conserva su versión de
+# storage al escribirse, y así ninguna conexión del backend lleva config propia
+# (DuckDB rechaza, en un mismo proceso, dos conexiones al mismo archivo con
+# configuraciones distintas; p. ej. un ``duckdb.connect(path)`` del usuario).
+_DUCKDB_MAJOR = int(duckdb.__version__.split(".", 1)[0])
+_STORAGE_COMPATIBILITY_VERSION = "v1.0.0"
+
+
+def _connect(path: str) -> duckdb.DuckDBPyConnection:
+    """Abre (o crea) el store ``path``; si lo crea, con formato portable a 1.x."""
+    if _DUCKDB_MAJOR >= 2 and path != ":memory:" and not Path(path).exists():
+        duckdb.connect(
+            path,
+            config={"storage_compatibility_version": _STORAGE_COMPATIBILITY_VERSION},
+        ).close()
+    return duckdb.connect(path)
+
+
+def _is_newer_storage_error(exc: duckdb.IOException) -> bool:
+    """``True`` si el archivo usa un formato de storage más nuevo que el DuckDB local."""
+    msg = str(exc)
+    return "version number" in msg and "newer version of DuckDB" in msg
+
+
 # Helpers de conversión Python ↔ DuckDB
 
 
@@ -440,9 +518,9 @@ def _arrow_table_from_con(con: duckdb.DuckDBPyConnection) -> pa.Table:
     ``to_arrow()`` devuelva exactamente ``CORPUS_SCHEMA`` en orden de primera
     aparición (D3), sin necesidad de DELETE+reinsert.
     """
-    result: pa.Table = con.execute(
-        "SELECT * EXCLUDE (_seq) FROM corpus_lane ORDER BY _seq"
-    ).to_arrow_table()
+    result: pa.Table = _fetch_arrow(
+        con, "SELECT * EXCLUDE (_seq) FROM corpus_lane ORDER BY _seq"
+    )
     if len(result) == 0:
         return pa.table(
             {f.name: pa.array([], type=f.type) for f in CORPUS_SCHEMA},
@@ -709,8 +787,15 @@ class DuckDBBackend:
         self._provider: Provider = _coerce_provider(provider)
         self._legacy_provider: Provider = _coerce_provider(legacy_provider)
         try:
-            self._con: duckdb.DuckDBPyConnection = duckdb.connect(self._path)
+            self._con: duckdb.DuckDBPyConnection = _connect(self._path)
         except duckdb.IOException as exc:
+            if _is_newer_storage_error(exc):
+                raise StoreSchemaError(
+                    f"No se puede abrir '{self._path}': el archivo fue escrito con "
+                    f"un formato de DuckDB más nuevo que el instalado "
+                    f"({duckdb.__version__}). Actualizá DuckDB en este entorno "
+                    f"(p. ej. a 2.x). Detalle: {exc}"
+                ) from exc
             raise StoreLockedError(
                 f"No se puede abrir '{self._path}': {exc}. "
                 "El archivo puede estar bloqueado por otro escritor (ADR 0019). "
@@ -739,26 +824,28 @@ class DuckDBBackend:
             raise
 
     def _table_exists(self, name: str) -> bool:
-        row = self._con.execute(
+        row = _fetchone(
+            self._con,
             "SELECT 1 FROM information_schema.tables "
             "WHERE table_schema = 'main' AND table_name = ?",
             [name],
-        ).fetchone()
+        )
         return row is not None
 
     def _column_exists(self, table: str, column: str) -> bool:
-        row = self._con.execute(
+        row = _fetchone(
+            self._con,
             "SELECT 1 FROM information_schema.columns "
             "WHERE table_schema = 'main' AND table_name = ? AND column_name = ?",
             [table, column],
-        ).fetchone()
+        )
         return row is not None
 
     def _schema_version(self) -> str:
         """Versión del esquema del store (``store_meta``); ausente = ``"1"``."""
-        row = self._con.execute(
-            "SELECT value FROM store_meta WHERE key = 'schema_version'"
-        ).fetchone()
+        row = _fetchone(
+            self._con, "SELECT value FROM store_meta WHERE key = 'schema_version'"
+        )
         return str(row[0]) if row else "1"
 
     def _setup(self) -> None:
@@ -905,9 +992,10 @@ class DuckDBBackend:
         """
         from bib2graph.corpus import _compute_id
 
-        tt_rows = self._con.execute(
-            "SELECT id, provider, title, year FROM corpus WHERE id LIKE 'tt:%'"
-        ).to_arrow_table()
+        tt_rows = _fetch_arrow(
+            self._con,
+            "SELECT id, provider, title, year FROM corpus WHERE id LIKE 'tt:%'",
+        )
         if len(tt_rows) == 0:
             return
         old_ids = cast("list[str]", tt_rows.column("id").to_pylist())
@@ -942,11 +1030,12 @@ class DuckDBBackend:
         self._con.register("_tt_remap", remap_table)
         try:
             # Grupos que colisionan: fusión D3 (solo estas filas pasan por Python).
-            colliding = self._con.execute(
+            colliding = _fetch_arrow(
+                self._con,
                 "SELECT m.new_id AS _new_id, c.* FROM corpus c "
                 "JOIN _tt_remap m ON c.id = m.old_id AND c.provider = m.provider "
-                "WHERE m.collide ORDER BY c._seq"
-            ).to_arrow_table()
+                "WHERE m.collide ORDER BY c._seq",
+            )
             merged: dict[tuple[str, str], dict[str, object]] = {}
             for row in colliding.to_pylist():
                 new_id = str(row.pop("_new_id"))
@@ -1024,9 +1113,9 @@ class DuckDBBackend:
         """
         from bib2graph.corpus import _compute_id
 
-        rows = self._con.execute(
-            "SELECT id, provider, doi, source_id, title, year FROM corpus"
-        ).to_arrow_table()
+        rows = _fetch_arrow(
+            self._con, "SELECT id, provider, doi, source_id, title, year FROM corpus"
+        )
         old_ids = cast("list[str]", rows.column("id").to_pylist())
         providers = cast("list[str]", rows.column("provider").to_pylist())
         old_dois = rows.column("doi").to_pylist()
@@ -1101,13 +1190,14 @@ class DuckDBBackend:
         try:
             # Conflictos de curación: decisiones humanas con estados distintos
             # entre las filas que se juntan en un mismo new_id (antes de fusionar).
-            candidates = self._con.execute(
+            candidates = _fetch_arrow(
+                self._con,
                 "SELECT COALESCE(m.new_id, c.id) AS nid, c.curation_status, "
                 "c.provenance FROM corpus c LEFT JOIN _v4_remap m "
                 "ON c.id = m.old_id AND c.provider = m.provider "
                 "WHERE m.old_id IS NOT NULL OR c.id IN "
-                "(SELECT new_id FROM _v4_remap)"
-            ).to_arrow_table()
+                "(SELECT new_id FROM _v4_remap)",
+            )
             human: dict[str, list[str]] = {}
             count: dict[str, int] = {}
             for nid, status, prov in zip(
@@ -1125,11 +1215,12 @@ class DuckDBBackend:
                 if count[nid] > 1 and len(set(sts)) > 1
             )
 
-            colliding = self._con.execute(
+            colliding = _fetch_arrow(
+                self._con,
                 "SELECT m.new_id AS _new_id, m.new_doi AS _new_doi, c.* FROM corpus c "
                 "JOIN _v4_remap m ON c.id = m.old_id AND c.provider = m.provider "
-                "WHERE m.collide ORDER BY c._seq"
-            ).to_arrow_table()
+                "WHERE m.collide ORDER BY c._seq",
+            )
             groups: dict[tuple[str, str], list[dict[str, object]]] = {}
             for row in colliding.to_pylist():
                 new_id = str(row.pop("_new_id"))
@@ -1201,9 +1292,9 @@ class DuckDBBackend:
         Returns:
             Lista de ids (vacía si no hubo migración o no hay conflictos).
         """
-        row = self._con.execute(
-            "SELECT value FROM store_meta WHERE key = 'migration_v4'"
-        ).fetchone()
+        row = _fetchone(
+            self._con, "SELECT value FROM store_meta WHERE key = 'migration_v4'"
+        )
         if row is None:
             return []
         report = json.loads(str(row[0]))
@@ -1318,10 +1409,11 @@ class DuckDBBackend:
         """
         if len(ids) == 0:
             return
-        other = self._con.execute(
+        other = _fetchone(
+            self._con,
             "SELECT 1 FROM corpus WHERE provider <> ? LIMIT 1",
             [self._provider.value],
-        ).fetchone()
+        )
         if other is None:
             return
         ids_table = pa.table({"id": pa.array(ids, type=pa.string())})
@@ -1333,10 +1425,11 @@ class DuckDBBackend:
 
     def _multi_lane(self) -> bool:
         """``True`` si el store tiene filas de más de un carril (``LIMIT 1``)."""
-        row = self._con.execute(
+        row = _fetchone(
+            self._con,
             "SELECT 1 FROM corpus "
-            "WHERE provider <> (SELECT provider FROM corpus LIMIT 1) LIMIT 1"
-        ).fetchone()
+            "WHERE provider <> (SELECT provider FROM corpus LIMIT 1) LIMIT 1",
+        )
         return row is not None
 
     def _rebuild_equivalences(self) -> list[str]:
@@ -1358,10 +1451,11 @@ class DuckDBBackend:
             return []
         from bib2graph.equivalence import compute_equivalences
 
-        source = self._con.execute(
+        source = _fetch_arrow(
+            self._con,
             "SELECT id, provider, title, year, authors_raw, curation_status, "
-            "provenance FROM corpus"
-        ).to_arrow_table()
+            "provenance FROM corpus",
+        )
         result = compute_equivalences(source)
         if not old and len(result) == 0:
             return []
@@ -1384,9 +1478,9 @@ class DuckDBBackend:
 
     def _ensure_equivalences(self) -> None:
         """Población inicial (ADR 0055 D4): una vez por store, sella la versión."""
-        row = self._con.execute(
-            "SELECT value FROM store_meta WHERE key = 'equivalences_version'"
-        ).fetchone()
+        row = _fetchone(
+            self._con, "SELECT value FROM store_meta WHERE key = 'equivalences_version'"
+        )
         if row is not None and row[0] == _EQUIVALENCES_VERSION:
             return
         changed = self._rebuild_equivalences()
@@ -1482,9 +1576,7 @@ class DuckDBBackend:
         table = _dedup_merge_table(table)
         # ADR 0024: base para el _seq monótono de las filas nuevas en este lote
         # (por carril: el orden de primera aparición se mide dentro del carril).
-        result = self._con.execute(
-            "SELECT COALESCE(MAX(_seq), 0) FROM corpus_lane"
-        ).fetchone()
+        result = _fetchone(self._con, "SELECT COALESCE(MAX(_seq), 0) FROM corpus_lane")
         start: int = int(result[0]) if result else 0
         table_with_idx = table.append_column(
             "_row_idx",
@@ -1513,10 +1605,10 @@ class DuckDBBackend:
         new_backend._provider = self._provider
         new_backend._legacy_provider = self._legacy_provider
         if self._path == ":memory:":
-            new_backend._con = duckdb.connect(":memory:")
+            new_backend._con = _connect(":memory:")
             new_backend._setup_or_close()
             for name in _DATA_TABLES:
-                src = self._con.execute(f"SELECT * FROM {name}").to_arrow_table()
+                src = _fetch_arrow(self._con, f"SELECT * FROM {name}")
                 if len(src) == 0:
                     continue
                 new_backend._con.register("_clone_src", src)
@@ -1527,7 +1619,7 @@ class DuckDBBackend:
                 finally:
                     new_backend._con.unregister("_clone_src")
             return new_backend
-        new_backend._con = duckdb.connect(self._path)
+        new_backend._con = _connect(self._path)
         new_backend._setup_or_close()
         return new_backend
 
@@ -1580,9 +1672,9 @@ class DuckDBBackend:
             )
         new_backend = self._clone()
         # ADR 0024: _seq para la fila nueva = MAX actual + 1 (por carril)
-        result = new_backend._con.execute(
-            "SELECT COALESCE(MAX(_seq), 0) FROM corpus_lane"
-        ).fetchone()
+        result = _fetchone(
+            new_backend._con, "SELECT COALESCE(MAX(_seq), 0) FROM corpus_lane"
+        )
         seq: int = int(result[0]) + 1 if result else 1
         params = [*_row_to_params(row), seq]
         new_backend._con.execute(_UPSERT_SQL, params)
@@ -1679,20 +1771,23 @@ class DuckDBBackend:
             ValueError: Si la vista no es reconocida.
         """
         if view == "seeds":
-            result = self._con.execute(
+            result = _fetch_arrow(
+                self._con,
                 "SELECT * EXCLUDE (_seq) FROM corpus_lane WHERE is_seed = TRUE "
-                "ORDER BY _seq"
-            ).to_arrow_table()
+                "ORDER BY _seq",
+            )
         elif view == "candidates":
-            result = self._con.execute(
+            result = _fetch_arrow(
+                self._con,
                 "SELECT * EXCLUDE (_seq) FROM corpus_lane WHERE curation_status = "
-                f"'{CurationStatus.CANDIDATE.value}' ORDER BY _seq"
-            ).to_arrow_table()
+                f"'{CurationStatus.CANDIDATE.value}' ORDER BY _seq",
+            )
         elif view == "accepted":
-            result = self._con.execute(
+            result = _fetch_arrow(
+                self._con,
                 "SELECT * EXCLUDE (_seq) FROM corpus_lane WHERE curation_status = "
-                f"'{CurationStatus.ACCEPTED.value}' ORDER BY _seq"
-            ).to_arrow_table()
+                f"'{CurationStatus.ACCEPTED.value}' ORDER BY _seq",
+            )
         else:
             raise ValueError(
                 f"Vista '{view}' no reconocida. Use: seeds, candidates, accepted."
@@ -1717,7 +1812,7 @@ class DuckDBBackend:
 
     def __len__(self) -> int:
         """Número de papers en el backend."""
-        result = self._con.execute("SELECT COUNT(*) FROM corpus_lane").fetchone()
+        result = _fetchone(self._con, "SELECT COUNT(*) FROM corpus_lane")
         return int(result[0]) if result else 0
 
     def __eq__(self, other: object) -> bool:
@@ -1736,9 +1831,10 @@ class DuckDBBackend:
         Returns:
             El ``CycleState`` actual, o ``None`` si no hay transiciones aún.
         """
-        row = self._con.execute(
-            "SELECT state FROM loop_state_log ORDER BY recorded_at DESC LIMIT 1"
-        ).fetchone()
+        row = _fetchone(
+            self._con,
+            "SELECT state FROM loop_state_log ORDER BY recorded_at DESC LIMIT 1",
+        )
         if row is None:
             return None
         return CycleState(row[0])
@@ -1753,9 +1849,10 @@ class DuckDBBackend:
         Returns:
             Entero >= 0.  0 = sin estado; 1 = primera ronda; 2+ = re-sembrados.
         """
-        row = self._con.execute(
-            "SELECT round FROM loop_state_log ORDER BY recorded_at DESC LIMIT 1"
-        ).fetchone()
+        row = _fetchone(
+            self._con,
+            "SELECT round FROM loop_state_log ORDER BY recorded_at DESC LIMIT 1",
+        )
         if row is None or row[0] is None:
             return 0
         return int(row[0])
@@ -1873,10 +1970,11 @@ class DuckDBBackend:
         Returns:
             Conteo total de filas en la tabla auxiliar.
         """
-        row = self._con.execute(
+        row = _fetchone(
+            self._con,
             "SELECT COUNT(*) FROM referenced_but_not_fetched WHERE provider = ?",
             [self._provider.value],
-        ).fetchone()
+        )
         return int(row[0]) if row else 0
 
     def referenced_refs(self) -> list[str]:
@@ -2130,15 +2228,15 @@ class DuckDBBackend:
         resolved_at = (
             created_at if created_at is not None else datetime.now(UTC).isoformat()
         )
-        existing = self._con.execute(
-            "SELECT _seq FROM equations WHERE equation_id = ?", [equation_id]
-        ).fetchone()
+        existing = _fetchone(
+            self._con, "SELECT _seq FROM equations WHERE equation_id = ?", [equation_id]
+        )
         if existing is not None:
             seq = existing[0]
         else:
-            result = self._con.execute(
-                "SELECT COALESCE(MAX(_seq), 0) FROM equations"
-            ).fetchone()
+            result = _fetchone(
+                self._con, "SELECT COALESCE(MAX(_seq), 0) FROM equations"
+            )
             seq = int(result[0]) + 1 if result else 1
         self._con.execute(
             "INSERT OR REPLACE INTO equations "
@@ -2249,4 +2347,4 @@ class DuckDBBackend:
         Returns:
             Resultado como tabla Arrow.
         """
-        return self._con.execute(sql).to_arrow_table()
+        return _fetch_arrow(self._con, sql)
