@@ -7,13 +7,14 @@ tabla lateral ``paper_tags`` del store (no en ``CORPUS_SCHEMA``: no entran en el
 ``corpus_hash``), indexadas por ``id`` de paper — son del paper, no del carril.
 
 Este módulo es puro (sin DuckDB, sin reloj, sin I/O): normaliza, parsea la
-celda ``tags`` del CSV de curación y recorta un ``Corpus`` a un conjunto de ids.
+celda ``tags`` del CSV de curación, recorta un ``Corpus`` a un conjunto de ids y
+agrega la columna ``tags`` a las tablas que se exportan (ADR 0077).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from bib2graph.corpus import Corpus
@@ -83,3 +84,37 @@ def restrict_to_ids(corpus: Corpus, ids: Iterable[str]) -> Corpus:
         table.column(Col.ID), value_set=pa.array(sorted(set(ids)), type=pa.string())
     )
     return _Corpus(InMemoryBackend(table.filter(mask)), corpus.manifest)
+
+
+#: Nombre de la columna/atributo de etiquetas en los exports (ADR 0077).
+TAGS_COLUMN = "tags"
+
+
+def with_tags_column(table: Any, tags_by_id: Mapping[str, list[str]]) -> Any:
+    """Agrega la columna ``tags`` (``list<string>``) a una tabla del corpus.
+
+    Los exports (Arrow, y los metadatos por nodo de GraphML/CSV) llevan las
+    etiquetas de curación de cada paper (ADR 0077): lista ordenada, vacía si
+    el paper no tiene.  Si la tabla ya trae ``tags``, se reemplaza.  La
+    metadata del schema se conserva.
+
+    Args:
+        table: Tabla Arrow con columna ``id``.
+        tags_by_id: ``{id: [tag, …]}`` (``backend.load_tags()``).
+
+    Returns:
+        Tabla nueva con ``tags`` al final.
+    """
+    import pyarrow as pa
+
+    from bib2graph.constants import Col
+
+    values = [
+        sorted(tags_by_id.get(str(pid), [])) for pid in table.column(Col.ID).to_pylist()
+    ]
+    if TAGS_COLUMN in table.schema.names:
+        table = table.drop_columns([TAGS_COLUMN])
+    metadata = table.schema.metadata
+    field = pa.field(TAGS_COLUMN, pa.list_(pa.string()))
+    out = table.append_column(field, pa.array(values, type=field.type))
+    return out.replace_schema_metadata(metadata) if metadata else out

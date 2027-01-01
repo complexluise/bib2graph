@@ -503,7 +503,7 @@ def test_round_trip_dump_apply(tmp_path: Path) -> None:
     from bib2graph.service.curate import CSV_COLUMNS
 
     rows: list[dict[str, str]] = []
-    with open(csv_path, newline="", encoding="utf-8") as f:
+    with open(csv_path, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
     for row in rows:
         if row["id"] == "PA":

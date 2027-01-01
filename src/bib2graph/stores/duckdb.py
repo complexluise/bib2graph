@@ -355,6 +355,7 @@ class DuckDBStore:
                         created_at=str(eq["created_at"])
                         if eq.get("created_at") is not None
                         else None,
+                        label=str(eq["label"]) if eq.get("label") else None,
                     )
                 )
             new_manifest = corpus.manifest.model_copy(

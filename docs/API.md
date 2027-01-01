@@ -96,8 +96,10 @@ intacto. **`validate`** chequea la consistencia del workspace (read-only).
 salud y cobertura del carril sobre el scope **`active`** (lo que `build` proyecta por defecto),
 calculada con SQL agregado (`service.reads.corpus_health`, sin cargar el corpus). Campos: `scope`,
 `total`; `with_references`, `with_abstract`, `with_doi` como `{n, pct}` (`pct` con un decimal);
-`probable_duplicates: {groups, papers}` (misma clave de título sin acentos, solo letras y dígitos, de
-≥20 caracteres; solo informa); `networks: {<kind>: {n, pct}}` = papers que aportan ≥1 arista a cada
+`probable_duplicates: {groups, papers, duplicates, fix_command}` = **la misma definición que `curate
+dedup`** (`group_work_versions` con sus defaults: título difuso + primer autor + año ±1; ADR [0077](decisiones/0077-curacion-coherente-selector-csv-etiquetas-en-exports.md)):
+`groups` y `duplicates` coinciden con `groups_count`/`duplicates_count` del preview de `curate dedup`,
+`papers` = papers en algún grupo y `fix_command` = `"b2g curate dedup"` (o `null` sin grupos); solo informa; `networks: {<kind>: {n, pct}}` = papers que aportan ≥1 arista a cada
 red, con los predicados de `build_preview` (`cocitation` cuenta semillas y lleva `base: "seeds"`);
 `by_language: [{language, total, with_references, with_abstract, with_doi,
 in_bibliographic_coupling}]`, de mayor a menor (`language: null` = sin idioma). En modo humano,
@@ -427,10 +429,14 @@ la sincroniza a las filas del mismo `id` en los otros carriles (§4.0, ADR 0053 
   (vacío si no hay datos); `tags` = etiquetas del paper (`nucleo | contraste`); `scent_score`/`cluster` pueden salir
   vacías. **Re-dumpear sobre un CSV existente conserva por id la `note` y las columnas que agregó el
   usuario** (al final, en su orden; ADR [0069](decisiones/0069-curacion-rica-etiquetas-topicos-lote-snapshot.md)
-  D3). `data = {csv_path, papers_exported, columns, user_columns_kept}`.
+  D3). Se escribe con **BOM UTF-8** (`utf-8-sig`) para que Excel lo abra con los acentos bien (ADR
+  [0077](decisiones/0077-curacion-coherente-selector-csv-etiquetas-en-exports.md); `curate apply` y cualquier lector `utf-8-sig` lo ignoran). `data = {csv_path, papers_exported,
+  columns, user_columns_kept}`.
 - **`curate apply <csv>`** aplica decisiones en lote (`accepted`→accept, `rejected`→reject,
   `undecided`→no-op; case-insensitive). **Idempotente** (`decided_at` inyectado en la frontera CLI, R2).
-  CSV sin `id`/`decision` o `decision` inválida → `DataError` exit 2. IDs huérfanos → `not_found_count` +
+  **Separador detectado** por el encabezado: coma, punto y coma (Excel con configuración regional
+  es-ES/pt-BR) o tabulador (ADR [0077](decisiones/0077-curacion-coherente-selector-csv-etiquetas-en-exports.md)). CSV sin `id`/`decision` → `DataError` exit 2 que dice el
+  separador usado y las columnas que encontró; `decision` inválida → `DataError` exit 2. IDs huérfanos → `not_found_count` +
   aviso (no no-op silencioso). **Columna `tags` opcional** (ADR 0069 D1): si está, las etiquetas de
   cada id encontrado quedan **exactamente** como dice su celda (vacía = sin etiquetas); etiqueta
   inválida → `DataError` exit 2 antes de escribir; sin la columna no se tocan. Se aplica **en lote**
@@ -450,8 +456,8 @@ la sincroniza a las filas del mismo `id` en los otros carriles (§4.0, ADR 0053 
   vive en el helper compartido `service/_identity.py::resolve_idents`, reusado por `curate` y por
   `read.get_paper` (fuente única de identidad). Si algún identificador no resuelve, el error **lista los
   no resueltos** y aclara que se aceptan las tres formas.
-  - **SELECTOR declarativo (#308):** **`--query`** (substring de título, case-insensitive, mismo
-    criterio que `read list --query`), **`--year-gte`**/**`--year-lte`**, **`--language`** (repetible),
+  - **SELECTOR declarativo (#308):** **`--query`** (substring de título, **insensible a mayúsculas
+    y acentos** —`economia` = `economía`, ADR [0077](decisiones/0077-curacion-coherente-selector-csv-etiquetas-en-exports.md)—, mismo criterio que `read list --query`), **`--year-gte`**/**`--year-lte`**, **`--language`** (repetible),
     **`--type`**/**`--exclude-type`** (repetibles), **`--min-citations`** — misma semántica que
     `curate filter`. El conjunto
     afectado es la **UNIÓN** de `--ids` resueltos y lo que matchea el selector; se combinan libremente
@@ -523,14 +529,14 @@ inválidos en XML. Si el store no se puede abrir, el export sale con los atribut
 
 | Artefacto | Comunidad | Metadatos por paper |
 |---|---|---|
-| `exports/<kind>/nodos.csv` (`--format csv`) | `community` (int) + `intra_community_pagerank` | `label`, `title`, `year`, `authors` (`\|`), `keywords` (`\|`), `venue`, `doi`, `url`, `work_type`, `cited_by_count`, `cited_by_in_corpus`, `n_references`, `is_seed`, `curation_status`, `degree_centrality`; `abstract` solo con `--fields` |
+| `exports/<kind>/nodos.csv` (`--format csv`) | `community` (int) + `intra_community_pagerank` | `label`, `title`, `year`, `authors` (`\|`), `keywords` (`\|`), `venue`, `doi`, `url`, `work_type`, `cited_by_count`, `cited_by_in_corpus`, `n_references`, `is_seed`, `curation_status`, `tags` (`\|`, etiquetas de curación, ADR [0077](decisiones/0077-curacion-coherente-selector-csv-etiquetas-en-exports.md)), `degree_centrality`; `abstract` solo con `--fields` |
 | `exports/<kind>/network.graphml` (`--format graphml`) | ídem, como node attributes | ídem (atributos ausentes cuando el valor es vacío) |
-| `exports/corpus.arrow` (`--format arrow`, con red) | `community_id` (`-1` = sin asignar) + `intra_community_pagerank` (§1.8) | columnas del corpus (§1.1): `title`, `year`, `authors_raw`, `keywords_id`, `abstract`, `references_id`, `source`, `work_type`, `cited_by_count`… |
+| `exports/corpus.arrow` (`--format arrow`, con red) | `community_id` (`-1` = sin asignar) + `intra_community_pagerank` (§1.8) | columnas del corpus (§1.1): `title`, `year`, `authors_raw`, `keywords_id`, `abstract`, `references_id`, `source`, `work_type`, `cited_by_count`… + **`tags`** (`list<string>`, etiquetas de curación del paper, `[]` si no tiene; ADR [0077](decisiones/0077-curacion-coherente-selector-csv-etiquetas-en-exports.md)) |
 | `exports/corpus.bib` | — | `title`, `author`, `year`, `doi`, `journal`, `url` (ADR 0050 D4); el `@tipo` sale de `work_type` (`@article` si no hay, ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md)) |
 
 **`--fields a,b,c`** (solo `--format csv|graphml`): catálogo cerrado `label, title, year, authors,
 keywords, abstract, n_references, work_type, cited_by_count, cited_by_in_corpus, venue, doi, url,
-is_seed, curation_status, community,
+is_seed, curation_status, tags, community,
 degree_centrality, intra_community_pagerank` (`exporters.node_fields.NODE_FIELDS`; `id` se acepta y se
 ignora). En CSV, `nodos.csv` = `id` + los campos **en el orden pedido** (celda vacía si el nodo no tiene
 el atributo, p. ej. `title` en `author_collab`); en GraphML quedan esos atributos **más `label`**.
@@ -761,8 +767,8 @@ transición la define el verbo.
 Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **solo ese carril**
 (default `workspace.json.source`; ADR 0053 D2.1); `data.provider` ecoa cuál (§`--source`).
 
-- **`read list`** — filtros AND combinables: `--query TEXT` (substring case-insensitive sobre el
-  **título**), `--status {candidate,accepted,rejected}`, `--seeds`/`--candidates` (por `is_seed`),
+- **`read list`** — filtros AND combinables: `--query TEXT` (substring sobre el **título**,
+  insensible a mayúsculas y acentos: casefold + NFKD sin diacríticos, `_text.text_contains`), `--status {candidate,accepted,rejected}`, `--seeds`/`--candidates` (por `is_seed`),
   `--year INT`, `--tag X` (repetible = cualquiera; ADR 0069 D6), `--type T` (`work_type`; repetible =
   cualquiera). **`--sort {order,cited_by_count,year}`** (default `order` = primera aparición;
   `cited_by_count` = citas globales del proveedor desc y `year` = más recientes primero, ambos con los
@@ -778,7 +784,8 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   **`label`** (ADR [0067](decisiones/0067-calibrar-antes-de-sembrar.md) D5) cuenta por la etiqueta de
   las ecuaciones que trajeron cada paper (`provenance.equation_id` → `equations.label` del carril): un
   paper traído por dos bloques suma en ambos (la suma de `groups` puede superar `total`), `key = null` =
-  ninguna ecuación etiquetada lo trajo; orden por clave (null al final), `multi_valued = true`, y `data` suma `papers_in_multiple_labels`.
+  ninguna ecuación etiquetada lo trajo (la etiqueta viaja en `manifest.equations[].label` y sobrevive a
+  `snapshot create`/`restore`, ADR [0077](decisiones/0077-curacion-coherente-selector-csv-etiquetas-en-exports.md)); orden por clave (null al final), `multi_valued = true`, y `data` suma `papers_in_multiple_labels`.
   `--group-by` inválido → exit 1 (UsageError de `Choice`).
   **ADR [0065](decisiones/0065-comunidad-y-metadatos-por-nodo-en-exports-y-lecturas.md) (#436)** suma
   **`venue`** (`Col.SOURCE`) y tres dimensiones **multivaluadas**: **`author`** (clave `authors_id[i]`,
@@ -786,8 +793,10 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   **`keyword`** (`keywords_id[i]`, sin `label`). Si falta el id, la clave es el nombre alineado. En las
   multivaluadas un paper cuenta **una vez por valor** (la suma de `count` puede superar a `total`, que
   sigue siendo el nº de papers del carril). **`type`** (`work_type`, ADR 0072) agrupa por tipo de obra
-  (`key = null` = sin dato). Esas cinco se ordenan por **`count` desc** y clave asc, con
-  el grupo `key = null` (papers sin valor) **al final**; las demás conservan el orden por clave. **`--limit
+  (`key = null` = sin dato). Esas cinco y **`language`** (ADR [0077](decisiones/0077-curacion-coherente-selector-csv-etiquetas-en-exports.md)) se ordenan por **`count` desc** y
+  clave asc, con el grupo `key = null` (papers sin valor) **al final**; las demás conservan el orden por
+  clave. En modo humano el grupo `key = null` se nombra (`(sin idioma)`, `(sin etiqueta de ecuación)`,
+  `(sin dato)`…), nunca `None`. **`--limit
   N`** (≥ 1, cualquier dimensión) recorta los grupos tras ordenar. `data` suma **`n_groups`** (grupos
   antes de `--limit`) y **`multi_valued`** (bool); `groups[].label` solo en `author`/`institution`.
 - **`read show --id <ID>`**: delega en `get_paper` (resuelve **id | doi | source_id**, prioridad
@@ -1955,6 +1964,7 @@ class EquationRef(BaseModel):
     params: dict[str, object] = Field(default_factory=dict)  # ADR 0050: raw_query, exclude, max_results,
                                                         # native, min_year, max_year, executed_query
     created_at: str | None = None                       # ADR 0050: sello ISO8601 UTC
+    label: str | None = None                            # ADR 0077: equations.label (sobrevive a snapshot/restore)
 ```
 
 > **`query` = query traducida (histórico); la ecuación CRUDA vive en `params["raw_query"]`** (= la

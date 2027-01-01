@@ -178,7 +178,8 @@ class TestExportFormatArrow:
         import pyarrow.feather as feather
 
         reread = feather.read_table(str(arrow_path))
-        assert set(reread.schema.names) == set(CORPUS_SCHEMA.names)
+        # ADR 0077: + columna `tags` (etiquetas de curación, aditiva).
+        assert set(reread.schema.names) == {*CORPUS_SCHEMA.names, "tags"}
         assert reread.num_rows == 3
 
     def test_arrow_preserva_metadata_de_schema_si_presente(
@@ -699,7 +700,8 @@ class TestExportCorpusVacioOScopeSinFilas:
         arrow_path = Path(data["files_written"][0])
         assert arrow_path.exists()
         reread = feather.read_table(str(arrow_path))
-        assert set(reread.schema.names) == set(CORPUS_SCHEMA.names)
+        # ADR 0077: + columna `tags` (etiquetas de curación, aditiva).
+        assert set(reread.schema.names) == {*CORPUS_SCHEMA.names, "tags"}
         assert reread.num_rows == 0
 
     def test_bibtex_corpus_vacio_produce_bib_valido_0_entradas(

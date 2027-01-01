@@ -305,7 +305,7 @@ def apply_cmd(
     "--query",
     default=None,
     help=(
-        "Selector: texto a buscar en el título (substring, case-insensitive; "
+        "Selector: texto a buscar en el título (substring, sin distinguir mayúsculas ni acentos; "
         "mismo criterio que 'read list --query')."
     ),
 )
@@ -427,7 +427,7 @@ def curate_accept_cmd(
     "--query",
     default=None,
     help=(
-        "Selector: texto a buscar en el título (substring, case-insensitive; "
+        "Selector: texto a buscar en el título (substring, sin distinguir mayúsculas ni acentos; "
         "mismo criterio que 'read list --query')."
     ),
 )
@@ -570,7 +570,7 @@ def _progress_to_stderr(msg: str) -> None:
 @click.option(
     "--query",
     default=None,
-    help="Selector: texto a buscar en el título (substring, case-insensitive).",
+    help="Selector: texto a buscar en el título (substring, sin distinguir mayúsculas ni acentos).",
 )
 @click.option(
     "--year-gte", type=int, default=None, help="Selector: incluir años >= este valor."
