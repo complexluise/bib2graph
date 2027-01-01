@@ -12,7 +12,7 @@
 ## Tesis de la sesión
 
 A diferencia de la sesión 09 —donde casi todo se hizo con scripts Python porque el CLI
-todavía no existía o estaba incompleto—, acá el CLI **ya cubre la columna vertebral del
+todavía no existía o estaba incompleto—, aquí el CLI **ya cubre la columna vertebral del
 ciclo** (init → seed → build → snapshot, todo verde, sin un solo script). La pregunta de
 investigación fue: *¿cuáles son los métodos más actuales de detección de anomalías en ML,
 especialmente los que tienen interpretabilidad y usan teoría de la información?* El corpus
@@ -93,7 +93,7 @@ resolvió con regex sobre títulos en Python.
 no local).
 
 **Por qué importa:** la síntesis temática —el verdadero deliverable de una investigación—
-se construye iterando "mostrame X, ahora mostrame Y". Sin filtro local, cada iteración es
+se construye iterando "muéstrame X, ahora muéstrame Y". Sin filtro local, cada iteración es
 un script. Esto es la versión 2026 del P2/P4 de la nota 09: el patrón "diagnóstico/vista de
 tabla" sigue sin estar absorbido.
 

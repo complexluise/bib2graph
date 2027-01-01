@@ -37,7 +37,7 @@ CLI **operó** perfecto. Lo que faltó fue todo lo que viene *después* de opera
 ### H1. El ranking del forrajeo es ilegible: `{id, scent}` sin título
 
 `b2g chain` devuelve `data.ranking_preview` como lista de `{id, scent}` — **IDs crudos de OpenAlex**.
-El forrajeo existe justamente para decir *"leé esto próximo"*, pero su salida no dice **qué** es cada
+El forrajeo existe justamente para decir *"lee esto próximo"*, pero su salida no dice **qué** es cada
 candidato. Para saber qué eran los top por scent hubo que `OpenAlexSource.fetch_works_by_ids(...)` en
 Python. El producto del comando más "information-foraging" del tool es opaco desde el CLI.
 
@@ -76,7 +76,7 @@ criterio (`criterion`) viene `None`. El conteo es fiel; falta etiquetar **qué**
 ### H6 (menor, descubribilidad). La 5ª red aparece sin pista
 
 `b2g build` da 4 redes en silencio si no hay `cited_by_id`; que la co-citación necesita `enrich`
-previo solo se sabe leyendo los docs. Un `warning` accionable ("corré `enrich` para la 5ª red")
+previo solo se sabe leyendo los docs. Un `warning` accionable ("ejecuta `enrich` para la 5ª red")
 cerraría el hueco.
 
 ### Buena práctica registrada (no es gap)

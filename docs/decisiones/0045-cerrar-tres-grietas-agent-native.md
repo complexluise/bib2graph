@@ -137,7 +137,7 @@ del ciclo. Emite el envelope estándar con `data` auto-descriptivo.
 - **Tres cambios a `docs/API.md` en el 0.12.0.** Cada issue debe documentar su forma aditiva
   (`error.subcode`, `data.workspace` universal, comando `schema`) al mergear; el contrato publicado
   crece aunque el schema del envelope **no** bumpee versión.
-- **Disciplina de "aditivo, no rompé".** Cada PR del Bloque B debe verificar que consumidores que
+- **Disciplina de "aditivo, no rompas".** Cada PR del Bloque B debe verificar que consumidores que
   ignoran los campos nuevos siguen funcionando; un cambio que altere `code`/`exit_code`/FSM
   **contradice este ADR** y exige reabrirlo.
 - **El conteo de la superficie vuelve a moverse.** *"10 + skill + schema"* debe reflejarse en

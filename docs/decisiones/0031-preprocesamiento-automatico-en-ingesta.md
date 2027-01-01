@@ -78,7 +78,7 @@ El preprocesamiento determinista se ejecuta **automáticamente en la ingesta**, 
    `referenced_but_not_fetched`). Es necesario porque el upsert-concat D3 (`persist`)
    **reintroduciría** las variantes que el dedup acaba de colapsar (concatena listas, deduplica solo
    por `id`). El `persist`/upsert normal **queda intacto** para el caso legítimo "mismo paper desde
-   dos fuentes" (D3) y para los demás llamadores; `persist_replace` se usa SOLO donde ya tenés el
+   dos fuentes" (D3) y para los demás llamadores; `persist_replace` se usa SOLO donde ya tienes el
    corpus completo, normalizado y deduplicado en memoria.
 
 5. **`normalize`/`apply_thesaurus` aceptan `applied_at` inyectado desde la frontera (R2).** El

@@ -75,7 +75,7 @@ rechazada **sí** aparece en `seeds_only`. Es **deliberado**, no deuda:
   es su complemento estructural ("lo que entró"). Alinear ambos colapsaría dos preguntas distintas.
 
 El comentario `NOTA(#307)` en `corpus.py::scoped` (rama `seeds_only`) queda como marca de que la
-no-exclusión es **decidida acá**, no pendiente. Si en el futuro apareciera una necesidad real de un
+no-exclusión es **decidida aquí**, no pendiente. Si en el futuro apareciera una necesidad real de un
 "seeds sin rechazados", sería un scope o flag nuevo con su propio issue —no un cambio silencioso a
 `seeds_only`.
 

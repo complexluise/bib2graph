@@ -64,7 +64,7 @@ la "biblioteca viva y curada".
         │                       │     Pirolli: seguir el "information scent" (las citas)
 (3) BROWSING / DIFERENCIAR       │  ── Ellis: browsing+differentiating · foraging loop
         │                       │
-(4) LA QUERY Y LA IDEA MUTAN ───┘  ── Bates: berrypicking (volvés a 1/2 con otra pregunta)
+(4) LA QUERY Y LA IDEA MUTAN ───┘  ── Bates: berrypicking (vuelves a 1/2 con otra pregunta)
         │
 (5) ORGANIZAR EN EVIDENCIA         ── Webster & Watson: concept matrix · foraging→evidencia
         │

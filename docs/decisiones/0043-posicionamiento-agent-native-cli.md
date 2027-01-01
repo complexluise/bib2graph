@@ -111,7 +111,7 @@ a un verbo del ciclo está **reabriendo esta decisión** y debe traer un ADR.
 > multi-tenant, mutación destructiva no recuperable) sin reevaluar la postura de trust. Si el espectro
 > cambia, este ADR no lo ampara.
 
-### (3) Tres grietas se declaran roadmap explícito (deuda reconocida, no resuelta acá)
+### (3) Tres grietas se declaran roadmap explícito (deuda reconocida, no resuelta aquí)
 
 Las tres se nombran como **deuda reconocida**; **ninguna se resuelve en este ADR** y cada una, al
 tocarse, **exige su propio ADR/issue** porque toca `docs/API.md`. Caben las tres **sin romper** el
@@ -170,7 +170,7 @@ contrato de 0021 ni la superficie de 10 verbos de [0037](0037-superficie-cli-10-
   mezclaría "qué es el contrato" con "por qué la postura y qué falta", y 0021 ya carga varias enmiendas
   de superficie. Un ADR-paraguas que **extiende** 0021 mantiene cada decisión legible por separado.
 - **Resolver las tres grietas en este mismo ADR.** **Descartada:** cada una toca `docs/API.md` (contrato
-  público) y por regla del repo exige su propio ADR/issue con su DoD y tests. Mezclarlas acá produciría un
+  público) y por regla del repo exige su propio ADR/issue con su DoD y tests. Mezclarlas aquí produciría un
   ADR que decide cinco cosas a la vez y un PR imposible de revisar. Este ADR **nombra** la deuda; no la salda.
 - **Adoptar fricción de confirmación (`--force`/prompts) para "cumplir" trust 4–7.** **Descartada:** es
   exactamente lo que (2) rechaza — mataría la autonomía del agente para prevenir un daño local y reversible.

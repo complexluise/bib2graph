@@ -198,7 +198,7 @@ Functional Core - Imperative Shell does not clarify how shell should look like"*
    procedencia append-only**" (híbrido honesto, no inmutabilidad pura) + "viaje en el tiempo
    **por snapshots**, no `as-of` query (no es Datomic)".
 3. **Pilar 4** → "ejecutor determinista + idempotente + **verificación *advisory* en la
-   frontera**", **no** "fail closed". Acá la nota se ata sola con la **Nota 27**: el *fail-open*
+   frontera**", **no** "fail closed". Aquí la nota se ata sola con la **Nota 27**: el *fail-open*
    **es decisión de diseño** (un gate duro mataría el demo y la autonomía del agente, ADR 0021),
    y su antídoto honesto ya está teorizado —el **recibo** (`crossed_red`) que vuelve cicatriz el
    cruce silencioso. El marco **ya es consciente de su propia grieta**; solo el Pilar 4 la

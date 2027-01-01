@@ -32,19 +32,19 @@ La metodología consagra co-citación como red insignia. Pero co-citación mide 
 *histórica*, sesgada a documentos viejos muy citados, lenta para frentes nuevos. Y es la
 única de las cuatro redes que **necesita el enricher**. La alternativa —**bibliographic
 coupling**— mira hacia adelante, usa las refs de los propios documentos semilla (que OpenAlex
-ya trae) y **no necesita enricher**; ni siquiera está en la lista de cuatro redes. Tenés la
+ya trae) y **no necesita enricher**; ni siquiera está en la lista de cuatro redes. Tienes la
 red más cara y más cuestionada como flagship, y la más barata y defendible ausente.
 → **Rediseño: coupling y citación directa como ciudadanos de primera; co-citación, una más.**
 
 ### 3. ¿Para quién? El usuario declarado no es el usuario que se quiere enseñar
 El PRD apunta a "Python 3.12+, cómodo con CLI, no usuario final". Pero el objetivo declarado
 ahora es **"fácil de usar para enseñárselo a otros"**. Esos dos no son el mismo usuario. El
-que enseñás no quiere construir un `Corpus` a mano ni elegir entre `ParquetStore` y
+que enseñas no quiere construir un `Corpus` a mano ni elegir entre `ParquetStore` y
 `DuckDBStore`; quiere "de esta búsqueda a este mapa". La comunidad real de co-citación usa
 GUIs (biblioshiny, VOSviewer). → **Rediseño: definir el "primer flujo de 10 minutos" como
 contrato de diseño, no como tutorial posterior. La superficie por defecto debe ser diminuta.**
 
-### 4. Exportás GraphML = admitís que el insight lo generan otros
+### 4. Exportas GraphML = admites que el insight lo generan otros
 La salida es "GraphML para Gephi/Cytoscape" y la visualización está fuera de alcance.
 `bib2graph` es **el medio aburrido** de un pipeline cuyos dos extremos (datos: OpenAlex; viz:
 VOSviewer/Gephi) son de terceros maduros y mejores. → **Rediseño: o se aporta algo en el

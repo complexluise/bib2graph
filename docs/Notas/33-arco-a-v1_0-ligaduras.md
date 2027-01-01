@@ -39,7 +39,7 @@ Lo importante: a v1.0 **no le falta funcionalidad, le falta cerrar contratos y v
 1. **Determinismo sin IA es sagrado** (ADR 0022 / 0047). Nada en el arco mete IA en el motor;
    la IA vive en Atalaya (producto separado).
 2. **Identidad DOI-first, agnóstica al proveedor** (ADR 0036). Todo lo multi-proveedor cuelga
-   de acá; *papers sin DOI* es el hueco abierto (#254).
+   de aquí; *papers sin DOI* es el hueco abierto (#254).
 3. **Superficie = el ciclo, no acumulación** (ADR 0037 / 0038). Congelar la API = **cerrar la
    superficie**, no seguir sumando verbos.
 4. **Envelope agent-native versionado** (ADR 0021 / 0043). Congelar = cerrar las **3 grietas**
@@ -60,12 +60,12 @@ tomadas y de la deuda que el pasado obliga a cerrar. Se puede planificar como in
 |---|---|---|
 | **0.13.0** *(en curso)* | Cimientos multi-proveedor: identidad + S2 + DOAJ | milestone actual |
 | **0.14.0** ← *decidido como próxima* | **Completar multi-proveedor**: precedencia de merge (#253), `external_ids` cross-motor (#255/#120), política sin-DOI (#254) | decisions-needed 0.13 |
-| **0.15.0** | Cerrar contratos del Tramo A: D2 del 0050 (`source_kind` + migración on-read de `chaining:*`) + implementación del 0052 (red tipada en el Arrow del corpus) + errores de Click en `--json` como envelope (#283, enmienda al 0021). [Las 3 grietas del ADR 0045 se cerraron en 0.12.0 con #258/#259/#260; la fila original acá estaba desactualizada — sincronizada 2026-10-11.] | ADR 0050 §D2, [0052](https://github.com/complexluise/bib2graph/blob/main/docs/decisiones/0052-red-tipada-en-arrow-corpus.md), [#283](https://github.com/complexluise/bib2graph/issues/283) |
+| **0.15.0** | Cerrar contratos del Tramo A: D2 del 0050 (`source_kind` + migración on-read de `chaining:*`) + implementación del 0052 (red tipada en el Arrow del corpus) + errores de Click en `--json` como envelope (#283, enmienda al 0021). [Las 3 grietas del ADR 0045 se cerraron en 0.12.0 con #258/#259/#260; la fila original aquí estaba desactualizada — sincronizada 2026-10-11.] | ADR 0050 §D2, [0052](https://github.com/complexluise/bib2graph/blob/main/docs/decisiones/0052-red-tipada-en-arrow-corpus.md), [#283](https://github.com/complexluise/bib2graph/issues/283) |
 
 **Tramo B — zona de ESTABILIZACIÓN, alimentada por validación de usuarios (PROVISIONAL).**
 De 0.16 en adelante los temas son "para estabilizar" y **NO están cerrados**: van a recibir
 tareas de **experiencia de usuario que todavía no conocemos**, que emergen de validar con
-muchos usuarios. **El PO (Luis) corre esa validación.** Estos temas son placeholders razonables,
+muchos usuarios. **El PO corre esa validación.** Estos temas son placeholders razonables,
 no un plan de ingeniería fijo — el lazo RETROALIMENTAR (`/cosechar-sesion` → issues/Discussions)
 los va a reordenar y expandir.
 
@@ -100,7 +100,7 @@ Son ~9 pasos después de 0.13 → coincide con la intuición de "~10 iteraciones
 - ✅ Limpieza: borrados caches regenerables + worktree huérfano `agent-aa303cfc4bc16564b`.
 - ✅ El arco tiene **dos tramos**: A (0.13–0.15, firme, derivado del pasado) y B (0.16→1.0,
   zona de estabilización PROVISIONAL). El Tramo B se conforma con **validación de UX con muchos
-  usuarios**, que **corre el PO (Luis)**; sus tareas hoy no se conocen y no se planifican desde
+  usuarios**, que **corre el PO**; sus tareas hoy no se conocen y no se planifican desde
   el escritorio → entran por el lazo RETROALIMENTAR (`/cosechar-sesion`).
 
 ## Qué falta decidir (para la próxima vez que mires esto)

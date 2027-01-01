@@ -94,7 +94,7 @@ Consecuencias; lo que NO se difiere es que el `paperId` viva en `source_id`.)*
 
 ### D5 — Fuera de este ADR / hito: el selector CLI `--source`
 
-El **selector `--source <engine>`** (D-CLI de 0036, la otra mitad de #120) **no** entra acá. Hoy el
+El **selector `--source <engine>`** (D-CLI de 0036, la otra mitad de #120) **no** entra aquí. Hoy el
 CLI instancia `OpenAlexSource` hardcodeado en 4 comandos (`seed`/`enrich`/`chain`/`build`). Exponer el
 motor en la CLI es su **propio PR** (toca contrato `docs/API.md` → puede requerir su propia
 enmienda/ADR de superficie CLI, linaje 0037/0038) y depende de que esta `Source` exista primero. Una

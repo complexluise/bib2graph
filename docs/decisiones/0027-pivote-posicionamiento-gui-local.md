@@ -40,7 +40,7 @@ escribirse sobre una contradicción sin resolver**: primero se firma *qué* es e
 El CLI sigue siendo la columna agente-native (ADR 0010/0021); la GUI es un frontend **adicional y par**,
 no un sucesor.
 
-Sub-decisiones (heredadas de la Nota 10, fijadas acá):
+Sub-decisiones (heredadas de la Nota 10, fijadas aquí):
 
 - **Audiencia v1:** investigador motivado **semi-técnico** (tesista/docente). Explícito: **no** es para
   el no-técnico-de-verdad en v1.

@@ -75,7 +75,7 @@ de interacción con un caso real *antes* de pagar el frontend.
 
 Y matiza el MVP: **"visualizar" valida la interacción; "curar a escala" (CSV, #22/#26) vuelve la
 herramienta usable** — y es barato (CLI), sin lienzo. Secuencia honesta: **núcleo (huecos de 09) →
-caso real reproducido → recién GUI**; dentro de la GUI, *visualizar primero pero con curación-CSV
+caso real reproducido → solo entonces GUI**; dentro de la GUI, *visualizar primero pero con curación-CSV
 ya resuelta debajo*.
 
 ## 🔧 Tensiones a resolver (preguntas clave → issues)
@@ -85,7 +85,7 @@ ya resuelta debajo*.
 
 - **T1 — audiencia/canal:** v1 para **investigador motivado semi-técnico** (tesista/docente);
   **pip/uv** aceptable en v1; **Tauri/binario diferido a v2**. v1 NO es para el no-técnico-de-verdad.
-- **T2 — secuencia:** confirmado **núcleo → caso real reproducido → recién GUI**. Gate = caso
+- **T2 — secuencia:** confirmado **núcleo → caso real reproducido → solo entonces GUI**. Gate = caso
   valoraciones curado por el PO + verificado por **1 tercero** (criterio 1.0). → epic **#34**.
 - **T3 — labels (#25):** label por tipo (paper→`título (año)`, autor/inst→nombre, keyword→keyword)
   + atributos `year/is_seed/curation_status/community/degree_centrality`, en capa `decorate()` en la

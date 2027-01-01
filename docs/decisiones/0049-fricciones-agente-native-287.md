@@ -128,7 +128,7 @@ visible el camino barato que ya existe.
 
 - **Cuatro cambios a `docs/API.md`** (curate accept/reject, seed `--preview` + AND, seed retry, build
   hint), acompañando este ADR.
-- **Disciplina de "aditivo, no rompé".** El PR de #287 debe verificar que exit codes, envelope y FSM
+- **Disciplina de "aditivo, no rompas".** El PR de #287 debe verificar que exit codes, envelope y FSM
   quedan intactos; en particular que #4 **no** toca el gate del enricher (un cambio ahí contradiría 0025
   y exigiría su propio ADR).
 - **Deuda reconocida, no saldada.** #4 alivia el síntoma (descubribilidad) pero **no** desacopla la

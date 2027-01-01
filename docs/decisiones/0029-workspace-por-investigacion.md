@@ -77,7 +77,7 @@ mi-investigacion/
 ### Sub-decisiones resueltas
 
 - **Marcador = `workspace.json`** (manifest **mínimo**): `{name, created_at, bib2graph_version,
-  schema_version}`. El corpus, la procedencia y el loop-state **NO** se duplican acá: ya viven en
+  schema_version}`. El corpus, la procedencia y el loop-state **NO** se duplican aquí: ya viven en
   `library.duckdb` (una pregunta = un doc; ADR 0009). El manifest es solo el marcador del límite del
   workspace (lo que `b2g` busca al caminar hacia arriba) + metadatos de versión.
 - **Flag = `--workspace` primario, `--store` opcional/degenerado.** `--workspace <carpeta>` es la
