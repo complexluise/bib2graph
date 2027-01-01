@@ -54,10 +54,13 @@ dependencies = [
     # CLI agente-native (ADR 0010)
     "tqdm>=4.66",
     # progreso
-    "duckdb>=0.10,<2",  # DuckDB 2 cambió la semántica de resultados abiertos; migración en 0.18
-    # biblioteca viva, persistencia por defecto (ADR 0009); techo <2: DuckDB 2
-    # cambió la semántica de resultados abiertos (ResourceInUseException);
-    # migración prevista en 0.18
+    "duckdb>=1.4.1,<3",
+    # biblioteca viva, persistencia por defecto (ADR 0009). Soporta 1.x y 2.x
+    # (#397, ADR 0061): el backend consume todo resultado antes de la siguiente
+    # consulta (DuckDB 2 lanza ResourceInUseException si queda uno abierto) y
+    # crea los stores en formato legible por 1.x. El CI prueba ambos mayores
+    # (lock en 2.x + job test-duckdb1). Piso 1.4.1: primera con `duckdb.func`.
+    # Techo <3: el próximo mayor se valida antes de habilitarlo.
     "httpx>=0.27",
     # cliente OpenAlex backbone; testeable con MockTransport (ADR 0007)
     "python-louvain>=0.16",
