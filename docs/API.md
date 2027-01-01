@@ -579,7 +579,7 @@ transiciona** la FSM. A diferencia de `graphml`/`csv` (que serializan **redes de
   el corpus **scopeado por `--scope`**, **sin** filtrar por "metadata suficiente" (las entradas
   incompletas se emiten con los campos que haya, no se descartan). **Llaves sin pareja** (ADR
   [0075](decisiones/0075-compatibilidad-con-stores-reales.md) D2): de cada valor se quitan las `{`/`}`
-  huérfanas (p. ej. `Ailton Ferreira [UNIFESP} Santos` → `Ailton Ferreira [UNIFESP Santos`); las
+  huérfanas (p. ej. `Ana [INST} Ejemplo` → `Ana [INST Ejemplo`); las
   balanceadas (`{DNA}`) se conservan. Así el `.bib` siempre parsea.
 
 **`--scope [active|all|accepted|seeds]`** (default `all`; `Choice`): filtra el corpus **antes** de serializar,

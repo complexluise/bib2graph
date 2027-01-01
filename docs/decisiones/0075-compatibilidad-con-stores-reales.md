@@ -11,7 +11,7 @@
   [0054](0054-normalizador-unico-doi-migracion-v4.md) D2 (migración del store),
   [0056](0056-build-excluye-rechazados-scope-active.md) D2 (staleness por scope sellado).
 - **Origen:** [#456](https://github.com/complexluise/bib2graph/issues/456), hallazgos C-2…C-6 de la
-  prueba de compatibilidad con 43 stores reales (b2g-qa/04).
+  prueba de compatibilidad con 43 stores reales.
 
 ## Contexto
 
@@ -20,7 +20,7 @@ con cinco asperezas:
 
 - **C-2.** `export --format arrow` embebe la red de `networks/` aunque `status` la marque
   desactualizada. El consumidor recibe papers nuevos sin red (o con valores viejos) y nada lo avisa.
-- **C-3.** Un autor con una llave sin pareja (`Ailton Ferreira [UNIFESP} Santos`) cierra el campo
+- **C-3.** Un autor con una llave sin pareja (`Ana [INST} Ejemplo`) cierra el campo
   antes de tiempo y deja el `.bib` inválido.
 - **C-4.** Un archivo con storage de DuckDB 2 abierto con DuckDB 1.x daba el mensaje de 0061 D4
   envuelto dos veces ("No se puede abrir el store …: No se puede abrir …") y terminaba con
@@ -76,9 +76,8 @@ con cinco asperezas:
 ## Consecuencias
 
 - Con los stores reales de la prueba: los stores cuya cache coincidía con el corpus antes de migrar
-  ya no quedan stale (verificado en copias de `ciencia-de-flujos`, `instrumentos-politica-publica`,
-  `cider`, `salario_minimo/sintesis_latam`). Los que ya estaban desactualizados antes de migrar
-  siguen avisando (`el-niño-godzilla`, `E16b`, `sociotecnico-neurosimbolico`).
+  ya no quedan stale (verificado en copias de varios de ellos). Los que ya estaban desactualizados
+  antes de migrar siguen avisando.
 - El re-sellado escribe `networks/.corpus_hash` desde una lectura (`status`, `read`, `export`).
   Es el único efecto de escritura de esas lecturas, y solo en el caso de D4.
 - La migración calcula seis hashes más por carril (ids y dos scopes, antes y después). Es una sola vez por store y cuesta del orden de

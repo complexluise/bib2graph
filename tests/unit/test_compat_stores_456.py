@@ -119,7 +119,7 @@ def test_export_avisa_red_desactualizada(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        ("Ailton Ferreira [UNIFESP} Santos", "Ailton Ferreira [UNIFESP Santos"),
+        ("Ana [INST} Ejemplo", "Ana [INST Ejemplo"),
         ("{Sin cerrar", "Sin cerrar"),
         ("a } b { c", "a  b  c"),
         ("The {DNA} of {X {Y}}", "The {DNA} of {X {Y}}"),
@@ -141,9 +141,9 @@ def test_bib_con_llave_huerfana_sigue_siendo_valido(tmp_path: Path) -> None:
     title = "Institutional changes in Technical Assistance"
     rows = [
         _row(
-            "src:8dda1dac284fa59e",
+            "src:llave-rota",
             title=title,
-            authors_raw=["Ailton Ferreira [UNIFESP} Santos", "B. Autor"],
+            authors_raw=["Ana [INST} Ejemplo", "B. Autor"],
         ),
         _row("doi:ok", title="Otro", authors_raw=["C. Autor"]),
     ]
@@ -153,10 +153,10 @@ def test_bib_con_llave_huerfana_sigue_siendo_valido(tmp_path: Path) -> None:
     lib = bibtexparser.parse_string(out.read_text(encoding="utf-8"))
     assert lib.failed_blocks == []
     entries = {e.key: e for e in lib.entries}
-    assert set(entries) == {"src:8dda1dac284fa59e", "doi:ok"}
-    bad = entries["src:8dda1dac284fa59e"]
+    assert set(entries) == {"src:llave-rota", "doi:ok"}
+    bad = entries["src:llave-rota"]
     assert bad["title"] == title
-    assert bad["author"] == "Ailton Ferreira [UNIFESP Santos and B. Autor"
+    assert bad["author"] == "Ana [INST Ejemplo and B. Autor"
 
 
 # ---------------------------------------------------------------------------

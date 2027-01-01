@@ -56,7 +56,7 @@ def _balance_braces(value: str) -> str:
     BibTeX delimita el valor con ``{...}`` y cuenta toda llave (también las
     escapadas con barra invertida): una ``}`` sin su ``{`` cierra el campo antes de
     tiempo y deja el ``.bib`` inválido (p. ej. el autor
-    ``Ailton Ferreira [UNIFESP} Santos``).  Las llaves balanceadas (``{DNA}``,
+    ``Ana [INST} Ejemplo``).  Las llaves balanceadas (``{DNA}``,
     protección de mayúsculas) se conservan; las huérfanas se eliminan.
 
     Args:
