@@ -270,8 +270,11 @@ def compile_author_roster(
     y nombres quedan pendientes sin candidatos.
 
     Returns:
-        ``{"ids": [...], "from_roster": n, "by_orcid": n, "split_profiles":
-        [...], "pending": [...]}``; ``split_profiles`` lista los ORCID que
+        ``{"ids": [...], "from_roster": n, "by_orcid": n, "ids_by_orcid": n,
+        "split_profiles": [...], "pending": [...]}``; ``from_roster`` y
+        ``by_orcid`` cuentan **autores** (filas); ``ids_by_orcid`` cuenta los
+        ids que aportan los ORCID (uno partido suma varios), así que
+        ``len(ids) == len(set(ids del roster)) + ids_by_orcid``; ``split_profiles`` lista los ORCID que
         OpenAlex tiene partidos en varios perfiles (se siembran todos, del de
         más obras al de menos);
         cada pendiente trae ``line``, ``name``, ``orcid``, ``reason`` y
@@ -319,10 +322,14 @@ def compile_author_roster(
                 "candidates": candidates,
             }
         )
+    unique_ids = list(dict.fromkeys(ids))
+    roster_ids = {e.openalex_id for e in entries if e.openalex_id}
     return {
-        "ids": list(dict.fromkeys(ids)),
+        "ids": unique_ids,
         "from_roster": sum(1 for e in entries if e.openalex_id),
         "by_orcid": by_orcid,
+        # Ids (no autores) que aportan los ORCID: un ORCID partido suma varios.
+        "ids_by_orcid": sum(1 for i in unique_ids if i not in roster_ids),
         "split_profiles": split,
         "pending": pending,
     }
@@ -486,9 +493,12 @@ def render_authors_human(block: dict[str, Any] | None) -> None:
     """Ids compilados y candidatos de los autores pendientes."""
     if not block:
         return
+    n_ids = len(block["ids"])
+    ids_orcid = block.get("ids_by_orcid", 0)
     emit_human(
-        f"Autores: {len(block['ids'])} id(s) para sembrar ({block['from_roster']} del "
-        f"roster, {block['by_orcid']} por ORCID); {len(block['pending'])} pendiente(s)."
+        f"Autores: {n_ids} id(s) para sembrar ({n_ids - ids_orcid} id(s) escrito(s) "
+        f"en el roster + {ids_orcid} id(s) de {block['by_orcid']} ORCID); "
+        f"{len(block['pending'])} autor(es) pendiente(s)."
     )
     for sp in block.get("split_profiles") or []:
         emit_human(

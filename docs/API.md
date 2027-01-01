@@ -218,7 +218,8 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
   usuario escriba el id en el roster. Un ORCID que OpenAlex tiene partido en varios perfiles siembra
   **todos** (del de más obras al de menos) y los lista en `split_profiles = [{line, name, orcid,
   ids}]` con un `warning` (ADR 0076 D6). `data.authors = {ids, from_roster, by_orcid,
-  split_profiles, pending}`. El preview anclado no explica la semántica AND y sus ventanas se
+  ids_by_orcid, split_profiles, pending}` (`from_roster`/`by_orcid` cuentan autores; `ids_by_orcid`
+  cuenta los ids que aportan los ORCID, así `len(ids)` = ids únicos del roster + `ids_by_orcid`). El preview anclado no explica la semántica AND y sus ventanas se
   limitan a las que caen dentro de `--min-year`/`--max-year`. Si ningún
   autor tiene id → `seeded=false`, no se siembra. `--authors` exige `seed_list` y ambos
   `seed_filters` (S2/DOAJ → exit 3). Con `--preview --offline` solo cuentan los ids explícitos.
@@ -613,8 +614,8 @@ transiciona** la FSM. A diferencia de `graphml`/`csv` (que serializan **redes de
   el campo que corresponde al `@tipo` (`exporters.bibtex.VENUE_FIELD`): `journal` en `@article`,
   `booktitle` en `@incollection`/`@inproceedings`, `publisher` en `@book`, `school` en `@phdthesis`,
   `institution` en `@techreport`, `howpublished` en `@misc`. Los **autores corporativos** (paréntesis,
-  `&`, dígitos, una palabra institucional como *Panel*/*Organization*/*Instituto*, o ≥ 6 palabras; sin
-  coma) van entre llaves (`author = {{World Health Organization} and Ana Ejemplo}`) para que BibTeX no
+  `&`, dígitos, una palabra institucional como *Panel*/*Organization*/*Instituto*; sin coma — el largo del
+  nombre **no** cuenta: un nombre personal ibérico largo sigue siendo persona) van entre llaves (`author = {{World Health Organization} and Ana Ejemplo}`) para que BibTeX no
   los parta en nombre y apellido; scope =
   el corpus **scopeado por `--scope`**, **sin** filtrar por "metadata suficiente" (las entradas
   incompletas se emiten con los campos que haya, no se descartan). **Llaves sin pareja** (ADR
@@ -2581,8 +2582,10 @@ Antes de abrir para escribir, el backend lee la versión con una conexión de so
 `"4"`, copia el archivo (y su `.wal`) a `<store>.schema-v<origen>.pre-v5.bak` junto al store (nunca
 pisa uno existente: `….pre-v5.1.bak`, …) y expone la ruta en `DuckDBBackend.migration_backup`. Sin
 espacio o con la copia fallida → `StoreSchemaError` (exit 5) y **no migra**. La apertura que migra
-imprime **un** aviso en stderr: versión de origen y destino, ruta del respaldo y que versiones
-anteriores de bib2graph no abren el store migrado. Vale para cualquier comando, también `status`.
+emite **un** aviso: versión de origen y destino, ruta del respaldo y que versiones anteriores de
+bib2graph no abren el store migrado. Desde el CLI va a `warnings` del envelope con `--json` (no se
+repite en stderr) y a stderr (`Aviso: …`) en modo humano; usado como biblioteca, a stderr. Vale para
+cualquier comando, también `status`.
 
 Si cualquier paso falla, `ROLLBACK`: el store queda en su versión **original**, también un v1 que
 falla en un paso posterior, y la próxima apertura reintenta. Las UDF de `_register_udfs()` se registran

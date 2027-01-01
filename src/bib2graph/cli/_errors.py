@@ -183,15 +183,11 @@ def handle_errors(command: str) -> Callable[[F], F]:
             _local_flag = bool(kwargs.get("json_output", False))
             json_mode: bool = _resolve_json_mode(_local_flag)
 
-            from bib2graph.service.notices import drain_notices, reset_notices
+            from bib2graph.service.notices import begin_run, drain_notices, end_run
 
-            reset_notices()
+            begin_run()
             try:
-                result = func(*args, **kwargs)
-                # ADR 0076: avisos de una vez (en --json ya salieron en el envelope).
-                for notice in drain_notices():
-                    print(f"Aviso: {notice}", file=sys.stderr)
-                return result
+                return func(*args, **kwargs)
             except B2GError as exc:
                 subcode = getattr(exc, "subcode", None)
                 _emit_error_envelope(
@@ -274,6 +270,13 @@ def handle_errors(command: str) -> Callable[[F], F]:
                     subcode=subcode,
                 )
                 sys.exit(4)
+            finally:
+                # ADR 0076/0078: avisos de una vez.  En --json ya salieron en
+                # ``warnings`` del envelope (``emit`` los drena); lo que quede
+                # (modo humano, o un error antes del envelope) va a stderr.
+                for notice in drain_notices():
+                    print(f"Aviso: {notice}", file=sys.stderr)
+                end_run()
 
         return wrapper  # type: ignore[return-value]
 
