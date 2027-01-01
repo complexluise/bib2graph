@@ -539,3 +539,18 @@ Hallazgos O1/O3 de la e2e de 0.16.0 (#385, #384). Diseño concreto propuesto por
 | 0058.1 | **Caché como tabla lateral `ref_doi_cache` por carril, sin subir `schema_version`** | Es derivada (perderla solo cuesta requests), como `paper_equivalences` (0055.4); una migración sería BREAKING sin datos que migrar | Alta: borrar la tabla no pierde información | Pendiente |
 | 0058.2 | **El caché guarda solo lo de filas incompletas** y se poda al completarse cada fila | Lo de filas completas ya está en `references_doi`; así el caché queda acotado al trabajo pendiente | Alta | Pendiente |
 | 0058.3 | **`chain` hace el merge sobre una copia en memoria** (#399): solo `persist_replace` escribe el carril | El merge sobre el corpus del store escribía en el `.duckdb` antes de dedup/refs→DOI; una corrida abortada dejaba el carril crecido y el reintento daba el ranking forward vacío | Alta | Pendiente |
+
+## 2026-12-31 — Comunidad y metadatos por nodo en exports y lecturas (ADR 0065)
+
+Hallazgos G2-5, G4-10, G3-11, G3-16, G3-17 y G4-14 del inventario de investigaciones (#436). Diseño concreto propuesto por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0065.1 | **Completar los metadatos al exportar**, no en `decorate` | No agranda `networks/` con abstracts; el build queda igual | Alta | Pendiente |
+| 0065.2 | **`abstract` opt-in** (solo con `--fields`) | Es el campo más pesado y estorba en Gephi/Excel si va siempre | Alta | Pendiente |
+| 0065.3 | **`--fields` con catálogo cerrado** y error de uso ante campos desconocidos | Un typo no debe dar una columna vacía en silencio | Alta | Pendiente |
+| 0065.4 | **`--by-community` usa la partición del build si está al día** (mismo carril, no stale, mismo scope); si no, recomputa | La comunidad de `read top` tiene que coincidir con la del export (G2-14) | Media | Pendiente |
+| 0065.5 | **Comunidades de un nodo fuera de `by_community`** (solo se cuentan) | Son aislados: un "top" de uno no informa y llena la salida | Alta | Pendiente |
+| 0065.6 | **Autor/institución por id**, nombre como `label`; un paper cuenta una vez por valor | El nombre parte variantes y junta homónimos | Media | Pendiente |
+| 0065.7 | **Dimensiones nuevas ordenadas por conteo desc**, `null` al final | Son de alta cardinalidad: lo útil es el ranking | Alta | Pendiente |
+| 0065.8 | **`--group-by type` diferido** | No hay columna de tipo en el schema; agregarla es migración de store | Alta | Pendiente |
