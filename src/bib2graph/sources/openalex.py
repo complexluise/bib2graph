@@ -27,8 +27,9 @@ import os
 import re
 import time
 import warnings
+from collections.abc import Callable
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, TypeVar
 
 import httpx
 import pyarrow as pa
@@ -44,7 +45,9 @@ from bib2graph.sources._http import (
     timeout_network_error,
 )
 
-from .base import SeedResult
+from .base import SeedResult, new_equation_id
+
+_T = TypeVar("_T")
 
 # Constantes internas
 
@@ -65,6 +68,24 @@ _FIELDS = ",".join(
         "type",
     ]
 )
+
+# Preview (ADR 0067 D1): campos mínimos del top y tamaño del top.
+_PREVIEW_TOP = 10
+_PREVIEW_FIELDS = "id,doi,display_name,publication_year,cited_by_count,language,type"
+
+
+def _preview_top_row(work: dict[str, Any]) -> dict[str, Any]:
+    """Fila compacta del top del preview (id corto, DOI normalizado)."""
+    return {
+        "id": _oa_id_short(work.get("id")),
+        "doi": normalize_doi(work.get("doi")),
+        "title": work.get("display_name"),
+        "year": work.get("publication_year"),
+        "cited_by_count": work.get("cited_by_count"),
+        "language": work.get("language"),
+        "type": work.get("type"),
+    }
+
 
 # Patrones que disparan límites documentados (ADR 0007)
 _RE_NEAR = re.compile(r"\bNEAR/\d+\b", re.IGNORECASE)
@@ -201,11 +222,15 @@ def _translate(
     exclude: list[str] | None = None,
     min_year: int | None = None,
     max_year: int | None = None,
+    types: list[str] | None = None,
+    languages: list[str] | None = None,
 ) -> tuple[str, list[str]]:
     """Traduce una ecuación WoS-style a una query OpenAlex ejecutable.
 
-    Si ``native=True`` pasa la query cruda sin ningún procesamiento (las
-    exclusiones se ignoran en modo nativo).
+    Si ``native=True`` la query pasa cruda, sin traducción. Los años, ``types``
+    y ``languages`` se agregan igual (ADR 0067 D2): son predicados separados
+    por coma que no tocan la ecuación. ``exclude`` con ``native`` es un
+    ``ValueError`` (iría dentro del ``.search`` que escribe el usuario).
 
     Detecta y reporta límites de OpenAlex (ADR 0007) sin abortar:
     - ``NEAR/n``: proximidad no soportada.
@@ -232,14 +257,71 @@ def _translate(
             ``from_publication_date:<min_year>-01-01``.  ``None`` = sin límite.
         max_year: Año máximo de publicación (inclusive).  Genera
             ``to_publication_date:<max_year>-12-31``.  ``None`` = sin límite.
+        types: Tipos de obra de OpenAlex (``article``, ``preprint``…).
+            Genera ``type:a|b`` (OR entre tipos).  ``None``/vacío = sin filtro.
+        languages: Idiomas ISO 639-1 (``es``, ``pt``…).  Genera
+            ``language:es|pt``.  ``None``/vacío = sin filtro.
 
     Returns:
         Tupla ``(executed_query, translation_report)``.
-    """
-    report: list[str] = []
 
+    Raises:
+        ValueError: Si un tipo o idioma no tiene forma válida, o si se piden
+            exclusiones en modo nativo.
+    """
     if native:
-        return query, ["query nativa OpenAlex, sin traducción"]
+        # ADR 0067 D2: los predicados de año/tipo/idioma se agregan al filtro
+        # nativo con coma. ``exclude`` vive DENTRO de un ``.search`` que en
+        # modo nativo no controlamos: error claro en vez de ignorarlo.
+        if any(t and t.strip() for t in exclude or []):
+            raise ValueError(
+                "--exclude no se combina con --native: las exclusiones van dentro "
+                "del title_and_abstract.search, que en modo nativo escribís vos. "
+                'Agregá AND NOT "<término>" dentro de tu .search:(…).'
+            )
+        executed, report = _append_years(
+            query, ["query nativa OpenAlex, sin traducción"], min_year, max_year
+        )
+    else:
+        executed, report = _translate_equation(
+            query, exclude=exclude, min_year=min_year, max_year=max_year
+        )
+    return _append_type_language(executed, report, types, languages)
+
+
+def _append_type_language(
+    executed: str,
+    report: list[str],
+    types: list[str] | None,
+    languages: list[str] | None,
+) -> tuple[str, list[str]]:
+    """Agrega ``type:``/``language:`` al filtro y lo declara en el reporte."""
+    from bib2graph.sources.equation import normalize_languages, normalize_types
+
+    clauses: list[str] = []
+    norm_types = normalize_types(types or [])
+    if norm_types:
+        clauses.append("type:" + "|".join(norm_types))
+    norm_langs = normalize_languages(languages or [])
+    if norm_langs:
+        clauses.append("language:" + "|".join(norm_langs))
+    if not clauses:
+        return executed, report
+    return executed + "," + ",".join(clauses), [
+        *report,
+        "Filtro de tipo/idioma aplicado: " + ", ".join(clauses) + ".",
+    ]
+
+
+def _translate_equation(
+    query: str,
+    *,
+    exclude: list[str] | None,
+    min_year: int | None,
+    max_year: int | None,
+) -> tuple[str, list[str]]:
+    """Traducción WoS → ``title_and_abstract.search`` + exclusiones + años."""
+    report: list[str] = []
 
     if _RE_NEAR.search(query):
         report.append(
@@ -276,7 +358,13 @@ def _translate(
         )
 
     executed = f"title_and_abstract.search:{body}"
+    return _append_years(executed, report, min_year, max_year)
 
+
+def _append_years(
+    executed: str, report: list[str], min_year: int | None, max_year: int | None
+) -> tuple[str, list[str]]:
+    """Agrega ``from_/to_publication_date`` como predicados separados por coma."""
     year_clauses: list[str] = []
     if min_year is not None:
         year_clauses.append(f"from_publication_date:{min_year}-01-01")
@@ -517,6 +605,11 @@ class OpenAlexSource:
         self._max_results = max_results
         self._transport = transport
 
+    @property
+    def max_results(self) -> int:
+        """Tope efectivo de resultados de ``seed()`` (ADR 0067 D4)."""
+        return self._max_results
+
     # Construcción del cliente httpx
 
     def _client(self) -> httpx.Client:
@@ -599,7 +692,9 @@ class OpenAlexSource:
 
     # Paginación con cursor
 
-    def _fetch_all(self, filter_str: str) -> tuple[list[dict[str, Any]], str | None]:
+    def _fetch_all(
+        self, filter_str: str
+    ) -> tuple[list[dict[str, Any]], str | None, int | None]:
         """Recupera works de OpenAlex paginando con cursor.
 
         ``cited_by_id`` no viene inline: se deja para el Enricher (Hito 8).
@@ -609,13 +704,15 @@ class OpenAlexSource:
             filter_str: Valor del parámetro ``filter`` de la API.
 
         Returns:
-            Tupla ``(works, openalex_version)`` donde ``openalex_version``
-            es el valor de la cabecera ``x-openalex-api-version`` (o la
-            fecha ISO de fetch si no viene).
+            Tupla ``(works, openalex_version, universe)`` donde
+            ``openalex_version`` es el valor de la cabecera
+            ``x-openalex-api-version`` (o la fecha ISO de fetch si no viene) y
+            ``universe`` el ``meta.count`` de la 1.ª página (ADR 0067 D4).
         """
         works: list[dict[str, Any]] = []
         cursor = self._first_token()
         openalex_version: str | None = None
+        universe: int | None = None
         fetched_at = datetime.now(UTC).isoformat()
 
         with self._client() as client:
@@ -644,12 +741,14 @@ class OpenAlexSource:
                 works.extend(page_works)
 
                 meta: dict[str, Any] = data.get("meta") or {}
+                if universe is None and isinstance(meta.get("count"), int):
+                    universe = meta["count"]
                 next_cursor = self._next_token(cursor, page_works, meta, per_page)
                 if not next_cursor or not page_works:
                     break
                 cursor = next_cursor
 
-        return works[: self._max_results], openalex_version or fetched_at
+        return works[: self._max_results], openalex_version or fetched_at, universe
 
     # API pública
 
@@ -661,6 +760,8 @@ class OpenAlexSource:
         exclude: list[str] | None = None,
         min_year: int | None = None,
         max_year: int | None = None,
+        types: list[str] | None = None,
+        languages: list[str] | None = None,
     ) -> SeedResult:
         """Siembra un ``Corpus`` desde una ecuación de búsqueda.
 
@@ -680,14 +781,23 @@ class OpenAlexSource:
             max_year: Año máximo de publicación (filtro de rango OpenAlex).
                 Genera ``to_publication_date:<max_year>-12-31``.
                 ``None`` = sin límite superior.
+            types: Tipos de obra (``type:a|b``, ADR 0067 D2).
+            languages: Idiomas ISO 639-1 (``language:es|pt``, ADR 0067 D2).
 
         Returns:
-            ``SeedResult`` con el corpus, la query ejecutada y el reporte.
+            ``SeedResult`` con el corpus, la query ejecutada, el reporte y el
+            ``universe`` (``meta.count``).
         """
         executed_query, translation_report = _translate(
-            query, native=native, exclude=exclude, min_year=min_year, max_year=max_year
+            query,
+            native=native,
+            exclude=exclude,
+            min_year=min_year,
+            max_year=max_year,
+            types=types,
+            languages=languages,
         )
-        equation_id = f"eq-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
+        equation_id = new_equation_id()
         created_at = datetime.now(UTC).isoformat()
         fetched_at = created_at
 
@@ -696,7 +806,7 @@ class OpenAlexSource:
         # ciclo manual de detección + sleep + reintento.  _fetch_all_with_retry
         # traduce 429/504 a NetworkError con subcode; otros HTTPStatusError se
         # propagan crudos y los envuelve el handler de la CLI.
-        works, openalex_version = self._fetch_all_with_retry(executed_query)
+        works, openalex_version, universe = self._fetch_all_with_retry(executed_query)
 
         # R5: bulk-load — construir tabla Arrow de una vez en vez de N add_paper/clone.
         rows = [
@@ -731,6 +841,8 @@ class OpenAlexSource:
             "native": native,
             "min_year": min_year,
             "max_year": max_year,
+            "types": list(types or []),
+            "languages": list(languages or []),
             "executed_query": executed_query,
             "translation_report": translation_report,
         }
@@ -755,11 +867,115 @@ class OpenAlexSource:
             corpus=result_corpus,
             executed_query=executed_query,
             translation_report=translation_report,
+            universe=universe,
         )
+
+    def preview(
+        self,
+        query: str,
+        *,
+        native: bool = False,
+        exclude: list[str] | None = None,
+        min_year: int | None = None,
+        max_year: int | None = None,
+        types: list[str] | None = None,
+        languages: list[str] | None = None,
+        top: int = _PREVIEW_TOP,
+    ) -> dict[str, Any]:
+        """Mide el universo de una ecuación SIN sembrar (ADR 0067 D1).
+
+        Dos requests baratas sobre el mismo filtro que usaría ``seed``:
+        ``per_page=top`` ordenado por ``cited_by_count:desc`` (de ahí salen
+        ``meta.count`` y el top) y ``group_by=publication_year`` (histograma
+        por año, del que se derivan las ventanas).  No construye corpus.
+
+        Returns:
+            Dict con ``executed_query``, ``translation_report``, ``universe``
+            (``meta.count``), ``by_year`` (``[{year, count}]`` ascendente) y
+            ``top`` (``[{id, doi, title, year, cited_by_count, language,
+            type}]``).
+
+        Raises:
+            NetworkError: 429/504 agotados, 401/403 (mismo trato que ``seed``).
+        """
+        executed_query, translation_report = _translate(
+            query,
+            native=native,
+            exclude=exclude,
+            min_year=min_year,
+            max_year=max_year,
+            types=types,
+            languages=languages,
+        )
+
+        def _fetch() -> tuple[dict[str, Any], dict[str, Any]]:
+            with self._client() as client:
+                head = client.get(
+                    "/works",
+                    params={
+                        "filter": executed_query,
+                        "per_page": top,
+                        "sort": "cited_by_count:desc",
+                        "select": _PREVIEW_FIELDS,
+                    },
+                )
+                head.raise_for_status()
+                years = client.get(
+                    "/works",
+                    params={"filter": executed_query, "group_by": "publication_year"},
+                )
+                years.raise_for_status()
+                return head.json(), years.json()
+
+        head, years = self._with_retry(_fetch)
+        count = (head.get("meta") or {}).get("count")
+        by_year: list[dict[str, int]] = []
+        for group in years.get("group_by") or []:
+            try:
+                by_year.append(
+                    {"year": int(group["key"]), "count": int(group["count"])}
+                )
+            except (KeyError, TypeError, ValueError):
+                continue  # claves no numéricas ("unknown"): fuera del histograma
+        by_year.sort(key=lambda g: g["year"])
+        return {
+            "executed_query": executed_query,
+            "translation_report": translation_report,
+            "universe": count if isinstance(count, int) else None,
+            "by_year": by_year,
+            "top": [_preview_top_row(w) for w in head.get("results") or []],
+        }
+
+    def _with_retry(self, fn: Callable[[], _T]) -> _T:
+        """Ejecuta ``fn`` con retry/backoff ante 429/5xx/timeouts.
+
+        Misma política que el seed (#287): 429/504 agotados → ``NetworkError``
+        con ``subcode``; 401/403 → ``NetworkError`` tipado; otro 4xx se
+        propaga crudo.
+        """
+        last_exc: httpx.HTTPStatusError | httpx.TransportError | None = None
+        for attempt in range(_RETRY_MAX_ATTEMPTS):
+            try:
+                return fn()
+            except TRANSIENT_ERRORS as exc:
+                # H7: ReadTimeout/ConnectTimeout se reintenta como un 5xx.
+                last_exc = exc
+                time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in _RETRY_STATUS_CODES:
+                    last_exc = exc
+                    time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
+                else:
+                    _raise_auth_error(exc)
+                    raise  # error no retryable: propagar inmediatamente
+        # Se agotaron los reintentos
+        assert last_exc is not None
+        _raise_exhausted(last_exc)
+        raise last_exc  # pragma: no cover  (_raise_exhausted nunca retorna)
 
     def _fetch_all_with_retry(
         self, filter_str: str
-    ) -> tuple[list[dict[str, Any]], str | None]:
+    ) -> tuple[list[dict[str, Any]], str | None, int | None]:
         """Como ``_fetch_all`` pero con retry/backoff ante 429/5xx.
 
         R5: el forward chaining hace N+1 requests (una por paper); sin retry
@@ -775,33 +991,14 @@ class OpenAlexSource:
             filter_str: Valor del parámetro ``filter`` de la API.
 
         Returns:
-            Tupla ``(works, openalex_version)`` con retry/backoff.
+            Tupla ``(works, openalex_version, universe)`` con retry/backoff.
 
         Raises:
             NetworkError: Si se agotan los reintentos con 429 o 504 (con
                 mensaje accionable y ``subcode`` tipado, ADR 0045 #258).
             httpx.HTTPStatusError: Si se agotan los reintentos con otro código retryable.
         """
-        last_exc: httpx.HTTPStatusError | httpx.TransportError | None = None
-        for attempt in range(_RETRY_MAX_ATTEMPTS):
-            try:
-                return self._fetch_all(filter_str)
-            except TRANSIENT_ERRORS as exc:
-                # H7: ReadTimeout/ConnectTimeout se reintenta como un 5xx.
-                last_exc = exc
-                time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
-            except httpx.HTTPStatusError as exc:
-                if exc.response.status_code in _RETRY_STATUS_CODES:
-                    last_exc = exc
-                    wait = _RETRY_BACKOFF_BASE * (2**attempt)
-                    time.sleep(wait)
-                else:
-                    _raise_auth_error(exc)
-                    raise  # error no retryable: propagar inmediatamente
-        # Se agotaron los reintentos
-        assert last_exc is not None
-        _raise_exhausted(last_exc)
-        raise last_exc  # pragma: no cover  (_raise_exhausted nunca retorna)
+        return self._with_retry(lambda: self._fetch_all(filter_str))
 
     def fetch_citing(self, openalex_id: str) -> list[dict[str, Any]]:
         """Trae los works que citan al paper con ``openalex_id`` dado.
@@ -831,7 +1028,7 @@ class OpenAlexSource:
         filter_str = f"cites:{openalex_id}"
         fetched_at = datetime.now(UTC).isoformat()
 
-        works, _ = self._fetch_all_with_retry(filter_str)
+        works, _, _ = self._fetch_all_with_retry(filter_str)
         rows: list[dict[str, Any]] = []
         for work in works:
             # La provenance se construye con chaining_hop=1 y source_kind

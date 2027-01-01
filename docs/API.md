@@ -166,25 +166,49 @@ muestras chicas); **`--exclude TEXT`** (repetible) = negaciones quirúrgicas iny
 única expresión `title_and_abstract.search:((query) AND NOT "<término>")` (campo no repetido), en el
 `translation_report`; **`--min-year`/`--max-year`** filtran contra OpenAlex
 (`from_publication_date`/`to_publication_date` como predicado separado por coma, fuera del `search`);
-**`--native`** = query cruda (sin traducción; min/max-year no aplican). **Combinar cualquier flag
-OpenAlex con `--from-bib` → exit 1** (salvo `--email` junto a `--resolve`). **No existe
+**`--type TEXT`/`--language TEXT`** (repetibles o separados por coma; campos `types:`/`languages:` del
+spec) → `type:article|preprint` / `language:es|pt` como predicados separados por coma (tipos con forma
+`^[a-z][a-z-]*$`, idiomas ISO 639-1; inválido → exit 1; ADR
+[0067](decisiones/0067-calibrar-antes-de-sembrar.md) D2);
+**`--native`** = query cruda (sin traducción); años, tipo e idioma **se agregan** al filtro nativo con
+coma y **`--exclude` con `--native` → exit 1** (iría dentro del `.search` que escribís vos).
+**`--label TEXT`** (campo `label:` del spec) guarda la etiqueta en `equations.label` (§1.5) y agrupa
+`read stats --group-by label`. Con `--spec`, un flag dado explícitamente gana sobre el campo del YAML.
+**Aviso de tope (#437):** `data` suma **`universe`** (tamaño del universo según el proveedor:
+`meta.count` en OpenAlex, `total` en S2/DOAJ; `null` si no vino), **`max_results`** (tope efectivo),
+**`truncated`** (`universe > max_results`, o lo traído llegó al tope si no hay universo) y
+**`label`**; con `truncated` emite un `warning` con cuánto se trajo de cuánto. **Combinar cualquier flag
+OpenAlex (incluidos `--type`/`--language`/`--label`) con `--from-bib` → exit 1** (salvo `--email` junto a `--resolve`). **No existe
 `seed --from-corpus`** (rehidratar un parquet curado es `snapshot restore`). Con un proveedor sin la
-capacidad `seed_filters` (hoy `s2` y `doaj`), **`--native`/`--exclude`/`--min-year`/`--max-year`** (como flag o
+capacidad `seed_filters` (hoy `s2` y `doaj`), **`--native`/`--exclude`/`--min-year`/`--max-year`/`--type`/`--language`** (como flag o
 como campo de `--spec`) → `DependencyError` **exit 3** antes de tocar la red; **`--max-results`** sí
 aplica (en S2 y DOAJ, rango 1..1000; fuera de rango → exit 1). `--from-bib --resolve` exige `resolve_doi`
 (con `s2` o `doaj` → exit 3). `--from-bib` **sin** `--resolve` no hace red, pero escribe en el corpus: las
 filas BibTeX entran en el carril del proveedor resuelto (§`--source` · Carriles) y ecoa `data.provider`.
 
-- **`--preview`** (dry-run, ADR 0049 #287): traduce la ecuación y **muestra la query de OpenAlex**
-  (`title_and_abstract.search:(...)`) **SIN fetchear ni tocar el corpus** — la forma barata de ver a
-  qué se traduce una ecuación antes de gastar red o cuota. **Solo válido con `--equation`/`--spec`**
-  (con `--from-bib` → `UsageError` exit 1: no hay traducción que previsualizar). **Corta antes de
-  resolver workspace** → funciona **sin workspace** (no requiere `b2g init`; no transiciona la FSM).
-  En `--json` emite el envelope estándar con **`data.preview = true`**, **`data.executed_query`** (la
-  query exacta) y **`data.translation_report`** (mapeos limpios/aproximados/descartados + negaciones);
-  **no** trae `papers_added`/`total_papers` (nada se materializó). Es el análogo de `chain --preview`
-  para el paso SEED. Con **`--source s2`** devuelve la query **nativa** (`executed_query` = la ecuación
-  tal cual) y un `translation_report` de una línea que declara "sin traducción" (ADR 0042 D3); sigue
+- **`--preview`** (calibrar sin sembrar, ADR 0049 #287 → ADR
+  [0067](decisiones/0067-calibrar-antes-de-sembrar.md) D1): traduce la ecuación y, con un proveedor que
+  declara **`preview_count`** (hoy solo `openalex`), **mide el universo** con dos requests sobre el mismo
+  filtro de la siembra (`per_page=10&sort=cited_by_count:desc` y `group_by=publication_year`), **SIN
+  sembrar ni tocar el corpus**. **Solo válido con `--equation`/`--spec`/`--batch`** (con `--from-bib` →
+  `UsageError` exit 1). **Corta antes de resolver workspace** → funciona **sin workspace** (no
+  transiciona la FSM). `data = {preview: true, executed_query, translation_report, label, counted,
+  universe, by_year: [{year, count}], windows: [{since, count}], top: [{id, doi, title, year,
+  cited_by_count, language, type}], max_results, would_truncate, provider}`; **no** trae
+  `papers_added`/`total_papers`. `windows` = conteos "desde AÑO" derivados del histograma
+  (**`--windows 2016,2022`**; default hace 10 y hace 5 años). Si `universe > max_results`, un `warning`
+  lo dice. **`--offline`** = solo traducción, sin red (`counted=false`, `universe=null`, listas vacías).
+  Como ahora hace red, el preview puede fallar con exit 4 (429/401). `--windows`/`--offline`/`--batch`
+  sin `--preview` → exit 1.
+  - **`--preview --batch ecuaciones.tsv`** compara varias ecuaciones: TSV con encabezado cuyas columnas
+    son campos de `EquationSpec` (`query` obligatoria; `label`, `types`, `languages`, `min_year`,
+    `max_year`, `exclude`, `native`, `max_results` opcionales; columna desconocida → exit 2), listas
+    separadas por `|`, celda vacía o `-` = el valor del flag del CLI (o el default), `#` comenta; sin
+    `label`, cada fila se etiqueta `L<n>` (número de línea). `data = {preview: true, count, windows,
+    batch: [<data de un preview por ecuación>], provider}`; los `warnings` del envelope llevan el
+    prefijo `[<label>]`. `--batch` es excluyente con los otros modos; sembrar en lote no existe.
+  - Sin `preview_count`: con **`--source s2`** devuelve la query **nativa** (`executed_query` = la ecuación
+  tal cual), `counted=false` y un `translation_report` de una línea que declara "sin traducción" (ADR 0042 D3); sigue
   sin red. Con **`--source doaj`**, lo mismo con la línea propia de DOAJ (`sources/doaj.py::TRANSLATION_REPORT_LINE`:
   *"DOAJ: query interpretada con sintaxis nativa de DOAJ (Elasticsearch/Lucene); sin traducción WoS"*).
   El preview **no** valida la sintaxis Lucene: un error de sintaxis recién aparece al sembrar (400 →
@@ -606,11 +630,15 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
 - **`read list`** — filtros AND combinables: `--query TEXT` (substring case-insensitive sobre el
   **título**), `--status {candidate,accepted,rejected}`, `--seeds`/`--candidates` (por `is_seed`),
   `--year INT`. `data = {papers: [{id, title, year, curation_status, is_seed}], count}`.
-- **`read stats --group-by {status,year,is_seed,language,provider,venue,author,institution,keyword}
+- **`read stats --group-by {status,year,is_seed,language,provider,venue,author,institution,keyword,label}
   [--limit N]`** (default `status`): conteos
   agrupados. `data = {group_by, total, groups: [{key, count}]}`. `language`: `key = null` = papers sin
   idioma. `provider` cuenta **todos los carriles** del store (audita carriles; ignora `--source`) y su
   `total` es el del store entero (ADR [0057](decisiones/0057-scope-del-build-en-arrow-y-stats-por-idioma-proveedor.md)).
+  **`label`** (ADR [0067](decisiones/0067-calibrar-antes-de-sembrar.md) D5) cuenta por la etiqueta de
+  las ecuaciones que trajeron cada paper (`provenance.equation_id` → `equations.label` del carril): un
+  paper traído por dos bloques suma en ambos (la suma de `groups` puede superar `total`), `key = null` =
+  ninguna ecuación etiquetada lo trajo; orden por clave (null al final), `multi_valued = true`, y `data` suma `papers_in_multiple_labels`.
   `--group-by` inválido → exit 1 (UsageError de `Choice`).
   **ADR [0065](decisiones/0065-comunidad-y-metadatos-por-nodo-en-exports-y-lecturas.md) (#436)** suma
   **`venue`** (`Col.SOURCE`) y tres dimensiones **multivaluadas**: **`author`** (clave `authors_id[i]`,
@@ -771,7 +799,8 @@ variable de entorno.
   | Capacidad | Qué la pide | `openalex` | `s2` | `doaj` |
   |---|---|---|---|---|
   | `seed` | `seed --equation`/`--spec` | sí | sí | sí |
-  | `seed_filters` | `--native`/`--exclude`/`--min-year`/`--max-year` (flag o `--spec`) | sí | **no** → exit 3 | **no** → exit 3 |
+  | `seed_filters` | `--native`/`--exclude`/`--min-year`/`--max-year`/`--type`/`--language` (flag, `--spec` o `--batch`) | sí | **no** → exit 3 | **no** → exit 3 |
+  | `preview_count` | universo/histograma/top de `seed --preview` | sí | **no** → solo traducción + warning | **no** → solo traducción + warning |
   | `backward` | `chain --direction backward\|both` | sí | sí | **no** → exit 3 |
   | `forward` | `chain --direction forward\|both` (y `--since`) | sí | sí | **no** → exit 3 |
   | `enrich_refs_doi` | pasada refs→DOI automática de `chain` | sí | **no** → se omite con warning | **no** (no se llega: `chain` falla antes) |
@@ -1137,7 +1166,9 @@ def list_papers(ws: Workspace, *, query=None, status=None, is_seed=None, year=No
 def corpus_stats(ws: Workspace, *, group_by="status", provider=None, limit=None) -> dict[str, Any]:
     """Conteos agrupados por status (default) | year | is_seed | language | provider
     (este último sobre todos los carriles, ADR 0057) | venue | author | institution | keyword
-    (ADR 0065; las tres últimas multivaluadas, ordenadas por count desc con null al final).
+    (ADR 0065; las tres últimas multivaluadas, ordenadas por count desc con null al final)
+    | label (etiqueta de la ecuación, ADR 0067; multivaluada, ordenada por clave con null
+    al final; suma papers_in_multiple_labels).
     Devuelve: {group_by, total, groups: [{key, count, label?}], n_groups, multi_valued}.
     `limit` recorta groups tras ordenar. Raises DataError si group_by inválido o limit <= 0;
     StoreError si el store falla. (Detrás de `read stats`.)"""
@@ -1662,11 +1693,11 @@ equivalente en `InMemoryBackend`. Schema de la tabla `equations` (PK `equation_i
 
 | Campo | Tipo | Nullable | Notas |
 |---|---|---|---|
-| `equation_id` | `string` (**PK**) | no | formato `eq-<YYYYMMDDTHHMMSS>` (seed); mismo que hoy en `provenance`. Estable. |
+| `equation_id` | `string` (**PK**) | no | formato `eq-<YYYYMMDDTHHMMSSffffff>` (UTC con microsegundos, `sources.base.new_equation_id`, ADR [0067](decisiones/0067-calibrar-antes-de-sembrar.md) D3; los ids viejos `eq-<YYYYMMDDTHHMMSS>` siguen válidos); mismo que en `provenance`. Estable. |
 | `engine` | `string` | no | motor que ejecutó la búsqueda: token `Provider` (`openalex` \| `s2` \| `doaj`; futuro `crossref`). |
 | `raw_query` | `string` | no | la ecuación **cruda** tal como la escribió el usuario (`EquationSpec.query` / `--equation`), **antes** de traducir a filtros OpenAlex. Es lo que el consumidor programático confirma y hashea (§1.6). |
-| `params_json` | `string` (JSON) | no (default `'{}'`) | superconjunto de `EquationRef` + los flags de `seed`: `{exclude, max_results, native, min_year, max_year, executed_query, translation_report}`. |
-| `label` | `string \| null` | sí | etiqueta humana opcional. |
+| `params_json` | `string` (JSON) | no (default `'{}'`) | superconjunto de `EquationRef` + los flags de `seed`: `{exclude, max_results, native, min_year, max_year, types, languages, executed_query, translation_report}`. |
+| `label` | `string \| null` | sí | etiqueta del bloque (`seed --label` / `label:` del spec); la usa `read stats --group-by label`. |
 | `created_at` | `string` (ISO8601 UTC) | no | sello de creación de la ecuación. |
 
 - **`provenance.equation_id` es una FK / denormalización** a `equations.equation_id`. **La tabla
@@ -1977,7 +2008,14 @@ class SeedResult(BaseModel):
     corpus: Corpus
     executed_query: str        # la query OpenAlex EXACTA ejecutada (consciencia, ADR 0007)
     translation_report: list[str]   # mapeos limpios / aproximados / descartados (p. ej. NEAR no soportado) + negaciones aplicadas (exclude, #30)
+    universe: int | None = None     # ADR 0067 D4 — meta.count (OpenAlex) / total (S2, DOAJ) de la 1.ª página
 ```
+
+`OpenAlexSource.preview(query, *, native, exclude, min_year, max_year, types, languages, top=10)`
+(ADR 0067 D1) mide sin sembrar: `{executed_query, translation_report, universe, by_year, top}` con el
+mismo retry que `seed`. Las tres fuentes exponen `max_results` (tope efectivo, solo lectura).
+`load_equation_batch(path, defaults=None) -> list[EquationSpec]` (`sources/equation.py`) carga el TSV
+de `seed --preview --batch` (formato en §Convenciones CLI · `seed`).
 
 **Capa declarativa de la ecuación — `EquationSpec` + `load_equation_spec`** (Ciclo 9a, ADR
 [0030](decisiones/0030-ecuacion-declarativa-corpus-ejemplo.md); `src/bib2graph/sources/equation.py`).
@@ -1996,6 +2034,9 @@ class EquationSpec(BaseModel):
     native: bool = False                # passthrough crudo a OpenAlex (sin traducción)
     min_year: int | None = None         # filtra: from_publication_date contra OpenAlex
     max_year: int | None = None         # filtra: to_publication_date contra OpenAlex
+    types: list[str] = []               # ADR 0067 — type:a|b (minúscula, forma validada)
+    languages: list[str] = []           # ADR 0067 — language:es|pt (ISO 639-1)
+    label: str | None = None            # ADR 0067 — equations.label (read stats --group-by label)
 
 def load_equation_spec(path: str | Path) -> EquationSpec:
     """Carga/valida la EquationSpec desde un YAML (clave raíz `equation:`).
@@ -2006,7 +2047,7 @@ def load_equation_spec(path: str | Path) -> EquationSpec:
 
 | Implementación | Estado | Notas |
 |----------------|--------|-------|
-| `OpenAlexSource` | **v1** | **Referencia/backbone**, sobre `httpx`. Entrega mínimo + enriquecimiento (refs inline + afiliaciones per-autor + instituciones; `cited_by_id` lo puebla el chaining/Enricher, no el seed). Traducción **passthrough**: envuelve la ecuación en `title_and_abstract.search:(...)` y **reporta** los límites WoS (NEAR/comodín/tags) sin traducirlos. Flag `native=True` (query cruda). **Negaciones (`exclude`):** cada `AND NOT "<término>"` se inyecta **dentro** de la única expresión `search:((query) AND NOT "<término>")` (campo no repetido; el filtro de año queda como predicado separado por coma, fuera del `search`) y se reporta en el `translation_report`; ignorado con `native`. Credenciales inyectadas: la **api_key** se resuelve `arg` → env `OPENALEX_API_KEY` → ausencia ⇒ polite pool (ADR 0012); con key viaja en el header `Authorization: Bearer <key>`. El **email** (arg `email=`/`--email`) viaja como `mailto` en la query (polite pool). Sin key el source **no rompe**: corre en polite pool, solo con menor límite. Paginación por `cursor` con key y por `page=` sin key (tope de OpenAlex: 10 000), con tope `max_results` (default 200). Puebla `Manifest.openalex_version` (ADR 0017). `transport` inyectable (tests sin red). Un **429** agotado → `NetworkError` (exit 4, `RATE_LIMITED`) con mensaje **accionable**: configurar `OPENALEX_API_KEY` es el remedio principal; el cupo diario se renueva, y se muestran `Retry-After`/`X-RateLimit-Reset` si vienen (0.16.0; antes sugería `--email`, que no ayuda con el límite de créditos diarios). Desconexiones (`RemoteProtocolError`/`ReadError`) y timeouts se reintentan con backoff; agotados → `UPSTREAM_TIMEOUT`. |
+| `OpenAlexSource` | **v1** | **Referencia/backbone**, sobre `httpx`. Entrega mínimo + enriquecimiento (refs inline + afiliaciones per-autor + instituciones; `cited_by_id` lo puebla el chaining/Enricher, no el seed). Traducción **passthrough**: envuelve la ecuación en `title_and_abstract.search:(...)` y **reporta** los límites WoS (NEAR/comodín/tags) sin traducirlos. Flag `native=True` (query cruda). **Negaciones (`exclude`):** cada `AND NOT "<término>"` se inyecta **dentro** de la única expresión `search:((query) AND NOT "<término>")` (campo no repetido; el filtro de año queda como predicado separado por coma, fuera del `search`) y se reporta en el `translation_report`; con `native` es `ValueError` (años, `types` y `languages` sí se agregan al filtro nativo, ADR 0067 D2). Credenciales inyectadas: la **api_key** se resuelve `arg` → env `OPENALEX_API_KEY` → ausencia ⇒ polite pool (ADR 0012); con key viaja en el header `Authorization: Bearer <key>`. El **email** (arg `email=`/`--email`) viaja como `mailto` en la query (polite pool). Sin key el source **no rompe**: corre en polite pool, solo con menor límite. Paginación por `cursor` con key y por `page=` sin key (tope de OpenAlex: 10 000), con tope `max_results` (default 200). Puebla `Manifest.openalex_version` (ADR 0017). `transport` inyectable (tests sin red). Un **429** agotado → `NetworkError` (exit 4, `RATE_LIMITED`) con mensaje **accionable**: configurar `OPENALEX_API_KEY` es el remedio principal; el cupo diario se renueva, y se muestran `Retry-After`/`X-RateLimit-Reset` si vienen (0.16.0; antes sugería `--email`, que no ayuda con el límite de créditos diarios). Desconexiones (`RemoteProtocolError`/`ReadError`) y timeouts se reintentan con backoff; agotados → `UPSTREAM_TIMEOUT`. |
 | `SemanticScholarSource` | **v1, 2º motor** (`--source s2`) | ADR [0042](decisiones/0042-semantic-scholar-segundo-motor.md). Academic Graph API sobre `httpx`. Mínimo universal + `doi`, `source_id`=`paperId`, `references_id`/`references_doi`, `cited_by_id`, `abstract`. **Query nativa, sin traducción** (D3): `executed_query` = la query tal cual, `translation_report` de una línea que lo declara. `seed(query)` **no** acepta `native`/`exclude`/`min_year`/`max_year` (capacidad `seed_filters` ausente). `max_results` ∈ 1..1000. Key por env `S2_API_KEY` (siembra prácticamente la exige; forrajeo no); retry 3 intentos con backoff ante 429/5xx → `NetworkError` con `subcode`. Tokens: `equations.engine = "s2"`, `provenance.source = "s2"`. Expone `fetch_citing_batch`/`fetch_citing_batch_with_works` (`since` aproximado por año), `fetch_works_by_ids` y `work_to_row`. |
 | `DoajSource` | **v1, 1ª fuente Sur-global, solo sembradora** (`--source doaj`) | ADR [0053](decisiones/0053-multiproveedor-seleccion-coexistencia-identidad.md) Corte 5 (#252). API de búsqueda **v4** de DOAJ sobre `httpx`: `GET /api/v4/search/articles/{query}?page=&pageSize=`, con la query percent-encodeada en el path. **Sin key** (el search es público) y sin polite pool. `pageSize` **fijo** (`min(100, max_results)`, porque DOAJ calcula el offset como `(page-1)*pageSize` y variarlo en la última página saltaría o duplicaría resultados); pagina hasta `max_results` ∈ 1..1000 (default 200; fuera de rango → `ValueError`, que el CLI convierte en exit 1). **Query nativa Elasticsearch/Lucene, sin traducción** (como S2, ADR 0042 D3): `executed_query` = `raw_query` = la query tal cual, y `translation_report` es una línea que lo declara. `seed(query)` **no** acepta filtros (capacidad `seed_filters` ausente). **Capacidad única `seed`**: sin `backward`/`forward` ni enriquecimientos, y no expone `fetch_citing*`, `fetch_works_by_ids` ni `work_to_row`. **Identidad:** `source_id` = id de artículo DOAJ. El DOI sale **solo** del `bibjson.identifier` con `type == "doi"` (los `pissn`/`eissn` de la revista no cuentan) y se normaliza con `bib2graph.constants.normalize_doi`, la regla única del paquete (§1.1, ADR [0054](decisiones/0054-normalizador-unico-doi-migracion-v4.md), 0.16.0). Con DOI, el `id` canónico es el mismo `doi:` que en OpenAlex; sin DOI (≈2/3 en las muestras) queda en **`src:`** (no en `tt:`) y su curación viaja entre carriles solo por equivalencias (§1.1 *Equivalencias*, ADR [0055](decisiones/0055-equivalencias-papers-sin-doi-entre-carriles.md), 0.16.0). **Mapeo:** llena `doi`, `title`, `year` (string → int), `abstract`, `source` (título de la revista), `publisher`, `research_areas` (`subject[].term`), `authors_raw`, `authors_id` (ORCID en forma corta `0000-…`, sin el prefijo `https://orcid.org/`, si hay; si no, el nombre), `authors_affiliations` (texto libre), `keywords_raw` (`bibjson.keywords` con `strip`) y `keywords_id`. DOAJ no da ids de concepto, así que `keywords_id` es la forma normalizada de cada keyword (`casefold`, sin `.`, `;` ni `,` al final, deduplicada por paper) y la red de co-ocurrencia de keywords se arma sin `--thesaurus`. `language` sale de `bibjson.language` y, si falta, del primer idioma de la revista (`bibjson.journal.language`) como aproximación, normalizado a ISO 639-1 minúscula ([#361](https://github.com/complexluise/bib2graph/issues/361)). Deja en `None` `institutions_raw`/`institutions_id` y `references_id`/`references_doi`, y `cited_by_id = []`. **Errores:** retry 3 intentos con backoff ante 429/5xx (copia propia de la política; helper común en [#352](https://github.com/complexluise/bib2graph/issues/352)). Un **400** (Lucene inválido) → `DataError` **exit 2** sin reintentar, con un mensaje que recuerda la sintaxis. Un 429 agotado → `NetworkError` exit 4 `subcode="RATE_LIMITED"` (con `Retry-After` si viene). Un 504 agotado → exit 4 `subcode="UPSTREAM_TIMEOUT"`. Los otros 5xx agotados y los otros 4xx salen como `httpx.HTTPStatusError` (exit 4). `load()` → `NotImplementedError` accionable. Tokens: `equations.engine = "doaj"`, `provenance.source = "doaj"`. |
 | `BibtexSource` | **v1, secundaria** | Sembrar desde *pearls* vía `load()`. Extra **`[bibtex]`** (import perezoso de `bibtexparser`); acceso defensivo (campos faltantes sin `KeyError`). Mínimo universal. `seed()` lanza `NotImplementedError`. `.bib` con error grave → `ValueError`; sin entradas válidas → `UserWarning` (no no-op silencioso). Carga bulk con `from_arrow`. **`BibtexSource(provider=DEFAULT_PROVIDER)`** (ADR 0053 D2.1): un `.bib` no es proveedor, así que sus filas se sellan con el carril que recibe (el CLI pasa el activo); la procedencia conserva `source="bibtex"`. Valor desconocido → `ValueError`. |
@@ -2052,7 +2093,7 @@ source_tag=<token>, source_kind=None) -> dict` (duck-typed): mapea un work crudo
 **Registro de proveedores — `sources/registry.py` (ADR 0053 D1.4, v1).** El proveedor es un dato:
 
 ```python
-class Capability(StrEnum):   # seed, seed_filters, backward, forward,
+class Capability(StrEnum):   # seed, seed_filters, preview_count, backward, forward,
     ...                      # enrich_cited_by, enrich_refs_doi, resolve_doi
 
 @dataclass(frozen=True)
