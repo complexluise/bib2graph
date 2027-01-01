@@ -183,10 +183,14 @@ class TestReanudacion:
         assert _seeds_in(calls) == ["W1", "W2"]
 
 
-def test_lote_cortado_a_mitad_no_cuenta_como_completo(tmp_path: Path) -> None:
+def test_lote_cortado_a_mitad_no_cuenta_como_completo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Un lote cuya paginación cortó el budget queda pendiente (se repite)."""
     from bib2graph.cli.commands.chain import run_chain
 
+    # El mock pagina por cursor, que es la paginación con key.
+    monkeypatch.setenv("OPENALEX_API_KEY", "test-key")
     lib = tmp_path / "lib.duckdb"
     _store(lib, ["W1", "W2"])
     r1 = run_chain(
