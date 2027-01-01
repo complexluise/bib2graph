@@ -551,6 +551,17 @@ Hallazgos G2-18, G3-10 y G4-14 del inventario de investigaciones (#437). Diseño
 | 0066.3 | **Duplicado probable = clave de título exacta (sin acentos, solo letras y dígitos) de ≥20 caracteres** | Encuentra las versiones con el mismo título a costo lineal en SQL; el largo mínimo evita "Introduction"/"Editorial" | Alta: cambiar la clave es cambiar una consulta | Pendiente |
 | 0066.4 | **Sin avisos por umbral**: el panel da números, no juicios | El nivel aceptable depende del campo y del análisis | Alta | Pendiente |
 
+## 2026-12-31 — `curate dedup`: versiones del mismo trabajo (ADR 0070)
+
+Hallazgos G4-6 / G2-8 (#441). Diseño concreto propuesto por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0070.1 | **Umbral 0.90 con `token_sort_ratio`** y bloqueo por apellido del primer autor | Es el umbral que usó `salario_minimo/consolidar.py` (`difflib` > 0.9); el bloqueo evita fundir títulos genéricos de autores distintos y baja el costo | Alta: `--threshold` | Pendiente |
+| 0070.2 | **Grupo con dos DOIs publicados distintos → descartado** | Artículo vs capítulo o partes de una serie: no se adivina cuál es el trabajo (mismo criterio que 0055.3 con dos `doi:`) | Alta | Pendiente |
+| 0070.3 | **La nota `duplicado_de` va en el `source` del evento de rechazo** | Campo existente de provenance: sin cambio de schema ni migración | Alta | Pendiente |
+| 0070.4 | **Servicio en `service/dedup.py`**, no en `service/curate.py` | Aislar el cambio del trabajo paralelo de tags (#440) sobre `curate` | Alta | Pendiente |
+
 ## 2026-12-31 — Comunidad y metadatos por nodo en exports y lecturas (ADR 0065)
 
 Hallazgos G2-5, G4-10, G3-11, G3-16, G3-17 y G4-14 del inventario de investigaciones (#436). Diseño concreto propuesto por la IA, pendiente de validación del PO.

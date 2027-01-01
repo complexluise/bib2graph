@@ -47,7 +47,7 @@ comandos de nivel superior, ni uno más):
 
 - **10 verbos del ciclo:** `init`, `seed`, `chain`, `curate` (grupo), `build`, `read` (grupo),
   `export`, `snapshot` (grupo), `status`, `validate`. (El par EXPORT/SNAPSHOT cuenta como uno; ADR 0037.)
-- **3 grupos noun-verb:** `read {list,stats,show,top}`, `curate {dump,apply,accept,reject,filter}`,
+- **3 grupos noun-verb:** `read {list,stats,show,top}`, `curate {dump,apply,accept,reject,filter,dedup}`,
   `snapshot {create,restore}`. Un grupo **sin subcomando** imprime ayuda y sale **exit 0**; el `command`
   del envelope usa la **ruta completa** (`"read list"`).
 - **2 comandos meta** fuera del set de 10 (no son pasos del ciclo; ni FSM ni workspace):
@@ -339,10 +339,10 @@ pasada refs→DOI y `b2g build` para la de co-citación.)
 > alcance: `chain forward` puebla `cited_by_id` de las semillas al traer los citantes (independiente de
 > la curación); la pasada 8b de `build` está atada a `accepted`.
 
-**`curate {dump,apply,accept,reject,filter}`** (grupo noun-verb, #155). **La transición la define el
+**`curate {dump,apply,accept,reject,filter,dedup}`** (grupo noun-verb, #155; `dedup` #441). **La transición la define el
 VERBO:** solo **`curate filter`→`FILTERED`**; el resto transversal. **BREAKING:** la forma-flag
 `curate --dump`/`--from-csv`/`--all` fue **eliminada sin alias**. Lógica fuente única en
-`service/curate.py`. Los cinco subcomandos toman **`--source`** (carril sobre el que leen y deciden;
+`service/curate.py` (`dedup`: `service/dedup.py`). Los seis subcomandos toman **`--source`** (carril sobre el que leen y deciden;
 default `workspace.json.source`) y ecoan `data.provider`. La decisión es **del paper** (`id`): el store
 la sincroniza a las filas del mismo `id` en los otros carriles (§4.0, ADR 0053 D2.2).
 
@@ -391,6 +391,20 @@ la sincroniza a las filas del mismo `id` en los otros carriles (§4.0, ADR 0053 
   [0044](decisiones/0044-precedencia-inclusion-manual-en-curate.md)): el filtro **omite los papers
   `accepted`** (nunca los rechaza, aunque no cumplan el criterio), igual que ya omite a los `rejected`;
   solo marca `rejected` a los **no-aceptados** (`candidate` y demás) que no pasan.
+- **`curate dedup [--preview|--apply] [--threshold 0.90] [--year-window 1] [--by NOMBRE]`** (#441, ADR
+  [0070](decisiones/0070-dedup-versiones-del-mismo-trabajo.md)): detecta **versiones del mismo
+  trabajo** (preprint SSRN/NBER vs publicado, arXiv v1/v2, works partidos) entre los papers **no
+  rechazados** del carril. Agrupa por **apellido del primer autor** (`surname_key`) + **año ±
+  `--year-window`** + **título difuso** (`token_sort_ratio` sobre `_title_key` ≥ `threshold*100`),
+  con los mismos tokens numéricos/romanos (`Part I` ≠ `Part II`); título de < 3 tokens, sin año o sin
+  autor → no elegible; grupo con **dos DOIs publicados distintos → descartado**. Canónico: no
+  preprint > con DOI > con abstract > ya `accepted` > año más reciente > id menor. **`--preview`
+  (default) no escribe**; **`--apply`** rechaza los duplicados con evento `source =
+  "dedup:duplicado_de:<id canónico>"` (idempotente: una segunda corrida no los ve). **Transversal**
+  (no transiciona). `data = {mode, threshold, year_window, papers_considered, groups_count,
+  duplicates_count, rejected_count, groups: [{canonical, duplicates}]}`; cada paper trae `{id, title,
+  year, first_author, doi, venue, has_abstract, preprint, curation_status}`. `threshold` fuera de
+  `[0, 1]` o `year_window < 0` → `DataError` exit 2. No detecta traducciones (es/en).
 
 **`build` y `export` separados** (ADR 0021 §B). `build` computa `Networks.quick` (4-5 redes) y escribe
 a `<workspace>/networks/<kind>/` (transiciona a `BUILT`); `export --format graphml|csv` **relee** esos
@@ -754,7 +768,7 @@ buscando `workspace.json`. Sin ninguno → error accionable que sugiere `b2g ini
 **`--source` — proveedor por invocación (ADR [0053](decisiones/0053-multiproveedor-seleccion-coexistencia-identidad.md) D1, #251, v1).**
 Opción **local** (después del verbo, como `--json`). En **`init`, `seed`, `chain` y `build`** elige la
 `Source` (Corte 1, #251). Desde el Corte 3b de #253 elige también el **carril** que leen o escriben
-**`curate {dump,apply,accept,reject,filter}`, `read {list,stats,show,top}`, `status`, `validate`,
+**`curate {dump,apply,accept,reject,filter,dedup}`, `read {list,stats,show,top}`, `status`, `validate`,
 `export` y `snapshot create`** (en `snapshot create` el default no es un carril sino **todos**, ADR
 0059 D1). `snapshot restore` **no** la tiene: usa el carril del parquet (§`snapshot`). Valores: `click.Choice` derivado del registro de proveedores
 (`sources/registry.py::PROVIDERS`): hoy **`openalex | s2 | doaj`** (`doaj` entró con #252, Corte 5;
@@ -3078,6 +3092,23 @@ def deduplicate_keywords(corpus: Corpus, *, threshold: float = 0.90) -> Corpus:
   el corpus completo (optimización futura). La **revisión asistida de clusters ambiguos** (sugerir N
   canónicos determinista vía scores, sin IA → el humano elige) requiere superficie interactiva y no está;
   hoy el dedup aplica el canónico determinista sin confirmar.
+- **Versiones del mismo trabajo (papers, no autores/keywords)** — NO automático en la ingesta: lo
+  dispara el usuario con `curate dedup` (ADR [0070](decisiones/0070-dedup-versiones-del-mismo-trabajo.md)).
+  Función pura de librería, reutilizable sobre cualquier lista de dicts (p. ej. el canon de refs, #435):
+
+  ```python
+  from bib2graph.preprocessors.dedup import VersionGroup, group_work_versions, is_preprint
+
+  def group_work_versions(records: Iterable[Mapping[str, Any]], *, threshold: float = 0.90,
+                          year_window: int = 1) -> list[VersionGroup]:
+      """Claves: id, title, year, authors_raw (+ doi, abstract, source, curation_status para el
+      canónico). Devuelve grupos de >= 2 ids ordenados por `canonical`; determinista."""
+
+  @dataclass(frozen=True)
+  class VersionGroup:
+      canonical: str
+      duplicates: tuple[str, ...]   # ordenados; `.members` = todos, ordenados
+  ```
 
 ---
 
