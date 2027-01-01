@@ -38,7 +38,7 @@ cambies sí bumpan MAJOR.
   + `DuckDBStore`, los proyectores).
 - Hay al menos un caso real validado: el caso **IED** (intercambio ecológico
   desigual) reproducido end-to-end desde la ecuación con la lib (ver
-  `docs/PRD.md` §10 y `exploracion/informe_ied_lectura_2.md`). El estudio de
+  `docs/PRD.md` §10 y `docs/Notas/05-sandbox-ied.md`). El estudio de
   semiconductores queda como caso **documentado** adicional en metodología, no
   como el reproducido.
 - Hay documentación de usuario completa (README + ejemplo end-to-end).
@@ -56,9 +56,9 @@ Lo declarado en `docs/API.md`:
 - Los formatos de archivos de I/O: schema de la tabla Arrow, schema del
   `manifest.json`, formatos de export (GraphML, CSV).
 - Los nombres de subcomandos del CLI y la forma del JSON de `--json`.
-- Los nombres de extras de instalación (`[zotero]`, `[s2]`, `[neo4j]`,
-  `[dedup]`, `[viz]`, `[bibtex]`). Nota: `duckdb` **no** es un extra — es
-  dependencia del núcleo (biblioteca viva, ADR 0009).
+- Los nombres de extras de instalación (`[bibtex]`, `[mapeo]`; `[s2]`, `[neo4j]` y `[viz]`
+  están declarados vacíos). Nota: `duckdb` **no** es un extra — es dependencia del núcleo
+  (biblioteca viva, ADR 0009), compatible con DuckDB 1.x y 2.x (ADR 0061).
 
 Lo que **no** cuenta: funciones y clases privadas (prefijo `_`), módulos
 internos, mensajes de error exactos, orden de columnas en exportaciones
@@ -70,7 +70,7 @@ Las releases las maneja [`release-please`](https://github.com/googleapis/release
 **ya conectado** en `.github/workflows/release-please.yml` (config en
 `release-please-config.json` + `.release-please-manifest.json`):
 
-1. Vos mergeás PRs a `main` (el `dev → main` de una release o un hotfix `fix:`, ver
+1. Mergeas PRs a `main` (el `dev → main` de una release o un hotfix `fix:`, ver
    `CONTRIBUTING.md` §Hotfix) con Conventional Commits bien escritos (el gate de CI
    —`.github/workflows/ci.yml`: ruff + mypy + pytest— debe estar verde).
 2. `release-please` abre/actualiza un PR de release con:
@@ -79,8 +79,9 @@ Las releases las maneja [`release-please`](https://github.com/googleapis/release
    - `uv.lock` sincronizado con ese bump: como `release-please` no conoce el lockfile,
      el job `sync-lockfile` corre `uv lock` sobre la rama del PR de release y empuja el
      lockfile ahí (sin esto el campo de versión del lockfile driftaba un release por vez, #294).
-3. Revisás el PR de release. Si está bien, lo mergeás.
-4. Al mergear, se taggea `vX.Y.Z` y se crea el **GitHub Release**.
+3. Revisas el PR de release. Si está bien, lo mergeas.
+4. Al mergear, se taggea `vX.Y.Z`, se crea el **GitHub Release** y el job `publish` publica el
+   paquete en PyPI.
 
 > **Sobre el token del PR de release.** El workflow usa
 > `token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}`. Si se
@@ -100,21 +101,22 @@ La publicación usa **Trusted Publishing** (OIDC) — sin tokens ni secrets en e
   **Setup una sola vez** en https://test.pypi.org (Your account → Publishing → *pending publisher*):
   Project `bib2graph`, Owner `complexluise`, Repo `bib2graph`, Workflow `publish-testpypi.yml`,
   Environment `testpypi`.
-- **PyPI productivo:** se conecta en una segunda tanda (workflow disparado al crear el GitHub
-  Release de release-please), una vez validado el flujo en TestPyPI. Mismo mecanismo OIDC con un
-  *pending publisher* en https://pypi.org.
+- **PyPI productivo** (`.github/workflows/publish-pypi.yml`): lo invoca el job `publish` de
+  `release-please.yml` al crearse el GitHub Release (también se puede disparar a mano como
+  respaldo). Mismo mecanismo OIDC, con el *trusted publisher* configurado en https://pypi.org.
 
-`cz bump --dry-run` te muestra, localmente, qué versión resultaría de los
-commits acumulados sin necesidad de pushear (ayuda de preview; el publicador es
-release-please, no commitizen).
+No te fíes de `cz bump --dry-run` para anticipar la versión: parte de
+`[tool.commitizen].version`, que no sigue a release-please. La versión la decide
+release-please (commitizen solo valida el formato de los commits).
 
 ## Versionado de snapshots y schemas
 
-Independiente de la versión de la lib, cada `CorpusSnapshot` lleva su
-`schema_version` en `manifest.json`. Si cambia el schema de la tabla
-(agregar o renombrar columnas), bump de `schema_version` (formato propio:
-`"0.1.0"`, `"0.2.0"`, etc.). La lib abre snapshots con `schema_version`
-anterior con migración explícita; si la migración es imposible, falla
+Independiente de la versión de la lib, el schema del corpus tiene su propio
+`schema_version` (hoy `"5"`): lo llevan el store DuckDB y el `manifest.json` de cada
+`CorpusSnapshot`. Si cambia el schema de la tabla (agregar o renombrar columnas), se sube
+`schema_version`. La lib abre stores y snapshots anteriores con migración explícita: un store
+`"1"`–`"4"` se respalda (`<store>.schema-v<N>.pre-v5.bak`) y se migra al abrirlo (ADR 0078); una
+versión anterior de la lib ya no abre el store migrado. Si la migración es imposible, falla
 ruidoso con un mensaje claro.
 
 ## Ejemplos

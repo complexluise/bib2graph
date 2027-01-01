@@ -17,7 +17,8 @@ trabajas.
 
 -   :material-magnify: **[Cómo armar una ecuación que NO trae basura](ecuacion-busqueda.md)**
 
-    Estructura booleana, sinónimos, testeo de 50 papers, ajustes.
+    Estructura booleana, sinónimos, calibración con `seed --preview` (universo, top 10,
+    `--batch`) y otras formas de sembrar (listas, autores, institución).
     30 minutos para una ecuación acotada y limpia.
 
 </div>
@@ -28,7 +29,8 @@ trabajas.
 
 -   :material-sitemap-branch: **[¿Expando el corpus? — Cuándo y cómo forrajear](forrajeo.md)**
 
-    Decides si vale la pena forrajeo (backward chaining). Cuándo hacerlo, cuándo no.
+    Decides si vale la pena forrajear (backward y forward). Cuándo hacerlo, cuándo no,
+    cómo retomar un `chain` cortado por `--budget` y cómo leer la base intelectual.
     15 minutos de decisión + 30 minutos de ejecución.
 
 </div>
@@ -40,7 +42,8 @@ trabajas.
 -   :material-checkbox-marked-outline: **[Curación PRISMA paso a paso](curacion-prisma.md)**
 
     Las 4 fases de PRISMA: Identificación → Cribado → Elegibilidad → Inclusión.
-    Documentá criterios, cura en CSV, aplica en bib2graph.
+    Documenta criterios, revisa la salud del corpus, resuelve duplicados,
+    cura en CSV o con selectores, etiqueta por capas y aplica en bib2graph.
     2–3 horas de trabajo manual, pero riguroso.
 
 </div>
@@ -52,7 +55,8 @@ trabajas.
 -   :material-network: **[Leer las 5 redes — Qué significan](leer-redes.md)**
 
     Acoplamiento (sub-temas), co-citación (influentes), co-autoría (equipos),
-    keywords, instituciones. Qué mirar en cada red, qué documentar.
+    keywords, instituciones. Qué mirar en cada red, los papers clave por comunidad
+    y qué documentar.
 
 </div>
 
@@ -62,7 +66,8 @@ trabajas.
 
 -   :material-file-document: **[Del corpus al reporte — Estructura y redacción](reporte.md)**
 
-    Template de 7 secciones (resumen → conclusiones). Cómo convertir datos en prosa.
+    Plantilla de 7 secciones (resumen → conclusiones). Cómo convertir datos en prosa
+    y qué exportar (comunidad, metadatos y etiquetas por nodo).
     3–4 horas de redacción, documentada paso a paso.
 
 </div>

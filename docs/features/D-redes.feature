@@ -97,7 +97,7 @@ Característica: Proyectar el corpus a redes bibliométricas y exportarlas
     Cuando ejecuto "b2g export --format graphml --json"
     Entonces el exit code es 2
     Y "error.code" indica un error de datos (DataError)
-    # "No hay artefactos de build. Ejecutá primero b2g build."
+    # "No hay artefactos de build. Ejecuta primero b2g build."
 
   # --- D (capa declarativa) · Redes declarativas desde YAML ---
   # El ex verbo "b2g networks --spec" (transversal, ad-hoc) se retiró en 0.12.0 (#207);

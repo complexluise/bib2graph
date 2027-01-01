@@ -2,7 +2,7 @@
 
 > Guía para agentes que operen en este repositorio. El proyecto es una **reescritura
 > clean-room** construida de adentro hacia afuera (docs → núcleo puro y tests → costuras).
-> **Estado: línea 0.16.0** (ver "Estado actual" abajo; la evolución versión a versión vive en
+> **Estado: línea 0.18.0** (ver "Estado actual" abajo; la evolución versión a versión vive en
 > [`CHANGELOG.md`](CHANGELOG.md) y el porqué en los ADR de [`docs/decisiones/`](docs/decisiones/)).
 > El diseño objetivo vive en `docs/ARCHITECTURE.md`; los contratos públicos en `docs/API.md`; el
 > producto en `docs/PRD.md`; las reglas que motivan este código en `docs/Notas/01-lecciones-v0.md`.
@@ -18,14 +18,15 @@
 
 ## Estado actual
 
-- **Qué es hoy (0.16.0):** de una ecuación de búsqueda (o un `.bib`) a redes bibliométricas
+- **Qué es hoy (0.18.0):** de una ecuación de búsqueda (o un `.bib`, una lista de DOI/arXiv/citas,
+  un roster de autores o una institución) a redes bibliométricas
   reproducibles, desde Python **o** desde el CLI `b2g`, sobre una biblioteca viva en DuckDB dentro
   de un **workspace** (carpeta con `workspace.json`, ADR 0029; `--store` y el modo `.duckdb` suelto
   no existen, un `.duckdb` legacy se adopta con `b2g init .`).
 - **Superficie CLI (verificable con `b2g --help`):** verbos del ciclo `init`, `seed`, `chain`,
   `hydrate`, `build`, `export`, `status`, `validate` + grupos noun-verb `read {list,stats,show,top,refs}`,
-  `curate {dump,apply,accept,reject,tag,filter,dedup}`, `snapshot {create,restore}` + meta `skill add`
-  (ADR 0039/0046) y `schema` (contrato del envelope, ADR 0045). **No quedan aliases deprecados**:
+  `curate {dump,apply,accept,reject,tag,filter,dedup}`, `snapshot {create,restore}` + meta
+  `skill {add,providers}` (ADR 0039/0046/0073; `skill add --skill bib2graph|mapeo-estado-arte|all`) y `schema` (contrato del envelope, ADR 0045). **No quedan aliases deprecados**:
   los verbos sueltos (`accept`/`reject`/`filter`/`inspect`/`monitor`/`networks`/`enrich`/`restore`/
   `resolve`) y `--corpus-scope` se retiraron en 0.11.0. Flags: `docs/API.md` §Convenciones CLI.
 - **Multiproveedor con carriles** (ADR [0042](docs/decisiones/0042-semantic-scholar-segundo-motor.md)/
@@ -38,8 +39,11 @@
 - **Identidad y store** (ADR 0036/0053/[0054](docs/decisiones/0054-normalizador-unico-doi-migracion-v4.md)):
   precedencia `doi:` > `src:` > `tt:` (clave título+año normalizada fuerte); **un solo
   normalizador de DOI** (`constants.normalize_doi`); **store `schema_version` 5** con migración
-  automática al abrir un store `"1"`–`"4"` (BREAKING para stores viejos); un snapshot `< "4"` se
-  normaliza al leerlo. El v5 suma `work_type` y `cited_by_count` (citas globales del proveedor) al
+  automática al abrir un store `"1"`–`"4"` (BREAKING para stores viejos), **precedida de un
+  respaldo** `<store>.schema-v<N>.pre-v5.bak` (sin respaldo no migra; ADR
+  [0078](docs/decisiones/0078-respaldo-antes-de-migrar-el-store.md)); un snapshot `< "4"` se
+  normaliza al leerlo. DuckDB `>=1.4.1,<3`: funciona con 1.x y 2.x (ADR
+  [0061](docs/decisiones/0061-compatibilidad-duckdb-1x-2x.md)). El v5 suma `work_type` y `cited_by_count` (citas globales del proveedor) al
   schema (ADR [0072](docs/decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md)).
 - **Equivalencias sin DOI entre carriles** (ADR
   [0055](docs/decisiones/0055-equivalencias-papers-sin-doi-entre-carriles.md)): tabla lateral
@@ -52,20 +56,43 @@
 - **Errores de red tipados** (ADR 0045): el envelope de error suma `error.subcode` opcional
   (`RATE_LIMITED`, `UPSTREAM_TIMEOUT`, `AUTH_OR_QUOTA`, `FORBIDDEN`); un 401/403 ya no se reporta como error de
   conexión.
+- **Siembra y calibración** (ADR [0067](docs/decisiones/0067-calibrar-antes-de-sembrar.md)/
+  [0068](docs/decisiones/0068-sembrar-desde-listas-autores-institucion-e-hidratar.md)/
+  [0071](docs/decisiones/0071-ingesta-incremental-de-seed.md)): `seed --preview` calibra sin
+  sembrar (universo `meta.count`, conteos por `--windows`, top 10 por citas; `--batch` compara un TSV
+  de ecuaciones; `--offline` solo traduce); `--type`/`--language`/`--label` en la ecuación. Modos de
+  siembra: `--equation`/`--spec`/`--from-bib`/`--from-list`/`--authors`/`--institution`; la ingesta
+  es incremental. `hydrate` completa campos vacíos desde OpenAlex sin pisar nada (`--missing`,
+  `--preview`, `--budget`).
+- **Salud del corpus** (ADR [0066](docs/decisiones/0066-panel-de-salud-del-corpus-en-status.md)):
+  `status` suma el bloque `health` (cobertura de referencias/abstract/DOI, versiones probables,
+  aporte a cada red, desglose por idioma).
 - **Lazo de forrajeo:** `chain` (backward/forward/both, `--since`, origen acotado con
-  `--ids`/`--top`/`--scope`, `--budget`) materializa candidatos reales; la co-citación sale del
-  forward o de la pasada `cited_by` de `build` (ADR 0048). Normalize + dedup fuzzy corren
+  `--ids`/`--top`/`--scope`, `--budget`) materializa candidatos reales; un forward cortado por
+  `--budget` se retoma en la corrida siguiente (`--restart` empieza de cero; ADR
+  [0076](docs/decisiones/0076-reanudar-chain-hydrate-y-siembra-anclada.md)). La base intelectual se
+  lee con `read refs` y se incorpora con `chain --direction backward --materialize` (ADR
+  [0064](docs/decisiones/0064-base-intelectual-read-refs-y-backward-materialize.md)). La co-citación
+  sale del forward o de la pasada `cited_by` de `build` (ADR 0048). Normalize + dedup fuzzy corren
   automáticos en la ingesta (ADR 0031); el thesaurus es `build --thesaurus`. Curación a escala por
   CSV (`curate dump` → `exports/curacion.csv` → `curate apply`) o por selector
-  (`curate accept|reject --query/--year-gte/…`); etiquetas/capas con `curate tag` y `--tag` en
-  `build`/`read list`/`export` (tabla lateral `paper_tags`, ADR
-  [0069](docs/decisiones/0069-curacion-rica-etiquetas-topicos-lote-snapshot.md)). Export de redes
-  (GraphML/CSV) y del corpus (Arrow con red tipada, BibTeX; ADR 0050/0052).
+  (`curate accept|reject --query/--year-gte/--topic/…`; `--topic` es el tópico, no el tipo de obra);
+  `curate apply` en lote (CSV con `,`, `;` o tabulador; `dump` escribe con BOM UTF-8); etiquetas/capas
+  con `curate tag` y `--tag` en `build`/`read list`/`export` (tabla lateral `paper_tags`, ADR
+  [0069](docs/decisiones/0069-curacion-rica-etiquetas-topicos-lote-snapshot.md)/
+  [0077](docs/decisiones/0077-curacion-coherente-selector-csv-etiquetas-en-exports.md)); versiones
+  del mismo trabajo con `curate dedup` (ADR
+  [0070](docs/decisiones/0070-dedup-versiones-del-mismo-trabajo.md)). Export de redes (GraphML/CSV,
+  con comunidad, metadatos y etiquetas por nodo; `--fields`, ADR
+  [0065](docs/decisiones/0065-comunidad-y-metadatos-por-nodo-en-exports-y-lecturas.md)) y del corpus
+  (Arrow con red tipada, BibTeX; ADR 0050/0052); `read top --by-community` lee la misma partición.
+  Las métricas escalan a redes densas (ADR
+  [0074](docs/decisiones/0074-metricas-de-red-en-redes-densas.md)).
 - **GUI local fuera de la librería** (ADR [0040](docs/decisiones/0040-retiro-gui-local.md)): no
   existen `b2g gui`, `api/`, `frontend/` ni el extra `[gui]`; la capa `service/` se conserva (la usa
   el CLI).
 - **Historia:** los hitos, ciclos y remediaciones anteriores (Hitos 0–9, R1–R5, #33, #54, #78, #88…)
-  están cerrados; su registro vive en `CHANGELOG.md`, los ADR y `docs/ROADMAP/`, no acá.
+  están cerrados; su registro vive en `CHANGELOG.md`, los ADR y `docs/ROADMAP/`, no aquí.
 - Toda la información del producto, la arquitectura, los contratos y la secuencia de
   construcción está en `docs/`. **Leer `docs/ROADMAP/` antes de tocar nada**: cada hito declara
   qué historias del PRD §7 cumple, sus criterios de aceptación (DoD) y los tests TDD que se
@@ -91,14 +118,16 @@
   `docs/PRD.md` describen lo que el sistema **ES**. Cuando una decisión cuaja, el doc vivo se
   **reescribe** para reflejar el presente; **el debate y el "porqué" viven en el ADR**
   (`docs/decisiones/`, historia inmutable), no en el doc vivo. **El changelog lo gestiona
-  release-please** — no se narra la evolución en los docs vivos. Sacá la dualidad
+  release-please** — no se narra la evolución en los docs vivos. Quita la dualidad
   descripción/realidad: nada de marcadores `AS-BUILT`/`TARGET`/`SUPERADO`/`HISTÓRICO` ni banners de
   "antes era X, ahora Y" en el cuerpo.
-- **Regla de prosa.** Preferí **la idea en una línea y al punto**. Sin banners redundantes, sin
-  repetir lo que ya dice el código o un ADR (linkealo). Gastá palabras en el drift real, no en
-  re-narrar lo construido. Si está bien, decilo corto.
-- **Sincronía tras un cambio de código:** actualizá `docs/API.md`/`ARCHITECTURE.md`/`PRD.md` al nuevo
-  presente y, si se tomó una decisión, redactá el ADR. El índice (README/AGENTS) tiene que seguir
+- **Idioma.** La documentación, los mensajes y los comentarios se escriben en español neutro
+  (Colombia) con trato de tú; sin voseo.
+- **Regla de prosa.** Prefiere **la idea en una línea y al punto**. Sin banners redundantes, sin
+  repetir lo que ya dice el código o un ADR (enlázalo). Gasta palabras en el drift real, no en
+  re-narrar lo construido. Si está bien, dilo corto.
+- **Sincronía tras un cambio de código:** actualiza `docs/API.md`/`ARCHITECTURE.md`/`PRD.md` al nuevo
+  presente y, si se tomó una decisión, redacta el ADR. El índice (README/AGENTS) tiene que seguir
   siendo verdad.
 
 ## Privacidad — el repo es PÚBLICO (no negociable)
@@ -120,14 +149,14 @@ dueño ni de terceros:
   Las tres usan `scripts/privacy_check.py`; en la máquina del dueño suman su lista privada
   (`~/.config/b2g-privacy/denylist.txt`), que **nunca** se versiona.
 - Los scripts que publican por su cuenta (p. ej. un `subprocess` que llama a `gh api`) quedan
-  fuera del guardarraíl: pasá el texto por `scripts/privacy_check.py -` antes de publicarlo.
+  fuera del guardarraíl: pasa el texto por `scripts/privacy_check.py -` antes de publicarlo.
 
 ## Flujo de trabajo (ramas dev/main) — LEER ANTES DE TOCAR GIT
 
 Modelo **GitFlow-lite** con dos ramas protegidas (PR + CI verde obligatorios; nunca
 pushear directo). Detalle en [`CONTRIBUTING.md`](CONTRIBUTING.md) §Modelo de ramas.
 
-- **`dev`** — rama de **integración** y **default del repo**. Acá se **acumula** el trabajo.
+- **`dev`** — rama de **integración** y **default del repo**. Aquí se **acumula** el trabajo.
   Protección no-estricta.
 - **`main`** — rama **estable / de release**. Solo recibe `dev` al liberar, los **hotfixes** y el
   PR de release.
@@ -137,7 +166,7 @@ Flujo de un cambio (agente o humano):
 
 ```
 git checkout dev && git pull
-git checkout -b feat/lo-que-sea        # ramear SIEMPRE desde dev
+git checkout -b feat/lo-que-sea        # crear la rama SIEMPRE desde dev
 # ...commits Conventional Commits...
 git push -u origin feat/lo-que-sea
 gh pr create --base dev                # PR a dev (NO a main)
@@ -146,7 +175,7 @@ gh pr merge --squash --delete-branch   # 1 commit conventional limpio por idea
 ```
 
 **Dos tipos de PR, no confundir:**
-1. **PR de trabajo** (`feat/...` → `dev`): lo abrís vos/el agente a mano. Squash al mergear.
+1. **PR de trabajo** (`feat/...` → `dev`): lo abres tú o el agente a mano. Squash al mergear.
 2. **PR de release** (`chore(main): release X.Y.Z`): lo crea **`release-please` solo**; no se
    crea a mano. Ver §Comandos de release.
 
@@ -155,13 +184,13 @@ gh pr merge --squash --delete-branch   # 1 commit conventional limpio por idea
 abre su PR de release → mergearlo crea el tag + GitHub Release.
 
 **Hotfix** (un `fix` sobre la versión publicada, sin arrastrar el trabajo de la próxima release que
-haya en `dev`): ramear `hotfix/...` **desde `main`** → solo commits `fix:` → `gh pr create --base
+haya en `dev`): crear la rama `hotfix/...` **desde `main`** → solo commits `fix:` → `gh pr create --base
 main` con título `fix: ...` → **squash** (el título decide el bump patch) → release-please abre el PR
 de release X.Y.Z+1 → mergearlo. El **sync `main → dev` es automático** (job `back-merge` de
 `release-please.yml`); si choca, se resuelve con un PR a `dev` con merge commit. **No** mandar el
 mismo fix también a `dev`. Detalle en `CONTRIBUTING.md` §Hotfix.
 
-**Reglas para agentes:** ramear desde `dev` (salvo hotfix: desde `main`); nunca commitear directo a `dev`/`main`; un PR =
+**Reglas para agentes:** crear la rama desde `dev` (salvo hotfix: desde `main`); nunca commitear directo a `dev`/`main`; un PR =
 una idea; el commit/PR sigue Conventional Commits (abajo); no bumpear versión ni editar
 `CHANGELOG.md` a mano (lo hace release-please).
 
@@ -240,8 +269,9 @@ El proyecto se gestiona con **uv** (entorno + lockfile + versión de Python). **
 - **Setup dev completo:** `uv sync --all-extras` (crea `.venv`, instala núcleo + extras + dev-deps
   desde `uv.lock`; es lo que necesita el gate local)
   y `uv run pre-commit install`.
-- **Con una capacidad opcional:** `uv sync --extra bibtex` (siembra BibTeX) — el **único extra poblado
-  hoy**. Sin dev-deps: `uv sync --no-dev`. *(No hay extra `[gui]`: **se eliminó** al retirar la GUI
+- **Con una capacidad opcional:** `uv sync --extra bibtex` (siembra BibTeX) o `uv sync --extra mapeo`
+  (dependencias de los scripts A–E de la skill `mapeo-estado-arte`, ADR 0073) — los **dos extras
+  poblados hoy** (`s2`, `neo4j` y `viz` están declarados vacíos). Sin dev-deps: `uv sync --no-dev`. *(No hay extra `[gui]`: **se eliminó** al retirar la GUI
   local —`fastapi`/`uvicorn`/`b2g gui`/API— ADR 0040, #190. Tampoco hay extra `[llm]`: **se eliminó** en
   la remediación R4 — el producto no usa IA generativa, ADR 0022. Tampoco hay extra `[dedup]`:
   `rapidfuzz` pasó al núcleo en #88 porque el dedup es automático en la ingesta, ADR 0031.)*
@@ -258,10 +288,10 @@ El proyecto se gestiona con **uv** (entorno + lockfile + versión de Python). **
 - **Lint:** `uv run ruff check .` y `uv run ruff format --check .` (así lo corre el CI; `exploracion/` excluido)
 - **Tipos:** `uv run mypy src`
 - **Todo en uno (gate de CI):** `uv run ruff check . && uv run ruff format --check . && uv run mypy src && uv run pytest`
-- **Gate local — prerequisitos:** sincronizá con **`uv sync --all-extras`** antes de gatear: sin el
+- **Gate local — prerequisitos:** sincroniza con **`uv sync --all-extras`** antes de gatear: sin el
   extra `bibtex` fallan ~30 tests (los de `seed --from-bib`/`BibtexSource`). En **Windows**, si la
   ruta del repo tiene caracteres no ASCII (p. ej. `Investigación`), `uv run mypy src` puede fallar
-  por el lanzador; usá **`uv run python -m mypy src`**.
+  por el lanzador; usa **`uv run python -m mypy src`**.
 
 Regla de Hito 0: el **tooling LOCAL** —uv, linter (`ruff`), tipos (`mypy`), tests
 (`pytest`), hooks (`pre-commit`) y **commitizen** (linter de Conventional Commits)— quedó configurado desde el día uno
@@ -299,8 +329,8 @@ Detalle en [`CONTRIBUTING.md`](CONTRIBUTING.md) y [`VERSIONING.md`](VERSIONING.m
 ### Estilo y formato
 
 - **PEP 8 + `ruff format`** (ancho 88). Sin debates de estilo: el formatter decide.
-- **Docstrings** en español (la doc y los comentarios de los ADRs están en español; mantener
-  el idioma del proyecto). Una línea para funciones triviales, multilínea con secciones
+- **Docstrings** en español neutro (Colombia) con trato de tú, sin voseo, igual que la doc, los
+  mensajes del CLI y los comentarios (mantener el idioma del proyecto). Una línea para funciones triviales, multilínea con secciones
   `Args:` / `Returns:` / `Raises:` para lo demás.
 - **Comentarios: escasos, actuales, solo el *por qué* no obvio.** Un comentario se justifica solo
   si da contexto o una decisión que el código no muestra, **está vigente** y es **escaso** (si hay
@@ -356,7 +386,7 @@ src/bib2graph/
                        # fuente única de literales. Todo lo demás depende de esta capa.
   corpus.py            # Corpus, Manifest, CorpusSnapshot (wrapper sobre tabla Arrow)
   schemas.py           # CAPA BASE (ADR 0023): PaperRow (Pydantic) ÚNICA fuente; CORPUS_SCHEMA (Arrow)
-                       # derivado/verificado; ProvenanceEvent(BaseModel) consolidado acá (NO hay
+                       # derivado/verificado; ProvenanceEvent(BaseModel) consolidado aquí (NO hay
                        # models.py separado), parseo que falla ruidoso
   cycle.py             # FSM CÍCLICO de dominio puro (ADR 0016 enmendado, Hito R3): SEEDED→…→
                        # MONITORED + reseed/ronda. Sale del backend; el backend solo lo persiste.
@@ -403,8 +433,8 @@ src/bib2graph/
   cli/                 # paquete de 3 capas (Click → run_<cmd>() núcleo → envelope/errores);
                        # _ingest.py = helper normalize_and_dedup (auto-preproc en la ingesta, ADR 0031);
                        # _scope.py = scopes active/all/accepted/seeds (ADR 0056); _options.py = --source/--json;
-                       # cli/commands/ = un módulo por verbo/grupo (ADR 0037/0038): init, seed, chain, build,
-                       # export, status, validate + grupos read/curate/snapshot + meta skill (ADR 0039/0046)
+                       # cli/commands/ = un módulo por verbo/grupo (ADR 0037/0038): init, seed, chain, hydrate,
+                       # build, export, status, validate + grupos read/curate/snapshot + meta skill (ADR 0039/0046)
                        # y schema (ADR 0045). Sin aliases deprecados (retirados en 0.11.0).
                        # CLI = API para LLM y agentes (ARCHITECTURE.md §6.3). No es un cli.py plano.
   workspace.py         # Workspace (init/open/resolve; snapshots_dir/exports_dir/networks_dir;
