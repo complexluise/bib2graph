@@ -55,9 +55,11 @@ Tres compromisos (= qué hace a esto "riguroso"):
 - **uv** para todo (`uv tool install`, `uv run`). No uses el instalador de pip.
 - **OpenAlex**: configurá `OPENALEX_API_KEY` (sin key la cuota se agota y los seeds se
   truncan); no lances seeds/chains en paralelo (429 de cuenta con `Retry-After` de horas).
-  Solo `seed` (también `--preview`, salvo con `--offline`), `chain`, `hydrate`, `read refs`
-  (sin `--no-network`) y la pasada cited_by de `build` (si hay semillas aceptadas) tocan la
-  red; todo lo demás corre offline del store.
+  Solo `seed` (**también `--preview`**, salvo con `--offline`), `chain`, `hydrate` (salvo
+  `--preview`), `read refs` (sin `--no-network`) y la pasada cited_by de `build` (si hay
+  semillas aceptadas) tocan la red; todo lo demás corre offline del store. **El preview no es
+  gratis**: cada `seed --preview` gasta ~20 créditos de la cuota diaria de OpenAlex (2
+  requests de búsqueda) y un `--batch` de N filas, N veces eso (3 variantes ≈ 60).
 
 ## Cuándo esta skill y cuándo solo bib2graph
 
@@ -90,7 +92,11 @@ cada nodo (`pendiente | sembrado | particion-valida | muestreado | reportado`).
 1. `b2g --version` contra la última de PyPI; si hay versión nueva, `uv tool upgrade
    bib2graph` y refrescá la skill con `b2g skill add --skill mapeo-estado-arte --force`
    (la skill viaja en el wheel: skill y CLI van siempre en la misma versión). Registrá la
-   versión en `metodo.yaml → bib2graph_version`.
+   versión en `metodo.yaml → bib2graph_version`. Si `b2g --version` reporta una versión
+   **menor** que la que pide esta skill (>= 0.18.0), la CLI es vieja: actualizala. Única
+   excepción: una instalación desde el repositorio (rama de desarrollo, antes del release)
+   reporta la última versión publicada aunque ya traiga lo nuevo; ahí skill y CLI salen del
+   mismo checkout y no hay desajuste (registrá además el commit).
    Una investigación de una versión anterior se migra sola al abrir el store (schema v5, sin
    tocar la curación); completá las columnas nuevas que usan C y E con
    `b2g hydrate --missing type,cited_by_count` y corré `b2g validate`.
@@ -125,10 +131,11 @@ palabra: usá **frases ancladas** o **anclas distintivas** del subcampo. Calibr�
 sembrar**:
 
 - `b2g seed --preview --equation "…" --min-year 2010 --type article,review --language en,es`
-  → query traducida, **universo**, conteos por año y **top 10 por citas** (2 requests;
-  `--offline` solo traduce).
+  → query traducida, **universo**, conteos por año y **top 10 por citas** (2 requests,
+  ~20 créditos de OpenAlex; `--offline` solo traduce, sin red ni créditos).
 - Variantes lado a lado: `b2g seed --preview --batch config/variantes.tsv --json` (TSV con
-  `label`, `query`, `types`, `languages`, `min_year`…; listas con `|`).
+  `label`, `query`, `types`, `languages`, `min_year`…; listas con `|`). Cuesta lo mismo que
+  un preview por fila: razoná la query con `--offline` antes de gastar cuota.
 - Juzgar → refinar (2–4 iteraciones, todas en la bitácora con su universo). Si el universo
   supera `--max-results`, la siembra va a ser una muestra: subí el tope o acotá, y registralo.
 
@@ -271,11 +278,19 @@ el reporte. Solo si el usuario lo decide explícitamente: `uv run scripts/b_mues
 - **`extracciones.json`** — `{paper_id: {problema, claim, metodo, evidencia, constructos,
   limitaciones, postura_valores, se_relaciona_con, confianza_extraccion}}`. Leé de verdad cada
   abstract; confianza honesta; ruido de dominio se extrae igual y se anota en `limitaciones`.
-- **`pidt.json`** — `nodo`, `pregunta`, `mapa_campo`, `corrientes {k: nombre}`, opcional
-  `corrientes_cortas {k: rótulo corto}` (leyendas), `redundancia`, `unicidad`, `sinergia`,
-  `tensiones [{tension, polo_a{tesis,corrientes,papers}, polo_b{…}, relevancia}]`, `vacios`,
-  `narrativa`, opcional `etiqueta_relevancia`. **Las tensiones son el entregable**: exhibilas,
-  no las cierres.
+- **`pidt.json`** — forma exacta (copiá y editá `assets/pidt.ejemplo.json`; tabla de claves
+  en `reference/pipeline.md` §Esquema de pidt.json):
+  - `corrientes {"k": nombre}` (**obligatoria**; `k` = nº de comunidad como texto), opcional
+    `corrientes_cortas {"k": rótulo corto}` (leyendas);
+  - `redundancia [{tema, descripcion, corrientes, papers}]`;
+  - `unicidad {"k": {aporte, papers}}` (un **objeto** por corriente, no una lista);
+  - `sinergia [{tema, descripcion, corrientes, papers}]`;
+  - `tensiones [{tension, polo_a {tesis, corrientes, papers}, polo_b {…}, relevancia}]`;
+  - `vacios [str]`, `narrativa`, y opcionales `nodo`, `pregunta`, `mapa_campo`,
+    `etiqueta_relevancia`.
+
+  `papers` = `paper_id` de `fichas.jsonl`. `d_pidt.py` valida la forma y lista todos los
+  errores juntos. **Las tensiones son el entregable**: exhibilas, no las cierres.
 
 ## Aprendizajes / gotchas
 
@@ -317,5 +332,6 @@ el reporte. Solo si el usuario lo decide explícitamente: `uv run scripts/b_mues
 
 - `assets/metodo.yaml` — parámetros (única fuente de verdad).
 - `assets/esquema-extraccion.yaml` — esquema de la ficha.
+- `assets/pidt.ejemplo.json` — `pidt.json` de ejemplo (forma válida para `d_pidt.py`).
 - `reference/pipeline.md` — detalle de método de cada artefacto.
 - `scripts/*.py` — artefactos A–E + `_comun.py`; `uv run scripts/<script> --help`.

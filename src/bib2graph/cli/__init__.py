@@ -6,14 +6,14 @@ noun-verb, y expone ``main()`` como entry point del paquete.
 Entry point en ``pyproject.toml``:
     b2g = "bib2graph.cli:main"
 
-Superficie (ADR 0037/0038/0040/0045, retiro #207): **10 verbos del ciclo +
-``skill``/``schema`` (meta) = 12 registros exactos.** Los 9 aliases deprecados,
+Superficie (ADR 0037/0038/0040/0045/0068, retiro #207): **11 verbos del ciclo +
+``skill``/``schema`` (meta) = 13 registros exactos.** Los 9 aliases deprecados,
 el entry-point legado ``bib2graph`` y el flag ``build --corpus-scope`` se
 retiraron en 0.12.0 (ADR 0038 P1, ejecutado tarde — la ventana cerraba
 nominalmente en 0.11.0).
 
-Verbos del ciclo (10) — planos: init, seed, chain, build, export, status,
-    validate; grupos (abajo): read, curate, snapshot.
+Verbos del ciclo (11) — planos: init, seed, chain, hydrate, build, export,
+    status, validate; grupos (abajo): read, curate, snapshot.
 Meta (2): skill — distribución de la skill de Claude Code (ADR 0039); schema
     — introspección versionada del contrato (envelope/exit codes, ADR 0045
     #260). Ninguno de los dos transiciona la FSM ni cuenta como verbo del ciclo.

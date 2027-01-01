@@ -15,7 +15,7 @@ usar `build`):
 | `with_references`, `with_abstract`, `with_doi` | `{n, pct}`. Sin referencias no hay acoplamiento; sin abstract no hay lectura |
 | `networks.<red>` | % de papers que aportan al menos una arista a cada red (la co-citación se mide sobre semillas) |
 | `by_language` | cobertura por idioma: si el español entra a la red mucho menos que el inglés, es una limitación del informe |
-| `probable_duplicates` | grupos con el mismo título normalizado: candidatos a `curate dedup` |
+| `probable_duplicates` | versiones del mismo trabajo, con la misma definición que `curate dedup` (`groups`, `duplicates` = sobrantes); se resuelven con `b2g curate dedup --apply` |
 
 No hay umbrales automáticos: leé los números con el usuario (✋) y anotalos en
 la bitácora. Lo que falte se reporta como limitación, no se esconde.
@@ -81,8 +81,9 @@ b2g curate filter --exclude-type "Oncology"          # saca un tópico, conserva
 b2g curate accept --ids W1234567890 --ids 10.1234/abcd --by <curador>
 ```
 
-`--type`/`--exclude-type` en `curate` miran el **tópico** de OpenAlex (columna
-`topics`), no el tipo de obra. Para el tipo de obra: `b2g read list --type
+`--type`/`--exclude-type` en `curate` (alias explícitos: `--topic`/`--exclude-topic`)
+miran el **tópico** de OpenAlex (columna `topics`), no el tipo de obra; si les
+pasás un tipo de obra (`article`, `book`…), el comando lo avisa. Para el tipo de obra: `b2g read list --type
 preprint` para ver, y la decisión por `--ids` o en el CSV.
 
 ### Etiquetas y capas (núcleo, contraste, dirigido…)

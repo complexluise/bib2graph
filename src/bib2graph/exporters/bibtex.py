@@ -9,8 +9,10 @@ PO, resolución 2026-07-25, punto 6):
   D1 de ADR 0013): estable y sin colisiones. El DOI va como campo, no como
   citekey.
 - **campos mínimos universales:** ``title``, ``author``, ``year``, ``doi``,
-  ``journal`` (venue), ``url``. ``keywords``/``abstract`` quedan fuera del
-  MVP.
+  venue, ``url``. El venue va en el campo que pide el ``@tipo``
+  (``journal`` en ``@article``, ``booktitle`` en ``@incollection``…; ver
+  ``VENUE_FIELD``). Los autores corporativos van entre llaves dobles.
+  ``keywords``/``abstract`` quedan fuera del MVP.
 - **scope = el corpus tal como llega** (ya scopeado por el caller vía
   ``Corpus.scoped``): las entradas con metadata incompleta se emiten con los
   campos que haya, sin filtrar.
@@ -44,6 +46,111 @@ WORK_TYPE_TO_BIBTEX: dict[str, str] = {
     "dataset": "misc",
     "other": "misc",
 }
+
+
+#: Campo BibTeX donde va el venue (``source``) según el ``@tipo``: el de un
+#: capítulo es el libro (``booktitle``), no una revista.  Tipos no listados →
+#: ``journal``.
+VENUE_FIELD: dict[str, str] = {
+    "article": "journal",
+    "incollection": "booktitle",
+    "inproceedings": "booktitle",
+    "book": "publisher",
+    "phdthesis": "school",
+    "techreport": "institution",
+    "misc": "howpublished",
+}
+
+#: Palabras que delatan un autor corporativo (institución, comité, panel…).
+_CORPORATE_WORDS: frozenset[str] = frozenset(
+    {
+        "agency",
+        "agencia",
+        "association",
+        "asociación",
+        "associação",
+        "bank",
+        "banco",
+        "board",
+        "centre",
+        "center",
+        "centro",
+        "collaboration",
+        "commission",
+        "comisión",
+        "comissão",
+        "committee",
+        "comité",
+        "consortium",
+        "consorcio",
+        "council",
+        "consejo",
+        "department",
+        "departamento",
+        "foundation",
+        "fundación",
+        "fundação",
+        "group",
+        "grupo",
+        "institute",
+        "instituto",
+        "institut",
+        "ministry",
+        "ministerio",
+        "ministério",
+        "network",
+        "office",
+        "organization",
+        "organisation",
+        "organización",
+        "organização",
+        "panel",
+        "programme",
+        "program",
+        "programa",
+        "secretariat",
+        "secretaría",
+        "society",
+        "sociedad",
+        "team",
+        "union",
+        "unión",
+        "university",
+        "universidad",
+        "universidade",
+        "working",
+    }
+)
+
+
+def _is_corporate_author(name: str) -> bool:
+    """``True`` si ``name`` parece un autor corporativo, no una persona.
+
+    Heurística: paréntesis, ``&``, dígitos, una palabra institucional
+    (``Panel``, ``Organization``, ``Instituto``…) o seis palabras o más.  Un
+    nombre con coma (``Apellido, Nombre``) se trata como persona.
+    """
+    if "," in name:
+        return False
+    if any(ch in name for ch in "()&") or any(ch.isdigit() for ch in name):
+        return True
+    words = [w.strip(".-").lower() for w in name.split()]
+    return len(words) >= 6 or any(w in _CORPORATE_WORDS for w in words)
+
+
+def _format_author(name: str) -> str:
+    """Nombre de autor para el campo ``author`` de BibTeX.
+
+    Un autor corporativo va entre llaves (``{World Health Organization}``):
+    así BibTeX no lo parte en nombre y apellido ni corta en un ``and`` interno.
+    Si ya viene entre llaves, se deja como está.
+    """
+    stripped = name.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        return stripped
+    if _is_corporate_author(stripped):
+        return "{" + stripped + "}"
+    return stripped
 
 
 def _infer_entry_type(row: dict[str, Any]) -> str:
@@ -120,7 +227,7 @@ def _row_to_entry(row: dict[str, Any]) -> dict[str, str]:
 
     authors_raw = row.get(Col.AUTHORS_RAW)
     if authors_raw:
-        entry["author"] = " and ".join(str(a) for a in authors_raw)
+        entry["author"] = " and ".join(_format_author(str(a)) for a in authors_raw)
 
     year = row.get(Col.YEAR)
     if year is not None:
@@ -133,7 +240,7 @@ def _row_to_entry(row: dict[str, Any]) -> dict[str, str]:
 
     venue = row.get(Col.SOURCE)
     if venue:
-        entry["journal"] = str(venue)
+        entry[VENUE_FIELD.get(entry["ENTRYTYPE"], "journal")] = str(venue)
 
     return entry
 

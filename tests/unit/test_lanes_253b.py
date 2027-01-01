@@ -252,14 +252,17 @@ def test_status_stale_contra_carril_sellado(tmp_path: Path) -> None:
         assert data["networks_cache_stale"] is False
 
     # Cambiar el carril sellado: stale solo al mirar ESE carril (#357); al mirar
-    # otro carril el aviso no aplica y no se menciona la red de openalex.
+    # otro carril no hay aviso de staleness, solo el de que networks/ es de otro
+    # carril (simulaciones 0.18, S-14).
     _put(ws, OA, _lane_rows("openalex", ["d"]))
     result = _run(ws, "status", "--json")
     assert _json(result)["data"]["networks_cache_stale"] is True
     assert any("openalex" in w for w in _json(result)["warnings"])
     other = _run(ws, "status", "--json", "--source", "s2")
     assert _json(other)["data"]["networks_cache_stale"] is False
-    assert not any("openalex" in w for w in (_json(other).get("warnings") or []))
+    other_warns = _json(other).get("warnings") or []
+    assert not any("desactualizada" in w for w in other_warns)
+    assert [w for w in other_warns if "networks/ tiene las redes del carril" in w]
 
 
 def test_status_cache_sin_sello_es_del_carril_de_la_investigacion(

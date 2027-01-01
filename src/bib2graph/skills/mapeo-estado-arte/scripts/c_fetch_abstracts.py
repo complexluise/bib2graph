@@ -31,7 +31,15 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _comun import CORPUS_ARROW, b2g, escribir_json, leer_corpus, utf8_stdio
+from _comun import (
+    CORPUS_ARROW,
+    b2g,
+    escribir_json,
+    leer_corpus,
+    leer_csv_requerido,
+    requerir_workspace,
+    utf8_stdio,
+)
 
 
 def _lista(x):
@@ -64,9 +72,17 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("workspace", type=Path)
     args = ap.parse_args()
-    ws = args.workspace
+    ws = requerir_workspace(args.workspace)
     ana = ws / "analisis"
-    muestra = pd.read_csv(ana / "muestra.csv", encoding="utf-8")
+    muestra = leer_csv_requerido(
+        ana / "muestra.csv",
+        "uv run scripts/b_muestreo.py .  (Artefacto B)",
+        ("id", "comunidad", "estrato_muestreo", "centralidad_compuesta"),
+    )
+    if muestra.empty:
+        raise SystemExit(
+            f"ERROR: {ana / 'muestra.csv'} está vacía: rehacé el muestreo."
+        )
 
     corpus = leer_corpus(ws).set_index("id") if (ws / CORPUS_ARROW).is_file() else None
     if corpus is None:

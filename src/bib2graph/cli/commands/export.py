@@ -232,7 +232,10 @@ def _load_lane_table(
         )
         return None
     try:
-        return store.load().to_arrow()
+        from bib2graph.tags import with_tags_column
+
+        # ADR 0077 (S-13): ``tags`` como metadato por nodo (``--fields tags``).
+        return with_tags_column(store.load().to_arrow(), store.backend.load_tags())
     finally:
         store.close()
 
@@ -345,6 +348,8 @@ def _export_corpus(
         # DuckDBBackend vivo (lazy); to_arrow() debe correr con la conexión
         # todavía abierta.
         table = corpus.to_arrow()
+        # ADR 0077 (S-13): las etiquetas de curación viajan en el Arrow.
+        tags_by_id = store.backend.load_tags() if format == "arrow" else {}
         if format == "arrow":
             # to_arrow() ya puebla equation_hash en la metadata cuando aplica
             # (ADR 0050 D3), pero descarta el warning ahí a propósito (no es
@@ -487,6 +492,9 @@ def _export_corpus(
                 "este Arrow sin error y armaría un grafo vacío o incorrecto. "
                 "Coordiná con el consumidor antes de usarlo."
             )
+        from bib2graph.tags import with_tags_column
+
+        table = with_tags_column(table, tags_by_id)
         dest = out_path / corpus_export_filename(lane, "arrow")
         ArrowExporter().export(table, dest)
     elif format == "bibtex":
@@ -536,6 +544,41 @@ def _check_network_lane(
             f"neighbor_id. Corré 'b2g build --source {lane.value}' (o exportá con "
             f"--source {sealed.value}, o con --no-network)."
         )
+
+
+def _network_export_stale_warning(
+    networks_dir: Path, lane: Provider | str
+) -> str | None:
+    """Aviso si las redes de ``networks/`` no corresponden al corpus vivo.
+
+    Misma regla que ``status`` y que ``export --format arrow``
+    (``networks_cache_staleness``): se compara contra el carril y el scope con
+    que se selló el build.  Sin workspace resoluble o sin cache sellada, no
+    hay aviso (no hay contra qué comparar).
+    """
+    from bib2graph.service.errors import DataError as ServiceDataError
+    from bib2graph.service.errors import StoreError as ServiceStoreError
+    from bib2graph.service.reads import networks_cache_staleness
+    from bib2graph.workspace import Workspace
+
+    try:
+        ws = Workspace.open(networks_dir.parent, source="flag")
+    except Exception:
+        return None
+    try:
+        stale, sealed = networks_cache_staleness(ws, lane)
+    except (ServiceDataError, ServiceStoreError):
+        # Cache ilegible o store inabrible: el export de red no depende de él
+        # (``_load_lane_table`` ya avisa si faltan metadatos del corpus).
+        return None
+    if not stale or sealed is None:
+        return None
+    return (
+        f"las redes de networks/ (carril '{sealed.value}') están desactualizadas: "
+        "el corpus cambió desde el último build, así que el export sale con "
+        "nodos y métricas viejos. Corré "
+        f"'b2g build --source {sealed.value}' y volvé a exportar."
+    )
 
 
 def _any_cited_by(table: Any) -> bool:
@@ -675,6 +718,11 @@ def run_export(
                 f"pedido ('{Provider(provider).value}'); se exportan tal cual. Para "
                 f"el otro carril: 'b2g build --source {Provider(provider).value}'."
             )
+        # Misma regla que arrow (#456 C-2): si el corpus del carril de la red
+        # cambió desde el último build, las redes que se exportan son viejas.
+        stale_warning = _network_export_stale_warning(nets, sealed or provider)
+        if stale_warning is not None:
+            warnings.append(stale_warning)
         # ADR 0065: los metadatos por nodo salen del carril de la RED (el
         # sellado), no del pedido: si difieren, los ids no cruzarían.
         data = _export_networks(
@@ -794,7 +842,7 @@ def run_export(
         "primero; en GraphML se conserva label). Válidos: label, title, year, "
         "authors, keywords, abstract, n_references, work_type, cited_by_count, "
         "cited_by_in_corpus, venue, doi, "
-        "url, is_seed, curation_status, community, degree_centrality, "
+        "url, is_seed, curation_status, tags, community, degree_centrality, "
         "intra_community_pagerank. Sin --fields salen todos menos abstract."
     ),
 )

@@ -13,7 +13,7 @@ Operaciones de curación paper-a-paper (G3 original):
 Selector declarativo (#308 — curación masiva sin enumerar ids):
   - ``select_ids_by_predicate`` — resuelve un subconjunto del corpus por
     ``query`` (mismo criterio que ``read list --query``, título substring
-    case-insensitive) y/o metadata (``year_gte/lte``, ``language``,
+    insensible a mayúsculas y acentos) y/o metadata (``year_gte/lte``, ``language``,
     ``type_in``, ``min_citations`` — misma semántica que ``curate filter``,
     reusando ``filters.prisma.FilterCriterion``/``passes_all``).
     ``accept_papers``/``reject_papers`` aceptan estos mismos parámetros: el
@@ -45,7 +45,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from bib2graph._text import read_text_lenient
+from bib2graph._text import read_text_lenient, text_contains
 from bib2graph.constants import DEFAULT_PROVIDER, Col, CurationStatus, Provider
 from bib2graph.service._identity import resolve_idents
 from bib2graph.service.errors import DataError, StoreError
@@ -243,6 +243,36 @@ def _row_to_csv_dict(
     }
 
 
+#: Separadores que acepta ``curate apply`` (S-7): ``,`` (dump), ``;`` (Excel
+#: con configuración regional es-ES/pt-BR) y tabulador.
+_CSV_DELIMITERS: tuple[str, ...] = (",", ";", "\t")
+
+#: Marca de orden de bytes (BOM) que Excel antepone al guardar en UTF-8.
+_BOM = "﻿"
+
+
+def _sniff_delimiter(text: str) -> str:
+    """Separador del CSV según su encabezado: el más frecuente de coma, ``;`` o tab.
+
+    Mira solo la primera línea (el encabezado del dump no lleva comillas ni
+    separadores dentro de los nombres).  Sin ninguno, ``,``.
+    """
+    header = text.lstrip(_BOM).split("\n", 1)[0]
+    counts = {d: header.count(d) for d in _CSV_DELIMITERS}
+    best = max(_CSV_DELIMITERS, key=lambda d: counts[d])
+    return best if counts[best] else ","
+
+
+def _csv_dict_reader(f: Any, text: str) -> csv.DictReader[str]:
+    """``DictReader`` con el separador detectado y sin BOM en los nombres."""
+    reader = csv.DictReader(f, delimiter=_sniff_delimiter(text))
+    if reader.fieldnames:
+        reader.fieldnames = [
+            (name or "").lstrip(_BOM).strip() for name in reader.fieldnames
+        ]
+    return reader
+
+
 def _read_user_columns(
     csv_path: Path,
 ) -> tuple[list[str], dict[str, dict[str, str]]]:
@@ -256,8 +286,9 @@ def _read_user_columns(
     if not csv_path.exists():
         return [], {}
     try:
-        with open(csv_path, newline="", encoding="utf-8-sig") as f:
-            reader = csv.DictReader(f)
+        text, _warning = read_text_lenient(csv_path)
+        with io.StringIO(text, newline="") as f:
+            reader = _csv_dict_reader(f, text)
             fields = list(reader.fieldnames or [])
             if "id" not in fields:
                 return [], {}
@@ -354,7 +385,7 @@ def run_curate_dump(
         raise DataError(
             f"No hay {scope_label} para exportar. "
             "Usá --scope all para exportar todo el corpus, o ejecutá "
-            "``b2g chain`` para agregar candidatos."
+            "'b2g chain' para agregar candidatos."
         )
 
     out_path = Path(out_path)
@@ -365,7 +396,9 @@ def run_curate_dump(
     extras, user_values = _read_user_columns(out_path)
     columns = [*CSV_COLUMNS, *extras]
 
-    with open(out_path, "w", newline="", encoding="utf-8") as f:
+    # S-7: con BOM UTF-8 para que Excel lo abra con los acentos bien (``apply``
+    # y cualquier lector ``utf-8-sig`` lo ignoran).
+    with open(out_path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=columns)
         writer.writeheader()
         for row in rows:
@@ -433,23 +466,30 @@ def run_curate_from_csv(
     if not csv_path.exists():
         raise DataError(
             f"El archivo CSV '{csv_path}' no existe. "
-            "Generalo primero con ``b2g curate dump``."
+            "Generalo primero con 'b2g curate dump'."
         )
 
     rows: list[dict[str, str]] = []
     # G3-18: un CSV guardado por Excel en Windows llega en cp1252.
     csv_text, encoding_warning = read_text_lenient(csv_path)
     with io.StringIO(csv_text, newline="") as f:
-        reader = csv.DictReader(f)
-        fieldnames = set(reader.fieldnames or [])
+        # S-7: Excel con configuración regional es-ES guarda con ``;``.
+        reader = _csv_dict_reader(f, csv_text)
+        header = list(reader.fieldnames or [])
+        fieldnames = set(header)
 
         missing = CSV_REQUIRED_COLUMNS - fieldnames
         if missing:
+            shown = ", ".join(repr(c) for c in header[:8]) or "(ninguna)"
+            if len(header) > 8:
+                shown += f", … (+{len(header) - 8})"
             raise DataError(
-                f"El CSV '{csv_path}' no tiene las columnas requeridas: "
-                f"{sorted(missing)}. "
-                "Asegurate de exportar con ``b2g curate dump`` y no borrar "
-                "las columnas obligatorias (id, decision)."
+                f"El CSV '{csv_path}' no tiene las columnas requeridas "
+                f"{sorted(missing)}. Se leyó el encabezado con separador "
+                f"{reader.reader.dialect.delimiter!r} y se encontraron las "
+                f"columnas: {shown}. Separadores aceptados: coma, punto y coma "
+                "o tabulador. Asegurate de exportar con 'b2g curate dump' y "
+                "no borrar ni renombrar las columnas obligatorias (id, decision)."
             )
 
         for i, row in enumerate(reader, start=2):  # línea 1 = header
@@ -707,7 +747,7 @@ def select_ids_by_predicate(
 ) -> list[str]:
     """Resuelve los ids del corpus que matchean un selector declarativo (#308).
 
-    Selector = ``query`` (substring case-insensitive en título, mismo
+    Selector = ``query`` (substring en título, insensible a mayúsculas y acentos, mismo
     criterio que ``service.reads.list_papers``/``read list --query``) Y/O
     criterios de metadata (misma semántica que ``curate filter``, reusando
     ``filters.prisma.FilterCriterion``/``passes_all``). Todos los criterios
@@ -715,7 +755,7 @@ def select_ids_by_predicate(
 
     Args:
         rows: Filas del corpus (``corpus.to_arrow().to_pylist()``).
-        query: Substring a buscar en el título, case-insensitive.
+        query: Substring a buscar en el título (insensible a mayúsculas y acentos).
         year_gte: Año >= este valor.
         year_lte: Año <= este valor.
         language: Códigos de idioma a incluir.
@@ -745,7 +785,7 @@ def select_ids_by_predicate(
     for row in rows:
         if query is not None:
             title_val = str(row.get(Col.TITLE) or "")
-            if query.lower() not in title_val.lower():
+            if not text_contains(title_val, query):
                 continue
         if not passes_all(row, criteria):
             continue

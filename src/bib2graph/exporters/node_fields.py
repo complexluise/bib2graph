@@ -13,6 +13,8 @@ exportar**, desde la tabla del corpus:
     exportar (ADR 0072), así un ``hydrate`` posterior al build se ve sin
     reconstruir la red y un GraphML de una versión anterior (donde
     ``cited_by_count`` era ``len(cited_by_id)``) no filtra la semántica vieja.
+  - ``tags``: etiquetas de curación del paper (``"nucleo | contraste"``,
+    ADR 0077), si la tabla trae la columna ``tags``.
   - ``abstract``: **opt-in** (``--fields``): pesado, fuera del default.
   - ``intra_community_pagerank``: PageRank dentro del subgrafo de la
     comunidad del nodo (la misma métrica del Arrow, ADR 0052 D3).
@@ -33,6 +35,7 @@ import networkx as nx
 import pyarrow as pa
 
 from bib2graph.constants import Col
+from bib2graph.tags import TAGS_COLUMN, format_tags_cell
 
 if TYPE_CHECKING:
     _Graph = nx.Graph[Any, Any, Any]
@@ -57,6 +60,7 @@ NODE_FIELDS: tuple[str, ...] = (
     "url",
     "is_seed",
     "curation_status",
+    "tags",
     "community",
     "degree_centrality",
     "intra_community_pagerank",
@@ -102,7 +106,7 @@ def _clean(text: str) -> str:
 def enrich_paper_nodes(
     g: _Graph, table: pa.Table, *, include_abstract: bool = False
 ) -> int:
-    """Agrega ``title``, ``n_references``, los campos de ADR 0072 y (opt-in) ``abstract``.
+    """Agrega ``title``, ``n_references``, ADR 0072, ``tags`` y (opt-in) ``abstract``.
 
     Cruza por ``Col.ID`` (el id de nodo de las redes de paper). Los nodos sin
     fila en la tabla quedan como estaban. Valores vacíos = atributo ausente
@@ -126,6 +130,16 @@ def enrich_paper_nodes(
         table.column(Col.ABSTRACT).to_pylist()
         if include_abstract
         else [None] * len(ids)
+    )
+    tags = (
+        table.column(TAGS_COLUMN).to_pylist()
+        if TAGS_COLUMN in table.schema.names
+        else None
+    )
+    tags_of = (
+        {str(pid): t for pid, t in zip(ids, tags, strict=True)}
+        if tags is not None
+        else {}
     )
     index = {
         str(pid): (title, ref, abstract, wtype, count, cit)
@@ -155,6 +169,13 @@ def enrich_paper_nodes(
                 attrs.pop(attr, None)
             else:
                 attrs[attr] = value
+        if tags is not None:
+            # ADR 0077: la tabla manda; sin etiquetas = atributo ausente.
+            paper_tags = tags_of.get(str(node)) or []
+            if paper_tags:
+                attrs[TAGS_COLUMN] = _clean(format_tags_cell(paper_tags))
+            else:
+                attrs.pop(TAGS_COLUMN, None)
         if include_abstract and abstract:
             attrs["abstract"] = _clean(str(abstract))
     return matched

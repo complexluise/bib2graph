@@ -91,7 +91,7 @@ def read_grp(ctx: click.Context) -> None:
 @click.option(
     "--query",
     default=None,
-    help="Texto a buscar en el título (substring, case-insensitive).",
+    help="Texto a buscar en el título (substring, sin distinguir mayúsculas ni acentos).",
 )
 @click.option(
     "--status",
@@ -237,6 +237,13 @@ def list_cmd(
 
 # read stats
 
+#: Cómo se nombra en modo humano el grupo ``key = null`` de cada dimensión.
+_STATS_MISSING_KEY: dict[str, str] = {
+    "label": "(sin etiqueta de ecuación)",
+    "language": "(sin idioma)",
+    "type": "(sin tipo: b2g hydrate --missing type)",
+}
+
 
 @read_grp.command("stats")
 @click.option(
@@ -260,8 +267,8 @@ def list_cmd(
     ),
     show_default=True,
     help=(
-        "Dimensión de agrupación. 'language' agrupa por idioma (key null = sin "
-        "idioma). 'provider' cuenta todos los carriles del store e ignora --source. "
+        "Dimensión de agrupación. 'language' agrupa por idioma, de más a menos "
+        "papers (key null = sin idioma). 'provider' cuenta todos los carriles del store e ignora --source. "
         "'venue' (revista/fuente), 'author', 'institution' y 'keyword' se ordenan "
         "por conteo desc; las tres últimas son multivaluadas (un paper cuenta una "
         "vez por cada autor/institución/keyword). 'label' agrupa por la etiqueta "
@@ -313,13 +320,16 @@ def stats_cmd(
     else:
         emit_human(f"Total papers: {data['total']}")
         emit_human(f"Agrupado por: {data['group_by']}")
+        # S-15: el grupo ``key = null`` se nombra, no se imprime "None".
+        missing = _STATS_MISSING_KEY.get(data["group_by"], "(sin dato)")
         for group in data["groups"]:
             label = group.get("label")
-            key = (
-                f"{label} ({group['key']})"
-                if label and label != group["key"]
-                else group["key"]
-            )
+            if group["key"] is None:
+                key = missing
+            elif label and label != group["key"]:
+                key = f"{label} ({group['key']})"
+            else:
+                key = group["key"]
             emit_human(f"  {key}: {group['count']}")
         if len(data["groups"]) < data["n_groups"]:
             emit_human(
