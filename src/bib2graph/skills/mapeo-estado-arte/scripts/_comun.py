@@ -138,8 +138,25 @@ def cargar_metodo(
             "skill. Copiá assets/metodo.yaml a <investigación>/config/ y ajustalo."
         )
         print(f"AVISO: {aviso}", file=sys.stderr)
+        if not ruta.is_file():
+            # scripts copiados a <investigación>/scripts/: el asset de la skill no está
+            # al lado; se usan los defaults internos (= assets/metodo.yaml).
+            raw = json.dumps(DEFAULTS, sort_keys=True).encode("utf-8")
+            return copy.deepcopy(DEFAULTS), {
+                "ruta": "(defaults internos de _comun.py)",
+                "sha256": hashlib.sha256(raw).hexdigest()[:16],
+                "aviso": aviso,
+            }
+    if not ruta.is_file():
+        raise SystemExit(f"ERROR: no existe el metodo.yaml indicado: {ruta}")
     raw = ruta.read_bytes()
-    cfg = _merge(DEFAULTS, yaml.safe_load(raw.decode("utf-8")) or {})
+    try:
+        leido = yaml.safe_load(raw.decode("utf-8")) or {}
+    except yaml.YAMLError as e:
+        raise SystemExit(f"ERROR: {ruta} no es YAML válido: {e}") from None
+    if not isinstance(leido, dict):
+        raise SystemExit(f"ERROR: {ruta} debe ser un mapeo YAML (clave: valor).")
+    cfg = _merge(DEFAULTS, leido)
     proc = {
         "ruta": str(ruta),
         "sha256": hashlib.sha256(raw).hexdigest()[:16],
@@ -184,14 +201,25 @@ def leer_nodos(ws: Path, tipo: str) -> tuple[Any, Any]:
     import pandas as pd
 
     base = ws / "exports" / tipo
-    if not (base / "nodos.csv").is_file():
-        raise SystemExit(
-            f"ERROR: falta {base / 'nodos.csv'}. Desde la investigación corré:\n"
-            "  b2g build --scope active\n"
-            f"  b2g export --format csv --fields {CAMPOS_NODOS}"
-        )
+    for f in ("nodos.csv", "aristas.csv"):
+        if not (base / f).is_file():
+            raise SystemExit(
+                f"ERROR: falta {base / f}. Desde la investigación corré:\n"
+                "  b2g build --scope active\n"
+                f"  b2g export --format csv --fields {CAMPOS_NODOS}"
+            )
     nodos = pd.read_csv(base / "nodos.csv", encoding="utf-8-sig")
     aristas = pd.read_csv(base / "aristas.csv", encoding="utf-8-sig")
+    for df, f, cols in (
+        (nodos, "nodos.csv", ("id",)),
+        (aristas, "aristas.csv", ("source", "target", "weight")),
+    ):
+        faltan = [c for c in cols if c not in df.columns]
+        if faltan:
+            raise SystemExit(
+                f"ERROR: {base / f} no trae las columnas {faltan}. Reexportá con:\n"
+                f"  b2g export --format csv --fields {CAMPOS_NODOS}"
+            )
     return nodos, aristas
 
 
@@ -245,6 +273,238 @@ def leer_status(ws: Path) -> dict[str, Any]:
         except json.JSONDecodeError:
             return {}
     return {}
+
+
+def requerir(p: Path, como: str) -> Path:
+    """`p` si existe; si no, sale con un mensaje claro (sin traceback) y cómo producirlo."""
+    if not p.is_file():
+        raise SystemExit(f"ERROR: falta {p}.\nSe produce con:\n  {como}")
+    return p
+
+
+def requerir_workspace(ws: Path) -> Path:
+    """La carpeta de la investigación existe (si no, mensaje claro en vez de traceback)."""
+    if not ws.is_dir():
+        raise SystemExit(
+            f"ERROR: {ws} no es una carpeta. Corré el script parado en la investigación "
+            "(`cd <investigación>`) y pasale `.` como argumento."
+        )
+    return ws
+
+
+def leer_json_requerido(p: Path, como: str) -> Any:
+    """JSON de un artefacto previo: mensaje claro si falta o está mal formado."""
+    requerir(p, como)
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise SystemExit(
+            f"ERROR: {p} no es JSON válido (línea {e.lineno}, columna {e.colno}): {e.msg}"
+        ) from None
+
+
+def leer_jsonl_requerido(p: Path, como: str) -> list[Any]:
+    """JSON Lines de un artefacto previo (p. ej. fichas.jsonl), con mensaje claro."""
+    requerir(p, como)
+    out = []
+    for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError as e:
+            raise SystemExit(
+                f"ERROR: {p}, línea {n}: JSON inválido ({e.msg})"
+            ) from None
+    return out
+
+
+def leer_csv_requerido(p: Path, como: str, columnas: tuple[str, ...] = ()) -> Any:
+    """CSV de un artefacto previo como DataFrame; verifica columnas mínimas."""
+    import pandas as pd
+
+    requerir(p, como)
+    df = pd.read_csv(p, encoding="utf-8-sig")
+    faltan = [c for c in columnas if c not in df.columns]
+    if faltan:
+        raise SystemExit(
+            f"ERROR: {p} no trae las columnas {faltan}. Regeneralo con:\n  {como}"
+        )
+    return df
+
+
+# ---------------------------------------------------------------- pidt.json
+#: Esquema de analisis/pidt.json (documentado en reference/pipeline.md §Artefacto D y
+#: en assets/pidt.ejemplo.json). Lo usan d_pidt.py (valida + renderiza) y e_reporte.py.
+PIDT_ESQUEMA = (
+    "reference/pipeline.md (sección «Esquema de pidt.json») y assets/pidt.ejemplo.json"
+)
+
+
+def _lista_str(x: Any) -> list[str]:
+    if x is None:
+        return []
+    if isinstance(x, (str, int)):
+        return [str(x)]
+    return [str(v) for v in x]
+
+
+def normalizar_pidt(p: Any) -> tuple[dict[str, Any], list[str]]:
+    """Valida la FORMA de pidt.json y la normaliza; devuelve (pidt, errores).
+
+    Tolerancias (formas que un LLM escribe a menudo y no son ambiguas):
+      - `unicidad` como lista `[{corriente, aporte, papers}]` → dict `{k: {aporte, papers}}`;
+      - `idea` como sinónimo de `tema` (redundancia/sinergia) y de `aporte` (unicidad);
+      - corrientes/papers como escalar → lista; claves de corriente siempre str.
+    Todo lo demás que falte se reporta como error legible (nunca KeyError).
+    """
+    errores: list[str] = []
+    if not isinstance(p, dict):
+        return {}, ["la raíz de pidt.json debe ser un objeto JSON {…}"]
+    out = dict(p)
+
+    cor = p.get("corrientes")
+    if not isinstance(cor, dict) or not cor:
+        errores.append(
+            'falta `corrientes` (objeto {"0": "nombre de la corriente", …}, una '
+            "entrada por comunidad de clusters.csv)"
+        )
+        cor = {}
+    out["corrientes"] = {str(k): str(v) for k, v in cor.items()}
+    cortas = p.get("corrientes_cortas") or {}
+    out["corrientes_cortas"] = (
+        {str(k): str(v) for k, v in cortas.items()} if isinstance(cortas, dict) else {}
+    )
+
+    def items(clave: str) -> list[dict[str, Any]]:
+        v = p.get(clave) or []
+        if not isinstance(v, list) or not all(isinstance(x, dict) for x in v):
+            errores.append(f"`{clave}` debe ser una lista de objetos")
+            return []
+        return v
+
+    red = []
+    for i, r in enumerate(items("redundancia"), 1):
+        tema = r.get("tema") or r.get("idea")
+        if not tema:
+            errores.append(f"redundancia[{i}]: falta `tema`")
+        red.append(
+            {
+                **r,
+                "tema": str(tema or ""),
+                "descripcion": str(r.get("descripcion") or ""),
+                "corrientes": _lista_str(r.get("corrientes")),
+                "papers": _lista_str(r.get("papers")),
+            }
+        )
+    out["redundancia"] = red
+
+    sin = []
+    for r in items("sinergia"):
+        sin.append(
+            {
+                **r,
+                "tema": str(r.get("tema") or r.get("idea") or ""),
+                "descripcion": str(r.get("descripcion") or ""),
+                "corrientes": _lista_str(r.get("corrientes")),
+                "papers": _lista_str(r.get("papers")),
+            }
+        )
+    out["sinergia"] = sin
+
+    uni_raw = p.get("unicidad") or {}
+    uni: dict[str, dict[str, Any]] = {}
+    if isinstance(uni_raw, list):
+        for i, u in enumerate(uni_raw, 1):
+            if not isinstance(u, dict) or u.get("corriente") is None:
+                errores.append(
+                    f"unicidad[{i}]: en forma de lista cada elemento necesita `corriente` "
+                    '(o usá la forma objeto {"<k>": {"aporte": …, "papers": […]}})'
+                )
+                continue
+            uni[str(u["corriente"])] = u
+    elif isinstance(uni_raw, dict):
+        for k, u in uni_raw.items():
+            uni[str(k)] = u if isinstance(u, dict) else {"aporte": u}
+    else:
+        errores.append('`unicidad` debe ser un objeto {"<k>": {aporte, papers}}')
+    out["unicidad"] = {}
+    for k, u in uni.items():
+        aporte = u.get("aporte") or u.get("idea") or u.get("descripcion")
+        if not aporte:
+            errores.append(f"unicidad[{k}]: falta `aporte`")
+        out["unicidad"][k] = {
+            **u,
+            "aporte": str(aporte or ""),
+            "papers": _lista_str(u.get("papers")),
+        }
+
+    ten = []
+    for i, t in enumerate(items("tensiones"), 1):
+        if not t.get("tension"):
+            errores.append(f"tensiones[{i}]: falta `tension` (el debate en una frase)")
+        polos = {}
+        for polo in ("polo_a", "polo_b"):
+            x = t.get(polo)
+            if not isinstance(x, dict):
+                errores.append(
+                    f"tensiones[{i}]: falta `{polo}` {{tesis, corrientes, papers}}"
+                )
+                x = {}
+            if x and not x.get("tesis"):
+                errores.append(f"tensiones[{i}].{polo}: falta `tesis`")
+            polos[polo] = {
+                **x,
+                "tesis": str(x.get("tesis") or ""),
+                "corrientes": _lista_str(x.get("corrientes")),
+                "papers": _lista_str(x.get("papers")),
+            }
+        ten.append({**t, "tension": str(t.get("tension") or ""), **polos})
+    out["tensiones"] = ten
+
+    vac = p.get("vacios") or []
+    out["vacios"] = [str(v) for v in vac] if isinstance(vac, list) else [str(vac)]
+    out["narrativa"] = str(p.get("narrativa") or "")
+    return out, errores
+
+
+def pidt_ids_citados(p: dict[str, Any]) -> set[str]:
+    """paper_id citados en un pidt normalizado."""
+    ids: set[str] = set()
+    for r in p["redundancia"] + p["sinergia"]:
+        ids |= set(r["papers"])
+    for u in p["unicidad"].values():
+        ids |= set(u["papers"])
+    for t in p["tensiones"]:
+        ids |= set(t["polo_a"]["papers"]) | set(t["polo_b"]["papers"])
+    return ids
+
+
+def pidt_corrientes_citadas(p: dict[str, Any]) -> set[str]:
+    """Corrientes (claves) citadas en un pidt normalizado."""
+    cs: set[str] = set(p["unicidad"])
+    for r in p["redundancia"] + p["sinergia"]:
+        cs |= set(r["corrientes"])
+    for t in p["tensiones"]:
+        cs |= set(t["polo_a"]["corrientes"]) | set(t["polo_b"]["corrientes"])
+    return cs
+
+
+def cargar_pidt(ana: Path) -> dict[str, Any]:
+    """Lee y normaliza analisis/pidt.json; sale con TODOS los errores de forma juntos."""
+    crudo = leer_json_requerido(
+        ana / "pidt.json",
+        "AUTORÁ analisis/pidt.json (el LLM/investigador, tras leer las fichas); "
+        f"esquema en {PIDT_ESQUEMA}",
+    )
+    pidt, errores = normalizar_pidt(crudo)
+    if errores:
+        raise SystemExit(
+            "ERROR: pidt.json no respeta el esquema:\n  - "
+            + "\n  - ".join(errores)
+            + f"\nEsquema: {PIDT_ESQUEMA}"
+        )
+    return pidt
 
 
 def escribir_json(path: Path, obj: Any) -> None:

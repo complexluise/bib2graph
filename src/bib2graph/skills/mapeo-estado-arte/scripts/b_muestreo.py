@@ -38,7 +38,6 @@ Flags --n-total/--piso/--seed pisan metodo.yaml (y quedan registrados en muestra
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -52,7 +51,11 @@ from _comun import (
     cargar_metodo,
     escribir_json,
     leer_corpus,
+    leer_csv_requerido,
     leer_etiqueta,
+    leer_json_requerido,
+    requerir,
+    requerir_workspace,
     utf8_stdio,
 )
 
@@ -120,7 +123,11 @@ def estrato_dirigido(ws, cfg_dir, corpus, clusters, ya):
             if pid in ids_corpus:
                 elegidos.setdefault(pid, f"lista etiqueta '{cfg_dir['etiqueta']}'")
     if cfg_dir.get("ids_csv"):
-        p = ws / cfg_dir["ids_csv"]
+        p = requerir(
+            ws / cfg_dir["ids_csv"],
+            "un CSV con columna `id` o `doi` (+ opcional `motivo`); ruta en "
+            "metodo.yaml → muestreo.dirigido.ids_csv",
+        )
         tabla = pd.read_csv(p, encoding="utf-8-sig")
         for _, r in tabla.iterrows():
             pid = r.get("id") if "id" in tabla.columns else None
@@ -180,7 +187,7 @@ def main():
         help="muestrear aunque la partición no pase el gate (queda registrado)",
     )
     args = ap.parse_args()
-    ws = args.workspace
+    ws = requerir_workspace(args.workspace)
     cfg, proc = cargar_metodo(ws, args.metodo)
     m = cfg["muestreo"]
     n_total = args.n_total or m["n_total"]
@@ -189,7 +196,8 @@ def main():
     rng = np.random.default_rng(seed)
     ana = ws / "analisis"
 
-    evid = json.loads((ana / "clustering_evidencia.json").read_text(encoding="utf-8"))
+    a_cmd = "uv run scripts/a_clustering.py .  (Artefacto A)"
+    evid = leer_json_requerido(ana / "clustering_evidencia.json", a_cmd)
     ver = evid.get("veredicto", {"valida": True, "fallas": []})
     if not ver.get("valida", False):
         if not args.aceptar_particion_debil:
@@ -205,7 +213,17 @@ def main():
             f"{args.aceptar_particion_debil}"
         )
 
-    df = pd.read_csv(ana / "clusters.csv", encoding="utf-8")
+    df = leer_csv_requerido(
+        ana / "clusters.csv",
+        a_cmd,
+        ("id", "comunidad", "centralidad_compuesta", "label", "year", "doi"),
+    )
+    if df.empty or not (df.comunidad != -1).any():
+        raise SystemExit(
+            f"ERROR: {ana / 'clusters.csv'} no tiene papers asignados a una comunidad "
+            "(todos -1): no hay nada que muestrear. Revisá el gate de a_clustering.py."
+        )
+    clusters_todos = df.copy()
     if "curation_status" in df.columns:
         df = df[df.curation_status.astype(str) != "rejected"]
     df = df[df.comunidad != -1].copy()
@@ -256,7 +274,7 @@ def main():
             ws,
             m["dirigido"],
             corpus,
-            pd.read_csv(ana / "clusters.csv", encoding="utf-8"),
+            clusters_todos,
             {f["id"] for f in filas},
         )
         filas += dirigidos
