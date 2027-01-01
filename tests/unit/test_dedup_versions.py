@@ -2,7 +2,7 @@
 
 ``group_work_versions`` es la función pura del núcleo: recibe registros
 (dicts con las columnas del corpus) y devuelve grupos de versiones del mismo
-trabajo con su canónico.  Casos reales del uso (b2g-qa G4-6 / G2-8):
+trabajo con su canónico.  Casos reales del uso (inventario local, G4-6 / G2-8):
 
 - preprint SSRN/NBER vs artículo publicado (año ±1, título casi igual);
 - arXiv v1/v2 (dos preprints del mismo trabajo);

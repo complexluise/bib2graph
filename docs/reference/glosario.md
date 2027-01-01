@@ -208,7 +208,7 @@ Campo en la salida `--json` de `b2g build`, `b2g snapshot create`, `b2g read top
 
 Especificación YAML declarativa de cómo construir redes. Define qué red (acoplamiento, co-citación, etc.), qué clustering usar, y qué resolución.
 
-**En bib2graph:** 
+**En bib2graph:**
 ```yaml
 networks:
   - kind: bibliographic_coupling

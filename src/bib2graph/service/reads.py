@@ -500,7 +500,6 @@ def get_network(
         DataError: Si ``kind`` es inválido o no hay red para la ronda viva.
         StoreError: Si el store no existe o está bloqueado.
     """
-    from bib2graph.networks.analyzer import network_metrics
     from bib2graph.networks.facade import Networks
     from bib2graph.networks.spec import NetworkSpec
 
@@ -544,7 +543,8 @@ def get_network(
         for u, v, data in graph.edges(data=True)
     ]
 
-    base_metrics = network_metrics(graph)
+    # #455: las métricas ya vienen del build (antes se recalculaban aquí).
+    base_metrics = artifact.metrics
 
     n_communities: int = 0
     if artifact.communities:
@@ -556,8 +556,11 @@ def get_network(
         "density": base_metrics.get("density", 0.0),
         "num_components": base_metrics.get("num_components", 0),
         "avg_clustering": base_metrics.get("avg_clustering", 0.0),
+        "avg_clustering_method": base_metrics.get("avg_clustering_method", "exact"),
         "n_communities": n_communities,
     }
+    if "avg_clustering_trials" in base_metrics:
+        metrics["avg_clustering_trials"] = base_metrics["avg_clustering_trials"]
 
     return {
         "nodes": nodes,
@@ -1000,7 +1003,11 @@ def corpus_stats(
 
 
 def _community_artifact(
-    ws: Workspace, kind: str, provider: Provider | str | None, scope: str
+    ws: Workspace,
+    kind: str,
+    provider: Provider | str | None,
+    scope: str,
+    recomputed: Any = None,
 ) -> tuple[Any, str]:
     """Artefacto con partición para ``read top --by-community`` (ADR 0065).
 
@@ -1008,9 +1015,9 @@ def _community_artifact(
     exports) si la cache es del carril consultado, no está stale y se selló
     con el mismo scope; si no, recomputa (Louvain seeded, mismo camino que
     ``get_network``).  Devuelve ``(artifact, "build"|"recomputed")``.
+    ``recomputed``: artefacto de la ronda viva ya construido por el llamador
+    (``read top`` lo reusa en vez de proyectar dos veces, #455).
     """
-    from bib2graph.networks.facade import Networks
-    from bib2graph.networks.spec import NetworkSpec
     from bib2graph.service.export_network import load_artifact_from_disk
 
     stale, sealed = networks_cache_staleness(ws, provider)
@@ -1021,15 +1028,81 @@ def _community_artifact(
         and not stale
         and ws.read_networks_scope() == scope
     ):
+        if recomputed is not None and _matches_build(ws, kind, recomputed):
+            # #455: la red viva es la del build (mismo corpus sellado, misma
+            # spec, mismos conteos y mismas comunidades): se evita releer el
+            # GraphML (~150 s para 3 M aristas con nx.read_graphml).
+            return recomputed, "build"
         cached = load_artifact_from_disk(ws, kind)
         if cached is not None and cached.communities:
             return cached, "build"
 
+    if recomputed is None:
+        recomputed = _live_artifact(ws, kind, provider, scope)
+    return recomputed, "recomputed"
+
+
+def _matches_build(ws: Workspace, kind: str, artifact: Any) -> bool:
+    """¿El artefacto recomputado es el que selló el último build? (#455).
+
+    Se llama solo con la cache al día (mismo carril, scope y ``corpus_hash``).
+    Compara lo que el build dejó en disco sin leer el GraphML:
+    ``metrics.json`` (nodos, aristas, ``clustering``, ``resolution``,
+    ``scope``) y ``clusters.csv`` (tamaño de cada comunidad).  Mismo corpus +
+    misma spec → mismo grafo y misma partición (Louvain sembrado por el
+    ``corpus_hash``, ADR 0017); los conteos cubren un ``--min-weight`` o un
+    ``keyword_filter`` distinto del build.  Sin ``clusters.csv`` (redes que
+    no son de paper) devuelve ``False`` y se usa el GraphML.
+    """
+    import csv
+    from collections import Counter
+
+    kind_dir = ws.networks_dir / kind
+    try:
+        raw = json.loads((kind_dir / "metrics.json").read_text(encoding="utf-8"))
+        with open(kind_dir / "clusters.csv", newline="", encoding="utf-8") as fh:
+            sizes = {int(r["cluster"]): int(r["size"]) for r in csv.DictReader(fh)}
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    spec = artifact.spec
+    graph = artifact.graph
+    if not artifact.communities or not isinstance(raw, dict):
+        return False
+    live_sizes = Counter(int(c) for c in artifact.communities.values())
+    return bool(
+        raw.get("nodes") == graph.number_of_nodes()
+        and raw.get("edges") == graph.number_of_edges()
+        and raw.get("clustering") == spec.clustering
+        and raw.get("resolution") == spec.resolution
+        and raw.get("scope") == spec.scope
+        and sizes == dict(live_sizes)
+    )
+
+
+def _live_artifact(
+    ws: Workspace,
+    kind: str,
+    provider: Provider | str | None,
+    scope: str,
+    *,
+    clustering: bool = True,
+) -> Any:
+    """Recomputa la red ``kind`` de la ronda viva sin métricas (#455).
+
+    Mismo camino que ``get_network`` (``Networks.build``, Louvain seeded) pero
+    sin ``network_metrics``, que ``read top`` no muestra.  ``clustering=False``
+    omite Louvain cuando solo se leen las aristas (bloque ``cocitation``).
+    """
+    from bib2graph.networks.facade import Networks
+    from bib2graph.networks.spec import NetworkSpec
+
+    nk = NetworkKind(kind)
+    spec = NetworkSpec(kind=nk) if clustering else NetworkSpec(kind=nk, clustering=None)
     store = _open_lane(ws, provider)
     try:
         corpus = store.load().scoped(scope)
         try:
-            artifact = Networks.build(corpus, NetworkSpec(kind=NetworkKind(kind)))
+            return Networks.build(corpus, spec, metrics=False)
         except Exception as exc:
             raise DataError(
                 f"No se pudo construir la red '{kind}': {exc}. "
@@ -1037,7 +1110,6 @@ def _community_artifact(
             ) from exc
     finally:
         store.close()
-    return artifact, "recomputed"
 
 
 def _top_by_community(
@@ -1047,6 +1119,7 @@ def _top_by_community(
     scope: str,
     k: int,
     id_to_title: dict[str, str | None],
+    recomputed: Any = None,
 ) -> dict[str, Any]:
     """Bloque ``by_community`` de ``read top`` (ADR 0065, #436).
 
@@ -1057,7 +1130,7 @@ def _top_by_community(
     """
     from bib2graph.networks.intra_community_pagerank import intra_community_pagerank
 
-    artifact, source = _community_artifact(ws, kind, provider, scope)
+    artifact, source = _community_artifact(ws, kind, provider, scope, recomputed)
     graph = artifact.graph
     communities: dict[Any, int] = {
         node: int(cid)
@@ -1230,53 +1303,59 @@ def get_top(
         if r.get(Col.ID)
     }
 
-    # Bloque "central": top N nodos por degree_centrality en --kind
-    central_net = get_network(ws, kind, provider, scope)
+    # Bloque "central": top N nodos por degree_centrality en --kind.
+    # #455: se lee del artefacto (sin ``get_network``): sin métricas de red
+    # (avg_clustering no terminaba en redes densas) ni listas de 3 M aristas.
+    central_art = _live_artifact(ws, kind, provider, scope)
+    central_graph = central_art.graph
     sorted_nodes = sorted(
-        central_net["nodes"],
-        key=lambda node: node["degree_centrality"],
+        central_graph.nodes(data=True),
+        key=lambda item: item[1].get("degree_centrality", 0.0),
         reverse=True,
     )[:n]
 
     central: list[dict[str, Any]] = []
-    for node in sorted_nodes:
-        node_id = node["id"]
+    for node, attrs in sorted_nodes:
+        node_id = str(node)
         # Redes de paper → id es un Col.ID → resolvible al título del corpus.
         # Otras redes → id es un id de entidad → usar label decorado.
-        title = id_to_title.get(node_id) or node.get("label")
+        title = id_to_title.get(node_id) or attrs.get("label", node_id)
         entry: dict[str, Any] = {
             "id": node_id,
             "title": title,
-            "degree_centrality": node["degree_centrality"],
+            "degree_centrality": attrs.get("degree_centrality", 0.0),
         }
-        if "community" in node:
-            entry["community"] = node["community"]
+        if "community" in attrs:
+            entry["community"] = attrs["community"]
         central.append(entry)
 
-    # Bloque "cocitation": top N pares por peso (SIEMPRE red cocitation)
-    coc_net = (
-        central_net
+    # Bloque "cocitation": top N pares por peso (SIEMPRE red cocitation).
+    # Solo se leen aristas: sin Louvain si no es la red central.
+    coc_graph = (
+        central_graph
         if kind == NetworkKind.COCITATION
-        else get_network(ws, NetworkKind.COCITATION, provider, scope)
+        else _live_artifact(
+            ws, NetworkKind.COCITATION, provider, scope, clustering=False
+        ).graph
     )
 
     sorted_edges = sorted(
-        coc_net["edges"],
-        key=lambda e: e["weight"],
+        coc_graph.edges(data=True),
+        key=lambda e: e[2].get("weight", 1),
         reverse=True,
     )[:n]
 
     cocitation: list[dict[str, Any]] = []
-    for edge in sorted_edges:
-        src_id = str(edge["source"])
-        tgt_id = str(edge["target"])
+    for u, v, data in sorted_edges:
+        src_id = str(u)
+        tgt_id = str(v)
         cocitation.append(
             {
                 "source": src_id,
                 "source_title": id_to_title.get(src_id),
                 "target": tgt_id,
                 "target_title": id_to_title.get(tgt_id),
-                "weight": edge["weight"],
+                "weight": data.get("weight", 1),
             }
         )
 
@@ -1288,11 +1367,13 @@ def get_top(
     }
 
     if by_community:
-        result.update(_top_by_community(ws, kind, provider, scope, k, id_to_title))
+        result.update(
+            _top_by_community(ws, kind, provider, scope, k, id_to_title, central_art)
+        )
 
     # Honest-empty: si co-citación vacía, agregar reason/fix_command.
     # Igual que "build" con red vacía → exit 0, NO DataError.
-    coc_is_empty = not coc_net["edges"]
+    coc_is_empty = coc_graph.number_of_edges() == 0
     if coc_is_empty:
         from bib2graph.constants import Provider
         from bib2graph.networks.facade import predict_build_preview

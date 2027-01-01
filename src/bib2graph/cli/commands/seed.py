@@ -1281,7 +1281,7 @@ def _seed_preview_cmd(
     "institutions",
     multiple=True,
     help=(
-        "ROR (02mhbdp94 o https://ror.org/02mhbdp94) o id I… de OpenAlex → siembra "
+        "ROR (0abcdef12 o https://ror.org/0abcdef12) o id I… de OpenAlex → siembra "
         "las obras con autores de esa institución (repetible; combinable con "
         "--authors, que la intersecta)."
     ),
@@ -1353,7 +1353,7 @@ def seed_cmd(
       b2g seed --from-bib semillas.bib
       b2g seed --from-list semillas.txt --preview
       b2g seed --authors roster.csv --min-year 2010
-      b2g seed --institution 02mhbdp94 --type article
+      b2g seed --institution 0abcdef12 --type article
       b2g seed --equation "ecological debt" --source s2
       b2g seed --equation 'bibjson.title:"pensamiento complejo"' --source doaj
     """

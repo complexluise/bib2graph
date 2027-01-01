@@ -213,7 +213,9 @@ def _inject_scalar_attribute(
     return injected
 
 
-def _build_artifact(corpus: Corpus, spec: NetworkSpec) -> NetworkArtifact:
+def _build_artifact(
+    corpus: Corpus, spec: NetworkSpec, *, metrics: bool = True
+) -> NetworkArtifact:
     """Construye un ``NetworkArtifact`` a partir de un corpus y una spec.
 
     Proyecta, calcula métricas y detecta comunidades (si spec.clustering está
@@ -231,6 +233,9 @@ def _build_artifact(corpus: Corpus, spec: NetworkSpec) -> NetworkArtifact:
     Args:
         corpus: Corpus de origen.
         spec: Especificación de la red.
+        metrics: Si ``False``, no calcula ``network_metrics`` (``artifact.metrics``
+            queda ``{}``).  Lo usan las lecturas que no muestran métricas
+            (``read top``, #455).
 
     Returns:
         ``NetworkArtifact`` con grafo, métricas, comunidades y spec.
@@ -247,7 +252,7 @@ def _build_artifact(corpus: Corpus, spec: NetworkSpec) -> NetworkArtifact:
         scope=spec.scope,
     )
 
-    metrics = network_metrics(g)
+    net_metrics: dict[str, object] = network_metrics(g) if metrics else {}
 
     communities: dict[Any, int] | None = None
     if spec.clustering is not None and g.number_of_nodes() > 0:
@@ -268,7 +273,7 @@ def _build_artifact(corpus: Corpus, spec: NetworkSpec) -> NetworkArtifact:
 
     artifact = NetworkArtifact(
         graph=g,
-        metrics=metrics,
+        metrics=net_metrics,
         communities=communities,
         assortativity=None,
         layout=None,
@@ -616,17 +621,21 @@ class Networks:
     """
 
     @staticmethod
-    def build(corpus: Corpus, spec: NetworkSpec) -> NetworkArtifact:
+    def build(
+        corpus: Corpus, spec: NetworkSpec, *, metrics: bool = True
+    ) -> NetworkArtifact:
         """Construye una red bibliométrica según la especificación dada.
 
         Args:
             corpus: Corpus de origen.
             spec: Especificación declarativa de la red.
+            metrics: Si ``False``, omite ``network_metrics`` (``artifact.metrics
+                == {}``) para quien no las usa (ADR 0074, #455).
 
         Returns:
             ``NetworkArtifact`` con grafo, métricas y comunidades.
         """
-        return _build_artifact(corpus, spec)
+        return _build_artifact(corpus, spec, metrics=metrics)
 
     @staticmethod
     def quick(corpus: Corpus, *, min_weight: int = 1) -> list[NetworkArtifact]:

@@ -57,8 +57,8 @@ def _eq(rows: list[dict[str, Any]]) -> dict[str, str]:
 def test_surname_key() -> None:
     assert surname_key("Morin, Edgar") == "morin"
     assert surname_key("Edgar Morin") == "morin"
-    assert surname_key("Higuera-Cárdenas, Luis") == "cardenas"
-    assert surname_key("Luis Higuera Cárdenas") == "cardenas"
+    assert surname_key("Pérez-Gómez, Ana") == "gomez"
+    assert surname_key("Ana Pérez Gómez") == "gomez"
     assert surname_key("") == ""
     assert surname_key(None) == ""
 

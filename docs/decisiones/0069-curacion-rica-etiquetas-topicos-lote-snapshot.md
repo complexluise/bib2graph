@@ -18,7 +18,7 @@
 
 ## Contexto
 
-El inventario de uso real (b2g-qa/03, hallazgos G4-5, G1-7, G2-17, G4-11, G4-9, G4-3) mostró que la
+El inventario de uso real (local; hallazgos G4-5, G1-7, G2-17, G4-11, G4-9, G4-3) mostró que la
 curación binaria `accepted`/`rejected` no alcanza y que los investigadores la completan fuera de
 bib2graph:
 

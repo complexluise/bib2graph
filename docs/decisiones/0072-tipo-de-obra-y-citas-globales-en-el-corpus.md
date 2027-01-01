@@ -21,7 +21,7 @@
 ## Contexto
 
 OpenAlex ya devolvía `type` (se pedía en el `select`) y `cited_by_count`, pero ninguno llegaba al
-schema canónico. Consecuencias en el uso real (G4-14, G3-16, `b2g-qa/06-skill/mapeo/REPORTE.md`):
+schema canónico. Consecuencias en el uso real (G4-14, G3-16, QA local de la skill de mapeo):
 
 - no había forma de ver ni filtrar la composición por tipo (artículos contra preprints, libros,
   capítulos, tesis): `read stats --group-by type` no existía;
@@ -31,7 +31,7 @@ schema canónico. Consecuencias en el uso real (G4-14, G3-16, `b2g-qa/06-skill/m
   descartó por engañoso;
 - el `.bib` exportado marcaba todo como `@article` porque "el schema no trae un campo" (ADR 0050 D4).
 
-Son 43 stores reales en v4 (`b2g-qa/04-compat-stores-reales`), algunos de ~16 000 papers: la migración
+Son 43 stores reales en v4 (inventario local), algunos de ~16 000 papers: la migración
 tiene que ser barata y no romper la ingesta incremental recién llegada (ADR 0071).
 
 ## Decisión
@@ -88,7 +88,7 @@ tiene que ser barata y no romper la ingesta incremental recién llegada (ADR 007
   curación y hash intactos; one-shot; transaccional; la ingesta siguiente sigue incremental), snapshot
   v4 y v5, `read stats --group-by type`, `read list --sort/--type/--limit`, `curate dump`, nodos de
   red, Arrow y `hydrate` sobre un store migrado. Corre en DuckDB 1.x y 2.x (job `test-duckdb1`).
-- Sobre la copia de un store real migrado a v4 (`b2g-qa/04-compat-stores-reales/copias/_mig_v5_453/`):
+- Sobre la copia de un store real migrado a v4 (copia local, no versionada):
   apertura con la rama, conteos por carril y `corpus_hash` iguales antes y después, y el archivo
   sigue abriendo con DuckDB 1.x.
 

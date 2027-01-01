@@ -19,10 +19,10 @@ En el uso real las semillas llegaban de tres formas que `seed` no cubría:
 - **Una lista** (PID: 19 semillas en texto libre con estilo APA, algunas con arXiv; una planilla con
   columna DOI). El camino era escribir a mano `seed --native --equation 'doi:…|…'`, y las citas sin
   DOI quedaban afuera o se buscaban una por una en la web.
-- **Un roster** (cider: 39 autores). Un script aparte buscaba candidatos por nombre en
+- **Un roster** (un uso real con roster de ~40 autores). Un script aparte buscaba candidatos por nombre en
   `/authors`, alguien elegía el id correcto entre homónimos y perfiles partidos, y después se armaba
   `authorships.author.id:A…|A…` a mano.
-- **Un `.bib` de clásicos** (ux_ui) que entraba sin abstract ni referencias: `--resolve` ponía el
+- **Un `.bib` de clásicos** (otro uso real) que entraba sin abstract ni referencias: `--resolve` ponía el
   `source_id` y nada más, así que un `patchabs.py` pegaba contra `/works/doi:` para traer abstracts.
 
 ## Decisión

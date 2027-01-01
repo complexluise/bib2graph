@@ -161,8 +161,8 @@ facultad) y no por un tema:
 ```
 b2g seed --authors roster.csv --preview            # ids, candidatos y universo
 b2g seed --authors roster.csv --max-results 1000 --label grupo
-b2g seed --institution 02mhbdp94 --min-year 2010 --type article
-b2g seed --authors roster.csv --institution 02mhbdp94   # autores EN esa institución
+b2g seed --institution 0abcdef12 --min-year 2010 --type article
+b2g seed --authors roster.csv --institution 0abcdef12   # autores EN esa institución
 ```
 
 - El roster es un CSV con columnas `openalex_id`, `orcid` y `name` (o un `.txt`

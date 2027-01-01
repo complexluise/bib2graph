@@ -32,7 +32,7 @@ def test_exclude_filter_retorna_resultados_no_cero() -> None:
     Query elegida: "complexity" (amplia) con exclude=["machine learning",
     "deep learning"] — confirmada 3958 resultados en la sesión de QA del bug.
     """
-    source = OpenAlexSource(email="trama.complejidad@gmail.com", max_results=10)
+    source = OpenAlexSource(email="investigador@example.org", max_results=10)
     result = source.seed(
         "complexity",
         exclude=["machine learning", "deep learning"],
@@ -54,7 +54,7 @@ def test_exclude_filter_campo_no_repetido_en_query_ejecutada() -> None:
     Verifica que ``_translate`` no repite ``title_and_abstract.search:``
     y que la forma enviada a la API es la correcta.
     """
-    source = OpenAlexSource(email="trama.complejidad@gmail.com", max_results=5)
+    source = OpenAlexSource(email="investigador@example.org", max_results=5)
     result = source.seed(
         "systems thinking",
         exclude=["artificial intelligence"],

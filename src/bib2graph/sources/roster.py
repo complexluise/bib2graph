@@ -204,8 +204,8 @@ def institution_filter(values: list[str]) -> str:
                 inst_ids.append(m_inst.group(1).upper())
             else:
                 raise ValueError(
-                    f"--institution {v!r} no es un ROR (p. ej. 02mhbdp94 o "
-                    "https://ror.org/02mhbdp94) ni un id de institución de OpenAlex "
+                    f"--institution {v!r} no es un ROR (p. ej. 0abcdef12 o "
+                    "https://ror.org/0abcdef12) ni un id de institución de OpenAlex "
                     "(I…)."
                 )
     if rors and inst_ids:

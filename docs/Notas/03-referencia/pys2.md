@@ -7,14 +7,14 @@
 [![ReadTheDocs](https://readthedocs.org/projects/pys2/badge/?version=latest)](https://pys2.readthedocs.io/)
 
 
-A python library for the [Semantic Scholar (S2) API](https://api.semanticscholar.org/) 
-with typed [pydantic](https://pydantic-docs.helpmanual.io/) objects 
-and various nifty functionalities. 
+A python library for the [Semantic Scholar (S2) API](https://api.semanticscholar.org/)
+with typed [pydantic](https://pydantic-docs.helpmanual.io/) objects
+and various nifty functionalities.
 
-For more information, check out the [documentation](https://pys2.readthedocs.io) 
+For more information, check out the [documentation](https://pys2.readthedocs.io)
 
 ## Install PyS2
-PyS2 is supported on Python 3.6+. 
+PyS2 is supported on Python 3.6+.
 The recommended way to install PyS2 is via pip.
 ```bash
 pip install pys2
@@ -36,8 +36,8 @@ The S2 identifier can also be specified based on a paper's identifier from
 other platforms. For example, the [same paper on arxiv](https://arxiv.org/abs/1407.5648) also has the S2 identifier
 ``arXiv:1407.5648``. The convention for different platforms is described on
 the [S2 API page](https://api.semanticscholar.org/), as well as in the
-PyS2 documentation for [``get_paper``](https://pys2.readthedocs.io/en/latest/api_reference/api.html#get-paper). 
-In fact, we will use this method to scrape the paper above with the two 
+PyS2 documentation for [``get_paper``](https://pys2.readthedocs.io/en/latest/api_reference/api.html#get-paper).
+In fact, we will use this method to scrape the paper above with the two
 different identifiers and show that they indeed give the same paper.
 
 ```python
@@ -75,13 +75,13 @@ session.headers = {'x-api-key': API_KEY}
 paper = s2.api.get_paper(paperId=pid, session=session)
 ```
 
-The same approaches can be used for the PyS2 function 
-[``get_author``](https://pys2.readthedocs.io/en/latest/api_reference/api.html#get-paper) 
+The same approaches can be used for the PyS2 function
+[``get_author``](https://pys2.readthedocs.io/en/latest/api_reference/api.html#get-paper)
  covered below.
 
 ### Get all the Papers of an Author
-In this example we'll get all the papers of 
-[Bill Gates](https://www.semanticscholar.org/author/B.-Gates/144794037) 
+In this example we'll get all the papers of
+[Bill Gates](https://www.semanticscholar.org/author/B.-Gates/144794037)
 who was an S2 ``AuthorId`` of ``144794037``. This will also allow us to compute his
 [*h*-index](https://en.wikipedia.org/wiki/H-index).
 
@@ -97,8 +97,8 @@ author = s2.api.get_author(authorId="144794037")
 ```
 
 And just like that, we now have an [``S2Author``](https://pys2.readthedocs.io/en/latest/api_reference/models.html#s2author) instance from which we
-can extract their papers, stored as 
-[``S2AuthorPaper``](https://pys2.readthedocs.io/en/latest/api_reference/models.html#s2author#s2.models.S2AuthorPaper) 
+can extract their papers, stored as
+[``S2AuthorPaper``](https://pys2.readthedocs.io/en/latest/api_reference/models.html#s2author#s2.models.S2AuthorPaper)
 instances. However,
 this object contains limited information and so we must use
 [``get_paper``](https://pys2.readthedocs.io/en/latest/api_reference/api.html#get-paper)
@@ -146,7 +146,7 @@ for n_papers, n_cited in enumerate(n_citations):
 Which gives us an *h*-index 12 for Bill Gates!
 
 ### Working locally with [``s2.db``](https://pys2.readthedocs.io/en/latest/api_reference/db.html)
-The [``s2.db``](https://pys2.readthedocs.io/en/latest/api_reference/db.html) 
+The [``s2.db``](https://pys2.readthedocs.io/en/latest/api_reference/db.html)
 API makes it easy to save and retrieve your ``S2Paper``
 and ``S2Author`` objects through a dict-like interface.
 

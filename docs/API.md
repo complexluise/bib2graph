@@ -678,7 +678,9 @@ degradado, kind no-paper) van en el **`warnings` top-level del envelope, NO en `
   otro `--source` **pisa** `networks/`; para comparar proveedores sin pisar, usá `--out-dir`
   (§`--source` · Carriles).
 
-**Artefactos por red:** todas escriben `network.graphml` + `metrics.json`; **`clusters.csv` solo las
+**Artefactos por red:** todas escriben `network.graphml` + `metrics.json` (`metrics.json` declara
+`avg_clustering_method` = `exact`\|`approx` y, si es aproximado, `avg_clustering_trials`: ADR
+[0074](decisiones/0074-metricas-de-red-en-redes-densas.md)); **`clusters.csv` solo las
 redes de paper** (`bibliographic_coupling`, `cocitation`) con comunidades (las de
 autor/institución/keyword devuelven `[]` y omiten el archivo, por diseño). **Diagnóstico de red-vacía:**
 `build` reusa `predict_build_preview` (la **misma** fuente que `status`, no-divergencia por-corpus) y lo
@@ -1327,7 +1329,10 @@ def get_network(ws: Workspace, kind: str) -> dict[str, Any]:
      keyword_cooccurrence). Devuelve:
     {nodes (list[{id, label, degree_centrality, community?, year?, is_seed?, curation_status?}]),
      edges (list[{source, target, weight}]),
-     metrics ({n_nodes, n_edges, density, num_components, avg_clustering, n_communities})}.
+     metrics ({n_nodes, n_edges, density, num_components, avg_clustering,
+              avg_clustering_method, ?avg_clustering_trials, n_communities})}.
+    Las métricas salen del artefacto (no se recalculan); `avg_clustering` puede ser aproximado
+    en redes densas, declarado en `avg_clustering_method` (ADR 0074).
     Raises DataError si kind es inválido o la red no se puede construir; StoreError si el store falla."""
 
 def compare_rounds(ws: Workspace, round_a: str, round_b: str) -> dict[str, Any]:
@@ -3109,8 +3114,15 @@ eso `clusters.csv` se emite **únicamente** para esas dos redes.
 ## 8. Núcleo — `Analyzer` (funciones puras)
 
 ```python
-def network_metrics(g: nx.Graph) -> dict:
-    """Densidad, nº de componentes, clustering promedio."""
+def network_metrics(g: nx.Graph, *,
+                    exact_clustering_max_work: int = EXACT_CLUSTERING_MAX_WORK) -> dict:
+    """Densidad, nº de componentes, clustering promedio.
+    ADR 0074 (#455): `avg_clustering` es exacto mientras `clustering_work(g)` (Σ grado²) no
+    supere `EXACT_CLUSTERING_MAX_WORK` (10⁸); por encima se estima por muestreo
+    (`networkx.algorithms.approximation.average_clustering`, `APPROX_CLUSTERING_TRIALS` = 50 000,
+    semilla fija → determinista, error estándar ≤ 0,0023). Siempre declara
+    `avg_clustering_method` ("exact" | "approx"); si es aproximado, también
+    `avg_clustering_trials`. Estas claves viajan a `metrics.json` y a `get_network`."""
 
 def centrality(g: nx.Graph) -> dict:
     """Centralidad de grado e intermediación por nodo."""
@@ -3260,7 +3272,9 @@ class NetworkArtifact:
 
 class Networks:
     @staticmethod
-    def build(corpus: Corpus, spec: NetworkSpec) -> NetworkArtifact: ...
+    def build(corpus: Corpus, spec: NetworkSpec, *, metrics: bool = True) -> NetworkArtifact:
+        """`metrics=False` (ADR 0074): omite `network_metrics` (`artifact.metrics == {}`) para
+        lecturas que no las muestran (`read top`)."""
     @staticmethod
     def quick(corpus: Corpus) -> list[NetworkArtifact]:
         """Arma las specs razonables y devuelve sus artefactos (caso 'investigador, baja

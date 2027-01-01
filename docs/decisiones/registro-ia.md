@@ -557,7 +557,7 @@ Hallazgos G4-6 / G2-8 (#441). Diseño concreto propuesto por la IA, pendiente de
 
 | # | Decisión | Por qué | Reversibilidad | Validada por humano |
 |---|----------|---------|----------------|---------------------|
-| 0070.1 | **Umbral 0.90 con `token_sort_ratio`** y bloqueo por apellido del primer autor | Es el umbral que usó `salario_minimo/consolidar.py` (`difflib` > 0.9); el bloqueo evita fundir títulos genéricos de autores distintos y baja el costo | Alta: `--threshold` | Pendiente |
+| 0070.1 | **Umbral 0.90 con `token_sort_ratio`** y bloqueo por apellido del primer autor | Es el umbral que usó un script de consolidación de una investigación real (`difflib` > 0.9); el bloqueo evita fundir títulos genéricos de autores distintos y baja el costo | Alta: `--threshold` | Pendiente |
 | 0070.2 | **Grupo con dos DOIs publicados distintos → descartado** | Artículo vs capítulo o partes de una serie: no se adivina cuál es el trabajo (mismo criterio que 0055.3 con dos `doi:`) | Alta | Pendiente |
 | 0070.3 | **La nota `duplicado_de` va en el `source` del evento de rechazo** | Campo existente de provenance: sin cambio de schema ni migración | Alta | Pendiente |
 | 0070.4 | **Servicio en `service/dedup.py`**, no en `service/curate.py` | Aislar el cambio del trabajo paralelo de tags (#440) sobre `curate` | Alta | Pendiente |
@@ -603,3 +603,17 @@ DoD del PO en #454 (recomendación del QA de la skill). Forma concreta propuesta
 | 0073.4 | **Scripts fuera de mypy strict, dentro de ruff** | No son paquete importable, corren en otro entorno y usan libs sin stubs; el test A→E es su red de seguridad | Alta | Pendiente |
 | 0073.5 | **Estrato dirigido por etiqueta de `curate tag`** (arrow en `analisis/_b2g/tag-<etiqueta>/`) | La lista queda en el store y viaja en el snapshot, en vez de un CSV suelto | Alta | Pendiente |
 | 0073.6 | **Se quitó la clave vieja `relevancia_unal`** de `pidt.json` | Era de una investigación concreta; la skill pública usa `relevancia` | Alta | Pendiente |
+
+## 2027-01-01 — Métricas de red en redes densas (ADR 0074)
+
+Hallazgo del QA de stores reales (#455). Forma concreta propuesta por la IA, pendiente de
+validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0074.1 | **Presupuesto de clustering exacto en Σ grado² = 10⁸** (no en nº de aristas) | Es lo que mide el costo de `nx.average_clustering`: la red de keywords del store real de #455 (112 K aristas, 8,6·10⁷) tarda 10 s y queda exacta | Alta: es una constante | Pendiente |
+| 0074.2 | **`trials = 50 000`, semilla `0`** | Error estándar ≤ 0,0023 en ~1,5 s a 3 M aristas; la semilla fija hace el valor reproducible | Alta | Pendiente |
+| 0074.3 | **`avg_clustering_trials` solo aparece si el método es `approx`** | Con `exact` no hay muestras que declarar; `avg_clustering_method` siempre está | Alta | Pendiente |
+| 0074.4 | **`Networks.build(..., metrics=False)` como flag público keyword-only** | `read top` vive en `service/`; usar la función privada del facade cruzaría la frontera | Alta | Pendiente |
+| 0074.5 | **Louvain y PageRank intra-comunidad sin tocar** | Son ~75 s en el store real de #455, dentro de "pocos minutos", y cambiarlos cambia la partición | Alta | Pendiente |
+| 0074.6 | **`--by-community` usa la red recomputada si `metrics.json` + `clusters.csv` coinciden con ella** (`source` sigue en `"build"`) | Releer 350 MB de GraphML tardaba más que recomputar; con el mismo corpus sellado y la misma spec la partición es la misma, y los conteos detectan un build con otra spec | Alta: quitar el atajo vuelve a leer el GraphML | Pendiente |
