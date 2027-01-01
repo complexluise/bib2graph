@@ -188,7 +188,7 @@ def test_cocitacion_vacia_se_avisa_una_sola_vez_en_modo_humano() -> None:
     from bib2graph.cli.commands.build import _already_warned
 
     coc = str(NetworkKind.COCITATION)
-    warns = ["Red de cocitación vacía (sin cited_by_id): corré chain forward."]
+    warns = ["Red de cocitación vacía (sin cited_by_id): ejecuta chain forward."]
     assert _already_warned(coc, warns)
     assert not _already_warned(str(NetworkKind.BIBLIOGRAPHIC_COUPLING), warns)
     assert not _already_warned(coc, ["otro aviso"])

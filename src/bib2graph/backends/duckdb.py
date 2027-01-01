@@ -530,7 +530,7 @@ _STORAGE_COMPATIBILITY_VERSION = "v1.0.0"
 _DOWNGRADE_RECIPE = (
     "en SQL (sesión en memoria de DuckDB 2) ATTACH 'library.duckdb' AS src; "
     "ATTACH 'library_v1.duckdb' AS v1 (STORAGE_VERSION 'v1.0.0'); "
-    "COPY FROM DATABASE src TO v1; y después reemplazá library.duckdb por "
+    "COPY FROM DATABASE src TO v1; y después reemplaza library.duckdb por "
     "library_v1.duckdb."
 )
 
@@ -641,7 +641,7 @@ def _backup_before_migration(path: Path, from_version: str) -> Path:
             f"El store '{path}' tiene schema v{from_version} y hay que migrarlo a "
             f"v{_STORE_SCHEMA_VERSION}, pero no hay espacio para respaldarlo antes "
             f"(hacen falta {needed} bytes, hay {free} libres en '{path.parent}'). "
-            "No se migró: el store queda intacto. Liberá espacio y reintentá."
+            "No se migró: el store queda intacto. Libera espacio y reintenta."
         )
     try:
         shutil.copy2(path, backup)
@@ -654,8 +654,8 @@ def _backup_before_migration(path: Path, from_version: str) -> Path:
         raise StoreSchemaError(
             f"El store '{path}' tiene schema v{from_version} y hay que migrarlo a "
             f"v{_STORE_SCHEMA_VERSION}, pero no se pudo respaldar en '{backup}' "
-            f"({exc}). No se migró: el store queda intacto. Revisá permisos y "
-            "espacio en disco y reintentá."
+            f"({exc}). No se migró: el store queda intacto. Revisa permisos y "
+            "espacio en disco y reintenta."
         ) from exc
     return backup
 
@@ -666,7 +666,7 @@ def _migration_notice(path: str, from_version: str, backup: Path) -> str:
         f"El store '{path}' se migró de schema v{from_version} a "
         f"v{_STORE_SCHEMA_VERSION}. Respaldo del original: '{backup}'. Versiones "
         "anteriores de bib2graph ya no abren el store migrado; para volver a una, "
-        "usá el respaldo (renombralo al nombre del store)."
+        "usa el respaldo (renómbralo al nombre del store)."
     )
 
 
@@ -1075,15 +1075,15 @@ class DuckDBBackend:
                 raise StoreSchemaError(
                     f"No se puede abrir '{self._path}': el archivo fue escrito con "
                     f"un formato de DuckDB más nuevo que el instalado "
-                    f"({duckdb.__version__}). No está bloqueado. Actualizá DuckDB "
+                    f"({duckdb.__version__}). No está bloqueado. Actualiza DuckDB "
                     f"en este entorno (p. ej. a 2.x) o, desde un entorno con "
-                    f"DuckDB 2, reescribilo en formato 1.x: {_DOWNGRADE_RECIPE} "
+                    f"DuckDB 2, reescríbelo en formato 1.x: {_DOWNGRADE_RECIPE} "
                     f"Detalle: {exc}"
                 ) from exc
             raise StoreLockedError(
                 f"No se puede abrir '{self._path}': {exc}. "
                 "El archivo puede estar bloqueado por otro escritor (ADR 0019). "
-                "Cerrá el otro proceso y reintentá."
+                "Cierra el otro proceso y reintenta."
             ) from exc
         self._setup_or_close()
         if self.migration_backup is not None and from_version is not None:
@@ -1152,7 +1152,7 @@ class DuckDBBackend:
         had_corpus = self._table_exists("corpus")
         if had_corpus and self._schema_version() == "1":
             # Store legacy (v1): primero las migraciones aditivas históricas
-            # sobre la tabla vieja, recién después la reconstrucción a v2.
+            # sobre la tabla vieja, y solo después la reconstrucción a v2.
             # CatalogException: columna ya existe. BinderException: variante alternativa DuckDB.
             with contextlib.suppress(duckdb.CatalogException, duckdb.BinderException):
                 self._con.execute(_DDL_CORPUS_MIGRATE_SEQ)
@@ -1191,7 +1191,7 @@ class DuckDBBackend:
                 raise StoreSchemaError(
                     f"El store '{self._path}' tiene schema_version={version!r}, "
                     f"más nuevo que el que entiende esta bib2graph "
-                    f"({_STORE_SCHEMA_VERSION!r}). Actualizá bib2graph."
+                    f"({_STORE_SCHEMA_VERSION!r}). Actualiza bib2graph."
                 )
         # ADR 0053 D2.1: vista temporal del carril.  El valor es un ``Provider``
         # validado (no input libre), por eso se interpola.
@@ -3080,7 +3080,7 @@ class DuckDBBackend:
         ``referenced_but_not_fetched``).
 
         Úsalo solo en la ruta de ingesta (``seed``, ``restore``, ``chain``,
-        ``thesaurus``) donde ya tenés el corpus completo y correcto en
+        ``thesaurus``) donde ya tienes el corpus completo y correcto en
         memoria.  El upsert normal (``_upsert_table``) sigue siendo correcto
         para el caso «mismo paper desde dos fuentes» (D3); este método NO lo
         reemplaza en ese contexto.
@@ -3119,7 +3119,7 @@ class DuckDBBackend:
     def query(self, sql: str) -> pa.Table:
         """Ejecuta una consulta SQL sobre el backend y devuelve tabla Arrow.
 
-        Solo para lectura (no muta el estado).  Para leer el corpus usá
+        Solo para lectura (no muta el estado).  Para leer el corpus usa
         ``FROM corpus_lane`` (el carril del backend), nunca ``FROM corpus``
         (todos los carriles; ADR 0053 R2).
 

@@ -130,7 +130,7 @@ def run_status(
     transitions = available_transitions(loop_state)
     prov = Provider(provider)
     # Un proveedor sin grafo de citas (p. ej. DOAJ) no puede forrajear: no se
-    # ofrece `chain` (daría exit 3). El FSM (cycle.py) queda puro; se filtra acá.
+    # ofrece `chain` (daría exit 3). El FSM (cycle.py) queda puro; se filtra aquí.
     can_chain = has(prov, Capability.FORWARD) or has(prov, Capability.BACKWARD)
     if not can_chain:
         transitions = [t for t in transitions if t != "chain"]
@@ -189,7 +189,7 @@ def run_status(
                 "ready": False,
                 "reason": (
                     "Todas las redes proyectables saldrían vacías. "
-                    "Revisá build_preview.fix_command para cada red."
+                    "Revisa build_preview.fix_command para cada red."
                 ),
             }
         else:
@@ -210,7 +210,7 @@ def run_status(
                 "ready": False,
                 "reason": (
                     f"0/{total_seeds_count} seeds tienen source_id: "
-                    "ejecutá 'b2g hydrate' (busca cada paper por DOI en OpenAlex "
+                    "ejecuta 'b2g hydrate' (busca cada paper por DOI en OpenAlex "
                     "y le pone source_id) para poder forrajear."
                 ),
             }
@@ -267,8 +267,8 @@ def _emit_health(health: dict[str, Any]) -> None:
     if dup["groups"]:
         emit_human(
             f"  versiones probables del mismo trabajo: {dup['papers']} papers en "
-            f"{dup['groups']} grupos ({dup['duplicates']} sobrantes) → revisalas con "
-            f"`{dup['fix_command']}` y resolvelas con `{dup['fix_command']} --apply`"
+            f"{dup['groups']} grupos ({dup['duplicates']} sobrantes) → revísalas con "
+            f"`{dup['fix_command']}` y resuélvelas con `{dup['fix_command']} --apply`"
         )
     else:
         emit_human("  versiones probables del mismo trabajo: ninguna")
@@ -352,7 +352,7 @@ def status_cmd(
     if stale and sealed_lane is not None:
         warnings.append(
             f"La cache de redes (networks/, carril '{sealed_lane.value}') está "
-            "desactualizada: el corpus cambió desde el último build. Ejecutá "
+            "desactualizada: el corpus cambió desde el último build. Ejecuta "
             f"'b2g build --source {sealed_lane.value}' para regenerarla."
         )
 
@@ -369,7 +369,7 @@ def status_cmd(
         warnings.append(
             f"networks/ tiene las redes del carril '{sealed_lane.value}' (el último "
             f"build); el carril consultado ('{queried_lane.value}') no tiene redes "
-            "en disco (un build de otro carril las reemplaza). Corré "
+            "en disco (un build de otro carril las reemplaza). Ejecuta "
             f"'b2g build --source {queried_lane.value}' antes de leer o exportar "
             "sus redes."
         )
@@ -384,7 +384,7 @@ def status_cmd(
         data["next_best_action"] = "build"
         warnings.append(
             "El lazo está en BUILT pero networks/ no tiene redes (p. ej. tras "
-            "'b2g snapshot restore'): corré 'b2g build' para regenerarlas."
+            "'b2g snapshot restore'): ejecuta 'b2g build' para regenerarlas."
         )
 
     # ADR 0054 D2 paso 7: conflictos de curación de la migración v3→v4 que nadie
@@ -402,7 +402,7 @@ def status_cmd(
         warnings.append(
             "La migración del store a v4 (DOI canónico) juntó decisiones de "
             f"curación contradictorias en {len(v4_conflicts)} paper(s): {shown}{more}. "
-            "Revisalos con 'b2g read show --id <id>' y re-decidí con 'b2g curate'."
+            "Revísalos con 'b2g read show --id <id>' y re-decide con 'b2g curate'."
         )
     # Tope de 10 también en el envelope (ADR 0054); el total va aparte (aditivo).
     data["migration_v4_conflicts"] = v4_conflicts[:10]

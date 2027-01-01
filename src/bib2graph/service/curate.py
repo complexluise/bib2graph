@@ -127,7 +127,7 @@ def _open_writable(
     except OSError as exc:
         raise StoreError(
             f"No se puede abrir el store '{path}': {exc}. "
-            "Verificá que el archivo no esté bloqueado por otro proceso."
+            "Verifica que el archivo no esté bloqueado por otro proceso."
         ) from exc
 
 
@@ -384,7 +384,7 @@ def run_curate_dump(
         )
         raise DataError(
             f"No hay {scope_label} para exportar. "
-            "Usá --scope all para exportar todo el corpus, o ejecutá "
+            "Usa --scope all para exportar todo el corpus, o ejecuta "
             "'b2g chain' para agregar candidatos."
         )
 
@@ -466,7 +466,7 @@ def run_curate_from_csv(
     if not csv_path.exists():
         raise DataError(
             f"El archivo CSV '{csv_path}' no existe. "
-            "Generalo primero con 'b2g curate dump'."
+            "Genéralo primero con 'b2g curate dump'."
         )
 
     rows: list[dict[str, str]] = []
@@ -488,7 +488,7 @@ def run_curate_from_csv(
                 f"{sorted(missing)}. Se leyó el encabezado con separador "
                 f"{reader.reader.dialect.delimiter!r} y se encontraron las "
                 f"columnas: {shown}. Separadores aceptados: coma, punto y coma "
-                "o tabulador. Asegurate de exportar con 'b2g curate dump' y "
+                "o tabulador. Asegúrate de exportar con 'b2g curate dump' y "
                 "no borrar ni renombrar las columnas obligatorias (id, decision)."
             )
 
@@ -690,7 +690,7 @@ def filter_corpus(
 
     if not criteria:
         raise DataError(
-            "Debés especificar al menos un criterio de filtro: "
+            "Debes especificar al menos un criterio de filtro: "
             "--year-gte, --year-lte, --language, --type, --exclude-type o "
             "--min-citations."
         )
@@ -876,7 +876,7 @@ def accept_papers(
     )
     if not ids and not selector_active:
         raise DataError(
-            "Debés especificar al menos un ID (--ids) o un criterio de "
+            "Debes especificar al menos un ID (--ids) o un criterio de "
             "selector (--query, --year-gte, --year-lte, --language, --type, "
             "--exclude-type, --min-citations)."
         )
@@ -895,7 +895,7 @@ def accept_papers(
             if missing:
                 raise DataError(
                     f"IDs no encontrados en el corpus: {missing}. "
-                    "Verificá los ids con 'b2g read list' o 'b2g status'. "
+                    "Verifica los ids con 'b2g read list' o 'b2g status'. "
                     "curate acepta id interno, DOI o source_id (igual que 'read show')."
                 )
 
@@ -985,7 +985,7 @@ def reject_papers(
     )
     if not ids and not selector_active:
         raise DataError(
-            "Debés especificar al menos un ID (--ids) o un criterio de "
+            "Debes especificar al menos un ID (--ids) o un criterio de "
             "selector (--query, --year-gte, --year-lte, --language, --type, "
             "--exclude-type, --min-citations)."
         )
@@ -1004,7 +1004,7 @@ def reject_papers(
             if missing:
                 raise DataError(
                     f"IDs no encontrados en el corpus: {missing}. "
-                    "Verificá los ids con 'b2g read list' o 'b2g status'. "
+                    "Verifica los ids con 'b2g read list' o 'b2g status'. "
                     "curate acepta id interno, DOI o source_id (igual que 'read show')."
                 )
 
@@ -1090,7 +1090,7 @@ def tag_papers(
     except ValueError as exc:
         raise DataError(f"Etiqueta inválida: {exc}") from exc
     if not norm_tags:
-        raise DataError("Debés especificar al menos una etiqueta (--tag).")
+        raise DataError("Debes especificar al menos una etiqueta (--tag).")
 
     selector_active = _has_selector(
         query=query,
@@ -1103,7 +1103,7 @@ def tag_papers(
     )
     if not ids and not selector_active:
         raise DataError(
-            "Debés especificar al menos un ID (--ids) o un criterio de "
+            "Debes especificar al menos un ID (--ids) o un criterio de "
             "selector (--query, --year-gte, --year-lte, --language, --type, "
             "--exclude-type, --min-citations)."
         )
@@ -1117,7 +1117,7 @@ def tag_papers(
             if missing:
                 raise DataError(
                     f"IDs no encontrados en el corpus: {missing}. "
-                    "Verificá los ids con 'b2g read list' o 'b2g status'. "
+                    "Verifica los ids con 'b2g read list' o 'b2g status'. "
                     "curate acepta id interno, DOI o source_id (igual que 'read show')."
                 )
         selector_ids: list[str] = []

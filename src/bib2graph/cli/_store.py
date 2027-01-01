@@ -47,7 +47,7 @@ from bib2graph.service.store import open_store as open_store
 #: implícito del cwd (``Workspace.source == "cwd"``). Mismo texto en todos
 #: los comandos para que un agente pueda matchear el mensaje (ADR 0045 #259).
 WORKSPACE_WALKUP_WARNING = (
-    "workspace resuelto por walk-up del cwd; usá --workspace o B2G_WORKSPACE "
+    "workspace resuelto por walk-up del cwd; usa --workspace o B2G_WORKSPACE "
     "para fijarlo explícitamente"
 )
 
@@ -148,7 +148,7 @@ def open_store_readonly(
     if not resolved.exists():
         raise StoreError(
             f"El store '{path}' no existe. "
-            "Verificá la ruta o iniciá la investigación con 'b2g seed'."
+            "Verifica la ruta o inicia la investigación con 'b2g seed'."
         )
 
     try:
@@ -158,7 +158,7 @@ def open_store_readonly(
     except OSError as exc:
         raise StoreError(
             f"No se puede abrir el store '{path}': {exc}. "
-            "Verificá que el archivo no esté bloqueado por otro proceso."
+            "Verifica que el archivo no esté bloqueado por otro proceso."
         ) from exc
 
 

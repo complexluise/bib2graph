@@ -93,7 +93,7 @@ def _warnings(data: dict[str, Any]) -> list[str]:
         out.append(
             f"{data['without_identifier']} paper(s) con campos faltantes no tienen "
             "source_id ni DOI: no se pueden buscar en OpenAlex. Si vinieron de un "
-            ".bib, agregales el DOI o traelos con `b2g seed --from-list` (resuelve "
+            ".bib, agrégales el DOI o tráelos con `b2g seed --from-list` (resuelve "
             "por título y año)."
         )
     if data["not_found"]:
@@ -106,7 +106,7 @@ def _warnings(data: dict[str, Any]) -> list[str]:
         out.append(
             f"--budget {data['budget']}: {verb} {data['deferred']} paper(s) sin "
             f"pedir (hacen falta ~{data['requests_estimated']} requests para todo). "
-            "Corré 'b2g hydrate' de nuevo para seguir: los ya intentados van al "
+            "Ejecuta 'b2g hydrate' de nuevo para seguir: los ya intentados van al "
             "final."
         )
     if data.get("unavailable_upstream"):

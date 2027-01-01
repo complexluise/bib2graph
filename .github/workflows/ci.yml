@@ -2,7 +2,7 @@ name: CI
 
 # Gate de calidad: ruff (lint + formato), mypy strict y pytest sobre uv.
 # Replica el gate local (pre-commit + pytest) en cada push a main y cada PR.
-# Hito 0 cierra acá su pendiente "el gate corre en local; CI pendiente".
+# Hito 0 cierra aquí su pendiente "el gate corre en local; CI pendiente".
 
 on:
   push:

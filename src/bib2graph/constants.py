@@ -236,7 +236,7 @@ LIST_COLUMNS: frozenset[str] = frozenset(
 # Kinds de red cuyo nodo es un paper id (Col.ID). Fuente única: ``constants`` (ADR 0023).
 # Reemplaza las copias locales en ``networks/decorate.py``, ``networks/clusters.py``,
 # ``exporters/arrow.py`` y ``service/export_network.py``. Si se suma un kind de paper
-# (p. ej. ``direct_citation``), se agrega acá y todos los imports lo ven.
+# (p. ej. ``direct_citation``), se agrega aquí y todos los imports lo ven.
 PAPER_NETWORK_KINDS: frozenset[str] = frozenset(
     {NetworkKind.BIBLIOGRAPHIC_COUPLING, NetworkKind.COCITATION}
 )
@@ -265,7 +265,7 @@ COCITATION_FIX_COMMAND = "b2g chain --direction forward"
 #: Arreglo de cualquier red cuando el carril está vacío (ADR 0076).
 EMPTY_CORPUS_FIX_COMMAND = "b2g seed --equation '<ecuación>' --preview"
 COCITATION_HINT = (
-    f"Poblá la cocitación con `{COCITATION_FIX_COMMAND}` (puebla cited_by_id sin "
+    f"Puebla la cocitación con `{COCITATION_FIX_COMMAND}` (puebla cited_by_id sin "
     "requerir semillas aceptadas, ADR 0048); la pasada cited_by de `b2g build` "
     "solo corre si hay semillas aceptadas (`b2g curate accept`)."
 )

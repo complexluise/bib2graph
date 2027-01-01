@@ -139,7 +139,7 @@ def hydrate_on_store(
     """Completa los ``fields`` vacíos de las filas del ``scope`` y persiste.
 
     Args:
-        store: ``DuckDBStore`` abierto (no se cierra acá).
+        store: ``DuckDBStore`` abierto (no se cierra aquí).
         fields: Campos de ``HYDRATE_FIELDS`` a completar.
         scope: Vocab interno de ``Corpus.scoped`` (``active``/``all``/…).
         only_ids: Restringe a estos ids (lo usa ``seed --from-bib --resolve``).
@@ -299,7 +299,7 @@ def hydrate_on_store(
         try:
             store.persist_replace(updated)
             if new_sids:
-                # Solo las filas a las que se les pobló source_id acá.
+                # Solo las filas a las que se les pobló source_id aquí.
                 store.register_external_ids(
                     Corpus.from_arrow(
                         table.filter(

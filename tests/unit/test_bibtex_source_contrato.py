@@ -333,7 +333,7 @@ def test_sample_bib_primera_entrada_campos_correctos() -> None:
     )
     assert entry is not None, (
         "No se encontró la entrada 'martinez-alier2010' en el corpus. "
-        "Verificá que el title sea 'Ecological Economics from the Ground Up'."
+        "Verifica que el title sea 'Ecological Economics from the Ground Up'."
     )
     assert entry["year"] == 2010
     authors = entry["authors_raw"]

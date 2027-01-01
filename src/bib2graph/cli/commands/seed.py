@@ -17,7 +17,7 @@ ADR 0030 — capa declarativa: ``--spec`` es equivalente a pasar ``--equation``
 con los flags correspondientes; los campos del YAML mapean 1:1 a los argumentos
 de ``run_seed``.
 
-Para cargar un corpus curado desde un parquet sin red, usá ``b2g snapshot restore``.
+Para cargar un corpus curado desde un parquet sin red, usa ``b2g snapshot restore``.
 """
 
 from __future__ import annotations
@@ -83,11 +83,11 @@ __all__ = [
 # checkout del repo; un agente que instaló el CLI necesita la forma de su instalador).
 _MSG_BIBTEX_EXTRA = (
     "bibtexparser no está instalado: --from-bib necesita el extra [bibtex]. "
-    "Instalalo con el mismo instalador que usaste para bib2graph: "
+    "Instálalo con el mismo instalador que usaste para bib2graph: "
     'uv tool install "bib2graph[bibtex]" (CLI instalado con uv tool) · '
     'uv add "bib2graph[bibtex]" (proyecto uv) · '
     'pip install "bib2graph[bibtex]" (pip, en el mismo entorno de b2g). '
-    "Luego re-corré el mismo comando."
+    "Luego re-ejecuta el mismo comando."
 )
 
 
@@ -135,7 +135,7 @@ def _bib_network_warnings(
 
     - Sin ``--resolve``: el corpus queda como metadata local (sin ``source_id``),
       así que ``chain`` trae 0 y ``build`` da redes vacías hasta resolver. Se
-      avisa desde el inicio, no recién en ``build``.
+      avisa desde el inicio, no solo al llegar a ``build``.
     - Con ``--resolve`` y 0 papers con DOI: explica la causa del 0 (el ``.bib``
       no trae campo ``doi``) y el siguiente paso.
     - Con ``--resolve``, DOIs pendientes y 0 resueltos: OpenAlex no reconoció
@@ -160,8 +160,8 @@ def _bib_network_warnings(
         return [
             "0 papers con DOI en el corpus: el .bib no trae el campo `doi`, así que no "
             "hay nada que resolver contra OpenAlex (chain y build seguirán vacíos). "
-            "Agregá `doi = {10.xxxx/...}` a las entradas y re-corré "
-            f"`b2g seed --from-bib {bib_path} --resolve`, o sembrá desde OpenAlex con "
+            "Agrega `doi = {10.xxxx/...}` a las entradas y re-ejecuta "
+            f"`b2g seed --from-bib {bib_path} --resolve`, o siembra desde OpenAlex con "
             "`b2g seed --equation '<ecuación>'`."
         ]
     pending = total_with_doi - int(r.get("already_resolved", 0))
@@ -169,15 +169,15 @@ def _bib_network_warnings(
     if pending > 0 and int(r.get("resolved", 0)) == 0:
         return [
             f"OpenAlex no reconoció ninguno de los {pending} DOI(s) pendientes"
-            f"{listed}: revisá que estén bien escritos (p. ej. `10.1234/abcd`, sin "
-            "URL rota) o sembrá desde OpenAlex con `b2g seed --equation '<ecuación>'`."
+            f"{listed}: revisa que estén bien escritos (p. ej. `10.1234/abcd`, sin "
+            "URL rota) o siembra desde OpenAlex con `b2g seed --equation '<ecuación>'`."
         ]
     unresolved = int(r.get("unresolved", 0))
     if unresolved > 0:
         return [
             f"OpenAlex no reconoció {unresolved} de los {pending} DOI(s) pendientes"
             f"{listed}: esos papers quedan sin source_id (chain no los expande). "
-            "Revisá que estén bien escritos; la lista (hasta 50) está en "
+            "Revisa que estén bien escritos; la lista (hasta 50) está en "
             "data.resolve.unresolved_dois."
         ]
     return []
@@ -200,13 +200,13 @@ def _seed_warnings(data: dict[str, Any]) -> list[str]:
     if n:
         out.append(
             f"{n} registros ingestados sin título; `b2g validate` los reporta "
-            "(rechazalos con `b2g curate reject` si no sirven)."
+            "(recházalos con `b2g curate reject` si no sirven)."
         )
     skipped = int(data.get("skipped_entries", 0))
     if skipped:
         out.append(
             f"{skipped} entrada(s) del .bib se descartaron por no tener título "
-            "(no cuentan en papers_fetched); completá el campo `title` y re-sembrá."
+            "(no cuentan en papers_fetched); completa el campo `title` y re-siembra."
         )
     out.extend(str(w) for w in data.get("load_warnings", []))
     if data.get("truncated"):
@@ -219,8 +219,8 @@ def _seed_warnings(data: dict[str, Any]) -> list[str]:
         out.append(
             f"La siembra llegó al tope --max-results={data['max_results']}: se "
             f"trajeron {data['papers_fetched']} de {of}. El corpus es una muestra; "
-            "subí --max-results, acotá la ecuación (--min-year, --type, --language, "
-            "--exclude) o medí antes con `b2g seed --preview`."
+            "sube --max-results, acota la ecuación (--min-year, --type, --language, "
+            "--exclude) o mide antes con `b2g seed --preview`."
         )
     return out
 
@@ -382,7 +382,7 @@ def run_seed(
         # ADR 0067 D2: no se ignora en silencio (misma regla que ``_translate``).
         raise UsageError(
             "--exclude no se combina con --native: las exclusiones van dentro del "
-            "title_and_abstract.search, que en modo nativo escribís vos. Agregá "
+            "title_and_abstract.search, que en modo nativo escribes tú. Agrega "
             'AND NOT "<término>" dentro de tu .search:(…).'
         )
 
@@ -484,7 +484,7 @@ def run_seed_from_bib(
 
     Mapea ``ImportError`` de ``bibtexparser`` a ``DependencyError`` (exit 3),
     igual que el patrón de ``[dedup]``.  El ``ImportError`` de la ruta OpenAlex
-    (httpx) NO aplica acá.
+    (httpx) NO aplica aquí.
 
     Args:
         store_path: Ruta al archivo ``.duckdb``.
@@ -523,7 +523,7 @@ def run_seed_from_bib(
     if not resolved_bib.exists():
         raise DataError(
             f"El archivo BibTeX '{resolved_bib}' no existe. "
-            "Verificá la ruta al archivo .bib."
+            "Verifica la ruta al archivo .bib."
         )
 
     try:
@@ -1008,7 +1008,7 @@ def _seed_preview_cmd(
     if bib_path is not None:
         raise UsageError(
             "--preview no aplica a --from-bib (no hay query que traducir). "
-            "Usalo con --equation, --spec, --from-list, --authors o --institution."
+            "Úsalo con --equation, --spec, --from-list, --authors o --institution."
         )
     preview_provider, preview_origin = _preview_provider(ctx, source)
     reject_email_for(preview_provider, email)
@@ -1094,7 +1094,7 @@ def _seed_preview_cmd(
     help=(
         "Ecuación de búsqueda bibliográfica (se traduce al proveedor de --source). Los términos "
         "se combinan en AND dentro de title_and_abstract.search: agregar términos "
-        "REDUCE los resultados. Usá --preview para ver la query sin gastar la "
+        "REDUCE los resultados. Usa --preview para ver la query sin gastar la "
         "llamada, o --exclude para AND NOT."
     ),
 )
@@ -1339,12 +1339,12 @@ def seed_cmd(
     \b
     --from-bib sin --resolve NO toca la red, pero deja un corpus de solo
     metadata (sin source_id de OpenAlex): chain trae 0 candidatos y build da
-    redes vacías. Para forrajear y graficar, resolvé los DOIs (requiere red a
+    redes vacías. Para forrajear y graficar, resuelve los DOIs (requiere red a
     api.openalex.org y campo doi en el .bib):
       b2g seed --from-bib semillas.bib --resolve --email <tu@email>
 
     \b
-    Para cargar un corpus curado desde un parquet sin red, usá b2g snapshot restore.
+    Para cargar un corpus curado desde un parquet sin red, usa b2g snapshot restore.
 
     \b
     Tras el seed, el estado del lazo transiciona a SEEDED.
@@ -1372,7 +1372,7 @@ def seed_cmd(
     active = [name for name, given in modes.items() if given]
     if not active:
         raise UsageError(
-            "Debés especificar un modo: --equation '<texto>', --spec <equation.yaml>, "
+            "Debes especificar un modo: --equation '<texto>', --spec <equation.yaml>, "
             "--from-bib <archivo.bib>, --from-list <refs.txt>, --authors <roster.csv> "
             "o --institution <ROR> (o --batch <ecuaciones.tsv> con --preview)."
         )
@@ -1380,14 +1380,14 @@ def seed_cmd(
         raise UsageError(
             "--authors/--institution siembran por un filtro nativo y no se "
             "combinan con --equation/--spec. Para acotar una ecuación a una "
-            "institución, escribí el filtro nativo completo: b2g seed --native "
+            "institución, escribe el filtro nativo completo: b2g seed --native "
             "--equation 'title_and_abstract.search:(…),"
             "authorships.institutions.ror:https://ror.org/<ROR>'."
         )
     if len(active) > 1:
         raise UsageError(
             f"Los modos {' y '.join(active)} son mutuamente excluyentes. "
-            "Usá exactamente uno por invocación."
+            "Usa exactamente uno por invocación."
         )
     if min_confidence is not None and list_path is None:
         raise UsageError("--min-confidence solo aplica con --from-list.")
@@ -1434,18 +1434,18 @@ def seed_cmd(
             raise UsageError(
                 "--email con --from-bib requiere --resolve (el email se usa en la "
                 "resolución DOI→source_id). "
-                "Usá: b2g seed --from-bib <archivo> --resolve --email <tu@email.com>"
+                "Usa: b2g seed --from-bib <archivo> --resolve --email <tu@email.com>"
             )
     elif do_resolve:
         raise UsageError(
             "--resolve solo es válido con --from-bib. "
-            "Para completar abstract/referencias de un corpus existente, usá "
+            "Para completar abstract/referencias de un corpus existente, usa "
             "`b2g hydrate`."
         )
     if list_path is not None and filter_flags:
         raise UsageError(
             f"{', '.join(filter_flags)} no aplica(n) con --from-list: la lista fija "
-            "qué obras se siembran. Filtrá después con `b2g curate filter`."
+            "qué obras se siembran. Filtra después con `b2g curate filter`."
         )
     confidence = (
         min_confidence if min_confidence is not None else DEFAULT_MIN_CONFIDENCE

@@ -261,7 +261,7 @@ class TestOpenAlexRateLimitMessage306:
         ["fetch_citing", "fetch_citing_batch"],
     )
     def test_mensaje_429_no_dice_conexion_ni_reintenta(self, fetch_call: str) -> None:
-        """El mensaje del 429 NO dice 'conexión' ni aconseja 'reintentá' a
+        """El mensaje del 429 NO dice 'conexión' ni aconseja 'reintenta' a
         secas; nombra explícitamente rate-limit/cuota (#306 DoD)."""
         from bib2graph.service.errors import NetworkError
 
@@ -284,7 +284,7 @@ class TestOpenAlexRateLimitMessage306:
         msg_lower = msg.lower()
         assert "conexión" not in msg_lower
         assert "conexion" not in msg_lower
-        # No debe aconsejar "reintentá"/"reintentar" sin calificar (el mensaje
+        # No debe aconsejar "reintenta"/"reintentar" sin calificar (el mensaje
         # SÍ puede decir "NO reintentar en loop" — se verifica que la única
         # mención de reintentar venga acompañada de una negación/condición).
         assert "rate-limit" in msg_lower or "cuota" in msg_lower
@@ -352,7 +352,7 @@ class TestOpenAlexRateLimitMessage306:
 
         msg = str(exc_info.value)
         # Genérico: el source no conoce el verbo (no nombra flags de chain en seed).
-        assert "reducí el alcance" in msg
+        assert "reduce el alcance" in msg
 
 
 class TestEnvelopeErrorSubcode:

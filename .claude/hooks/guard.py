@@ -50,13 +50,15 @@ def main() -> None:
     # --- Reglas sobre comandos de shell (Bash / PowerShell) ---
     if tool in ("Bash", "PowerShell"):
         if re.search(r"(^|\s|&|;|\|)npm(\s|$)", low):
-            block("Usá pnpm, no npm (preferencia firme del PO).")
+            block("Usa pnpm, no npm (preferencia firme del PO).")
 
         if re.search(r"pip\s+install", low):
-            block("Usá uv (uv add / uv sync), no pip install.")
+            block("Usa uv (uv add / uv sync), no pip install.")
 
         if re.search(r"git\s+push", low) and re.search(r"\b(main|dev)\b", low):
-            block("Push directo a main/dev prohibido. Rameá (feat/...) y abrí PR.")
+            block(
+                "Push directo a main/dev prohibido. Crea una rama (feat/...) y abre un PR."
+            )
 
         if re.match(r"\s*git\s+commit", low):
             try:
@@ -67,7 +69,7 @@ def main() -> None:
                 branch = ""
             if branch in ("main", "dev"):
                 block(
-                    f"Estás en '{branch}' (rama protegida). Rameá (feat/...) antes "
+                    f"Estás en '{branch}' (rama protegida). Crea una rama (feat/...) antes "
                     "de commitear; el trabajo va por PR."
                 )
 
@@ -146,7 +148,7 @@ def privacy_guard(tool: str, ti: dict[str, Any], cmd: str) -> None:
         detail = "; ".join(findings[:5])
         block(
             "Privacidad: esto publicaría datos personales o de investigaciones "
-            f"privadas ({detail}). Reemplazalos por datos ficticios."
+            f"privadas ({detail}). Reemplázalos por datos ficticios."
         )
 
 

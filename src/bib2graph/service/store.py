@@ -57,5 +57,5 @@ def open_store(
     except OSError as exc:
         raise StoreError(
             f"No se puede abrir el store '{path}': {exc}. "
-            "Verificá que el archivo no esté bloqueado por otro proceso."
+            "Verifica que el archivo no esté bloqueado por otro proceso."
         ) from exc

@@ -70,7 +70,7 @@ def normalize_types(values: list[str] | tuple[str, ...]) -> list[str]:
     bad = [t for t in out if not _RE_TYPE.match(t)]
     if bad:
         raise ValueError(
-            f"Tipo(s) inválido(s): {', '.join(bad)}. Usá los tipos de obra de "
+            f"Tipo(s) inválido(s): {', '.join(bad)}. Usa los tipos de obra de "
             "OpenAlex en minúscula (p. ej. article, preprint, book-chapter, review, "
             "dissertation, report)."
         )
@@ -89,7 +89,7 @@ def normalize_languages(values: list[str] | tuple[str, ...]) -> list[str]:
     bad = [x for x in out if not _RE_LANGUAGE.match(x)]
     if bad:
         raise ValueError(
-            f"Idioma(s) inválido(s): {', '.join(bad)}. Usá códigos ISO 639-1 de "
+            f"Idioma(s) inválido(s): {', '.join(bad)}. Usa códigos ISO 639-1 de "
             "dos letras (p. ej. es, pt, en)."
         )
     return out

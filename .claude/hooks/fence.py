@@ -46,7 +46,7 @@ def main() -> None:
     if first in denied:
         print(
             f"[fence] Este agente no es dueño de '{first}/' y no puede editarlo. "
-            f"Eso es artefacto de otro rol; recomendá el cambio en tu reporte.",
+            f"Eso es artefacto de otro rol; recomienda el cambio en tu reporte.",
             file=sys.stderr,
         )
         sys.exit(2)

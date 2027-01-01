@@ -21,7 +21,7 @@ from bib2graph.cycle import CycleState, apply_transition
 from bib2graph.schemas import CORPUS_SCHEMA
 
 # Targets de patch: el método en su CLASE DE DEFINICIÓN (robusto al import-path del
-# SUT — se parchea el objeto-clase compartido, no un alias). Centralizados acá para
+# SUT — se parchea el objeto-clase compartido, no un alias). Centralizados aquí para
 # que un eventual movimiento de módulo de Forager/Networks se actualice en un solo
 # lugar (epic #184, sub-tarea 8).
 _PATCH_FORAGER_CHAIN = "bib2graph.foraging.forager.Forager.chain"

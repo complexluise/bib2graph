@@ -23,7 +23,7 @@ __all__ = [
 #: Sin ``OPENALEX_API_KEY``: nunca incluye el valor de ninguna key.
 ANONYMOUS_OPENALEX = (
     "OpenAlex corre sin OPENALEX_API_KEY (modo anónimo): la cuota diaria es baja "
-    "y la paginación básica corta los resultados grandes. Definí la variable de "
+    "y la paginación básica corta los resultados grandes. Define la variable de "
     "entorno OPENALEX_API_KEY para cuota completa y paginación por cursor."
 )
 

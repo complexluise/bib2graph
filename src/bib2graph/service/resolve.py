@@ -59,7 +59,7 @@ def _open_writable(path: Path, provider: Provider | str = DEFAULT_PROVIDER) -> A
     except OSError as exc:
         raise StoreError(
             f"No se puede abrir el store '{path}': {exc}. "
-            "Verificá que el archivo no esté bloqueado por otro proceso."
+            "Verifica que el archivo no esté bloqueado por otro proceso."
         ) from exc
 
 
@@ -164,7 +164,7 @@ def _resolve_dois_on_store(
     except httpx.HTTPError as exc:
         raise NetworkError(
             f"Error de red al resolver DOIs contra OpenAlex: {exc}. "
-            "Reintentá más tarde."
+            "Reintenta más tarde."
         ) from exc
 
     # #433: qué DOIs no reconoció OpenAlex (en orden, sin repetir).
@@ -252,7 +252,7 @@ def resolve_dois(
     dependencias de stubs que mypy no puede resolver.
 
     Esta función abre y cierra su propio store.  Para el camino encadenado
-    ``seed --from-bib --resolve`` (mismo proceso), usá ``_resolve_dois_on_store``
+    ``seed --from-bib --resolve`` (mismo proceso), usa ``_resolve_dois_on_store``
     directamente pasando el store ya abierto, evitando el reopen que causaba
     segfault (#110, #93).
 

@@ -175,5 +175,5 @@ def require(provider: Provider, capability: Capability) -> None:
     raise DependencyError(
         f"El proveedor '{provider.value}' no soporta la capacidad "
         f"'{capability.value}' (declara: {declared}). "
-        "Usá otro proveedor con --source o quitá el flag que la requiere."
+        "Usa otro proveedor con --source o quita el flag que la requiere."
     )

@@ -13,8 +13,8 @@ nuevo retoma el estado del lazo sellado, si no transiciona a ``FILTERED``.
 no llama ``datetime.now()`` directamente.  El CLI (``cli/commands/snapshot.py``
 y el shim ``cli/commands/restore.py``) son adaptadores delgados.
 
-El subcomando ``snapshot create`` y ``snapshot restore`` delegan acá;
-el shim ``b2g restore`` también delega acá (fuente única — ADR 0038 §163).
+El subcomando ``snapshot create`` y ``snapshot restore`` delegan aquí;
+el shim ``b2g restore`` también delega aquí (fuente única — ADR 0038 §163).
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ def _restore_equations_from_sibling_manifest(
         params = eq.get("params") or {}
         raw_query = params.get("raw_query", eq.get("query"))
         if raw_query is None:
-            # EquationRef sin query recuperable (manifest degenerado): salteala,
+            # EquationRef sin query recuperable (manifest degenerado): sáltala,
             # no hay valor no-nulo aceptable para la columna NOT NULL.
             continue
         store.backend.persist_equation(
@@ -220,7 +220,7 @@ def _validate_label(label: str) -> str:
     """Valida ``--label``: nombre de carpeta portable (sin separadores ni ``..``)."""
     if not _LABEL_RE.match(label) or ".." in label:
         raise DataError(
-            f"--label inválido: {label!r}. Usá letras, dígitos, '.', '_' o '-' "
+            f"--label inválido: {label!r}. Usa letras, dígitos, '.', '_' o '-' "
             "(hasta 100 caracteres, sin '/' ni '..'), p. ej. 'ronda-2-curada'."
         )
     return label
@@ -252,7 +252,7 @@ def _resolve_snapshot_dir(
         if (target / "corpus.parquet").exists():
             raise DataError(
                 f"Ya existe un snapshot con --label {label!r} en '{target}'. "
-                "Elegí otro --label: snapshot create nunca pisa uno anterior."
+                "Elige otro --label: snapshot create nunca pisa uno anterior."
             )
         return target
     stamp = (created_at or datetime.now(UTC)).strftime("%Y%m%d-%H%M%S")
@@ -481,7 +481,7 @@ def run_restore(
         corpus_path: Ruta al archivo ``.parquet`` con el corpus curado.
         decided_at: Timestamp inyectado por el llamador (R2/ADR 0017).
         provider: Carril de la investigación (``workspace.json.source``).  Los
-            carriles destino NO salen de acá sino del parquet (ADR 0059 D1):
+            carriles destino NO salen de aquí sino del parquet (ADR 0059 D1):
             cada fila vuelve al carril de su columna ``provider``; un parquet
             v1 (sin la columna) se lee como ``openalex``.  ``provider`` sirve de
             carril legacy si abrir el store migra un v1, de carril cuando el
@@ -504,7 +504,7 @@ def run_restore(
     resolved = Path(corpus_path)
     if not resolved.exists():
         raise DataError(
-            f"El parquet '{resolved}' no existe. Verificá la ruta al corpus curado."
+            f"El parquet '{resolved}' no existe. Verifica la ruta al corpus curado."
         )
 
     try:
@@ -513,7 +513,7 @@ def run_restore(
     except Exception as exc:
         raise DataError(
             f"No se pudo leer el parquet '{resolved}': {exc}. "
-            "Verificá que el archivo tenga el schema canónico de bib2graph."
+            "Verifica que el archivo tenga el schema canónico de bib2graph."
         ) from exc
 
     # ADR 0059 D1: cada fila va a su carril; un parquet vacío usa el del workspace.

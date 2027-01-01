@@ -56,7 +56,7 @@ def _load_corpus_from_parquet() -> Corpus:
 def test_parquet_existe_y_carga() -> None:
     """El corpus.parquet del ejemplo existe y carga con el schema canónico.
 
-    Si este test falla, regenerá el parquet siguiendo la receta CLI
+    Si este test falla, regenera el parquet siguiendo la receta CLI
     (§Armado desde cero en ``examples/valoraciones/README.md``): seed --spec
     → curate --from-csv → enrich → snapshot. El parquet va commiteado.
     """
@@ -71,13 +71,13 @@ def test_parquet_existe_y_carga() -> None:
 
     assert n >= 50, (
         f"El corpus tiene solo {n} filas; se esperan ≥50. "
-        "Regenerá el corpus con: b2g seed --spec examples/valoraciones/equation.yaml "
+        "Regenera el corpus con: b2g seed --spec examples/valoraciones/equation.yaml "
         "(con red) + b2g curate --from-csv examples/valoraciones/curacion.csv "
         "+ b2g enrich --max-citing 25 + b2g snapshot."
     )
     assert n <= 200, (
         f"El corpus tiene {n} filas; se esperan ≤200 (corpus reducido). "
-        "Revisá el equation.yaml (max_results: 80)."
+        "Revisa el equation.yaml (max_results: 80)."
     )
 
 
@@ -132,16 +132,16 @@ def test_redes_principales_no_vacias() -> None:
 
     kinds = [a.spec.kind for a in artifacts]
     assert NetworkKind.BIBLIOGRAPHIC_COUPLING in kinds, (
-        "bibliographic_coupling ausente — verificá que el corpus tiene referencias."
+        "bibliographic_coupling ausente — verifica que el corpus tiene referencias."
     )
     assert NetworkKind.AUTHOR_COLLAB in kinds, (
-        "author_collab ausente — verificá que el corpus tiene authors_id."
+        "author_collab ausente — verifica que el corpus tiene authors_id."
     )
     assert NetworkKind.KEYWORD_COOCCURRENCE in kinds, (
-        "keyword_cooccurrence ausente — verificá que el corpus tiene keywords_id."
+        "keyword_cooccurrence ausente — verifica que el corpus tiene keywords_id."
     )
     assert NetworkKind.COCITATION in kinds, (
-        "cocitation ausente — verificá que cited_by_id está poblado (b2g enrich). "
+        "cocitation ausente — verifica que cited_by_id está poblado (b2g enrich). "
         "El corpus del Ciclo B debe tener 10 accepted con cited_by_id."
     )
 
@@ -151,11 +151,11 @@ def test_redes_principales_no_vacias() -> None:
         kind = artifact.spec.kind
         assert g.number_of_nodes() > 0, (
             f"La red '{kind}' no tiene nodos. "
-            "Revisá el corpus de ejemplo o los proyectores."
+            "Revisa el corpus de ejemplo o los proyectores."
         )
         assert g.number_of_edges() > 0, (
             f"La red '{kind}' no tiene aristas. "
-            "Revisá que el corpus tenga datos suficientes para proyectar aristas."
+            "Revisa que el corpus tenga datos suficientes para proyectar aristas."
         )
 
 
@@ -183,7 +183,7 @@ def test_cocitacion_con_datos() -> None:
     papers_with_cited = sum(1 for v in cited_col if v)
     assert papers_with_cited > 0, (
         "Se esperaba cited_by_id poblado en al menos un paper (los accepted). "
-        "Regenerá el corpus con: b2g enrich --max-citing 25 "
+        "Regenera el corpus con: b2g enrich --max-citing 25 "
         "(requiere red; el corpus.parquet commiteado ya tiene cited_by_id)."
     )
 
@@ -194,7 +194,7 @@ def test_cocitacion_con_datos() -> None:
     assert NetworkKind.COCITATION in kinds, (
         "Se esperaba que co-citación estuviera presente (cited_by_id poblado). "
         f"Redes presentes: {kinds}. "
-        "Verificá que el corpus.parquet commiteado proviene del Ciclo B."
+        "Verifica que el corpus.parquet commiteado proviene del Ciclo B."
     )
 
     # La red de co-citación debe tener datos

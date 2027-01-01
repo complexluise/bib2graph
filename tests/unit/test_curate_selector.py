@@ -11,7 +11,7 @@ Cubre:
   3. ``curate accept``/``curate reject`` --year-gte/--query (CLI).
   4. Combinación ``--ids`` + selector → unión.
   5. ``--ids`` solo sigue funcionando (regresión, ya cubierto en
-     test_curate_grp.py, pero se repite acá el caso límite sin selector).
+     test_curate_grp.py, pero se repite aquí el caso límite sin selector).
   6. Envelope ``--json`` con conteos correctos.
   7. Sin ``--ids`` ni selector → error de uso (exit 1).
 

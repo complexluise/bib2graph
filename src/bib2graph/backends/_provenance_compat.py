@@ -47,7 +47,7 @@ def migrate_provenance_event(
 
     1. Si el evento **ya** trae ``source_kind`` válido (``"seed_equation"`` /
        ``"chaining_forward"`` / ``"chaining_backward"``) → no se toca
-       (idempotencia: doble migración o post-D2 que pasa por acá).
+       (idempotencia: doble migración o post-D2 que pasa por aquí).
     2. Si ``equation_id`` empieza con un prefijo conocido
        (``chaining:forward`` o ``chaining:backward``), sea solo el prefijo o
        con un ID pegado (``chaining:forward:W12345``) → ``source_kind`` se

@@ -84,7 +84,7 @@ def read_text_lenient(path: str | Path) -> tuple[str, str | None]:
         text = raw.decode("cp1252", errors="replace")
         return text, (
             f"'{path}' no es UTF-8: se leyó como Windows-1252 (cp1252). "
-            "Revisá acentos y comillas; para evitarlo, guardalo como UTF-8."
+            "Revisa acentos y comillas; para evitarlo, guárdalo como UTF-8."
         )
 
 

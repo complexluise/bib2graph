@@ -142,19 +142,19 @@ def _build_rate_limit_message(
     if has_key:
         msg += (
             "La API key ya está configurada: el límite de tasa aplica igualmente. "
-            "Esperá antes de reintentar o reducí el volumen (ADR 0042). "
+            "Espera antes de reintentar o reduce el volumen (ADR 0042). "
         )
     else:
         msg += (
             "El rol sembrador de S2 prácticamente exige una API key (ADR 0042, "
-            "D2). Remedio: obtené una API key gratuita de Semantic Scholar "
-            "(https://www.semanticscholar.org/product/api#api-key) y exportala "
+            "D2). Remedio: obtén una API key gratuita de Semantic Scholar "
+            "(https://www.semanticscholar.org/product/api#api-key) y expórtala "
             "en la variable de entorno S2_API_KEY (desde Python también sirve "
             "SemanticScholarSource(api_key='tu-key')). El forrajeo (fetch_works_by_ids/fetch_citing_batch) sí "
             "funciona sin key a bajo volumen. Ver ADR 0042. "
         )
     if retry_after:
-        msg += f"S2 indicó Retry-After: {retry_after} (esperá ese tiempo)."
+        msg += f"S2 indicó Retry-After: {retry_after} (espera ese tiempo)."
     return msg.rstrip()
 
 
@@ -163,7 +163,7 @@ def _msg_upstream_timeout_504(endpoint: str) -> str:
     return (
         f"Semantic Scholar respondió 504 (Gateway Timeout) en {endpoint} tras "
         "agotar los reintentos: la petición tardó demasiado upstream. "
-        "Simplificá la query (menos términos, max_results más chico) y reintentá."
+        "Simplifica la query (menos términos, max_results más chico) y reintenta."
     )
 
 
@@ -374,7 +374,7 @@ class SemanticScholarSource:
             raise ValueError(
                 f"max_results={max_results} fuera de rango: /paper/search de "
                 f"Semantic Scholar admite offset+limit <= {_MAX_SEARCH_RESULTS}; "
-                f"usá un valor entre 1 y {_MAX_SEARCH_RESULTS}."
+                f"usa un valor entre 1 y {_MAX_SEARCH_RESULTS}."
             )
         # Resolución de api_key: argumento > entorno > ausencia (D2, ADR 0042)
         self._api_key = api_key or os.environ.get("S2_API_KEY")
@@ -598,7 +598,7 @@ class SemanticScholarSource:
         """No implementado: carga desde archivo S2 no soportada todavía.
 
         Decisión del PO: declarado explícitamente (fallar fuerte, no cablear
-        un stub silencioso), no diferido en silencio. Usá ``seed()`` para
+        un stub silencioso), no diferido en silencio. Usa ``seed()`` para
         sembrar por query o ``fetch_works_by_ids()`` para materializar IDs
         conocidos.
 
@@ -610,7 +610,7 @@ class SemanticScholarSource:
         """
         raise NotImplementedError(
             "SemanticScholarSource: carga desde archivo S2 no soportada "
-            "todavía; usá seed() para sembrar por query o "
+            "todavía; usa seed() para sembrar por query o "
             "fetch_works_by_ids()/fetch_citing_batch() para materializar "
             "candidatos. Ver ADR 0042."
         )

@@ -91,15 +91,15 @@ FORBIDDEN = "FORBIDDEN"
 MSG_UPSTREAM_TIMEOUT = (
     "El servidor del proveedor tardó demasiado en responder (timeout) tras"
     " agotar los reintentos. No indica un problema de tu conexión: suele ser"
-    " lentitud transitoria del upstream. Reintentá en unos minutos o reducí el"
+    " lentitud transitoria del upstream. Reintenta en unos minutos o reduce el"
     " alcance de la consulta (--max-results / --top más chicos)."
 )
 
 MSG_SERVER_DISCONNECTED = (
     "El servidor del proveedor cortó la conexión sin responder tras agotar los"
     " reintentos. No indica un problema de tu conexión a internet: suele ser"
-    " una caída o sobrecarga transitoria del upstream. Reintentá en unos"
-    " minutos o reducí el alcance de la consulta (--max-results / --top más"
+    " una caída o sobrecarga transitoria del upstream. Reintenta en unos"
+    " minutos o reduce el alcance de la consulta (--max-results / --top más"
     " chicos)."
 )
 
@@ -108,14 +108,14 @@ MSG_AUTH_OR_QUOTA_401 = (
     "OpenAlex respondió 401 (Unauthorized). Sin OPENALEX_API_KEY la cuota"
     " gratis se agota y OpenAlex responde 401 (no solo 429); también ocurre"
     " con una key inválida. No es un problema de conexión. Remedio:"
-    " configurá OPENALEX_API_KEY (variable de entorno o api_key=...) con una"
-    " key válida, o esperá el reset de cuota. Evitá reintentar en loop."
+    " configura OPENALEX_API_KEY (variable de entorno o api_key=...) con una"
+    " key válida, o espera el reset de cuota. Evita reintentar en loop."
 )
 
 MSG_FORBIDDEN_403 = (
     "OpenAlex respondió 403 (Forbidden). No es un fallo de"
-    " conectividad: revisá la allowlist de dominios, el proxy o el firewall del"
-    " entorno (debe permitir api.openalex.org) y, si usás OPENALEX_API_KEY,"
+    " conectividad: revisa la allowlist de dominios, el proxy o el firewall del"
+    " entorno (debe permitir api.openalex.org) y, si usas OPENALEX_API_KEY,"
     " que sea válida."
 )
 
@@ -161,21 +161,21 @@ DOAJ_HOST = "doaj.org"
 
 MSG_AUTH_OR_QUOTA_401_S2 = (
     "Semantic Scholar respondió 401 (Unauthorized). La S2_API_KEY es inválida"
-    " o está vencida. No es un problema de conexión. Remedio: configurá"
-    " S2_API_KEY (variable de entorno) con una key válida o quitala para usar"
-    " el pool compartido. Evitá reintentar en loop."
+    " o está vencida. No es un problema de conexión. Remedio: configura"
+    " S2_API_KEY (variable de entorno) con una key válida o quítala para usar"
+    " el pool compartido. Evita reintentar en loop."
 )
 
 MSG_FORBIDDEN_403_S2 = (
     "Semantic Scholar respondió 403 (Forbidden). No es un fallo de"
-    " conectividad: revisá que S2_API_KEY sea válida y la allowlist/proxy/"
+    " conectividad: revisa que S2_API_KEY sea válida y la allowlist/proxy/"
     "firewall del entorno (debe permitir api.semanticscholar.org)."
 )
 
 MSG_AUTH_OR_QUOTA_401_DOAJ = (
     "DOAJ respondió 401 (Unauthorized). La API pública de DOAJ no requiere"
-    " key para buscar: revisá el proxy del entorno. No es un problema de"
-    " conexión. Evitá reintentar en loop."
+    " key para buscar: revisa el proxy del entorno. No es un problema de"
+    " conexión. Evita reintentar en loop."
 )
 
 MSG_FORBIDDEN_403_DOAJ = (
@@ -186,12 +186,12 @@ MSG_FORBIDDEN_403_DOAJ = (
 
 MSG_AUTH_OR_QUOTA_401_GENERIC = (
     "El proveedor respondió 401 (Unauthorized). No es un problema de conexión:"
-    " revisá las credenciales/API key del proveedor. Evitá reintentar en loop."
+    " revisa las credenciales/API key del proveedor. Evita reintentar en loop."
 )
 
 MSG_FORBIDDEN_403_GENERIC = (
     "El proveedor respondió 403 (Forbidden). No es un fallo de conectividad:"
-    " revisá la allowlist de dominios, el proxy o el firewall del entorno y las"
+    " revisa la allowlist de dominios, el proxy o el firewall del entorno y las"
     " credenciales del proveedor."
 )
 

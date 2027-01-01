@@ -236,7 +236,7 @@ def test_comunidades_identicas_entre_dos_runs_pipeline(tmp_path: Path) -> None:
     )
 
     # Run B (store distinto, mismo parquet): solo restore + comunidades.
-    # No se reconstruye run_build: su determinismo de output no se asevera acá
+    # No se reconstruye run_build: su determinismo de output no se asevera aquí
     # (la aserción es sobre las comunidades de Networks.quick).
     store_b = tmp_path / "runB.duckdb"
     run_restore(store_b, slice_parquet)
@@ -296,7 +296,7 @@ def test_corpus_hash_coherente_store_vs_arrow_puro(tmp_path: Path) -> None:
     corpus_arrow = Corpus.from_arrow(table)
     # #88: la ingesta (run_restore) normaliza+deduplica el corpus. Aplicamos la
     # MISMA transformación al path Arrow puro para comparar el mismo contenido —
-    # lo que se testea acá es el transporte (DuckDB vs Arrow), no el dedup.
+    # lo que se testea aquí es el transporte (DuckDB vs Arrow), no el dedup.
     # applied_at no entra al corpus_hash (R2), así que no afecta la comparación.
     from datetime import UTC, datetime
 

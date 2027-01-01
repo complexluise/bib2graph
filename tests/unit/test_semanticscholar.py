@@ -321,7 +321,7 @@ def test_seed_429_con_key_no_pide_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
     msg = str(exc_info.value)
     assert "ya está configurada" in msg
-    assert "obtené una API key" not in msg
+    assert "obtén una API key" not in msg
     assert exc_info.value.subcode == "RATE_LIMITED"
 
 

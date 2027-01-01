@@ -2,7 +2,7 @@
 
 Verifica:
 - ``doi_to_url``: caso base ya cubierto en otros tests (test_service_reads.py,
-  test_decorate.py); acá solo se agregan casos límite (None, string vacío).
+  test_decorate.py); aquí solo se agregan casos límite (None, string vacío).
 - ``openalex_id_to_url``: derivación análoga desde ``source_id`` (OpenAlex).
 - ``resolve_paper_url``: DOI-first, fallback a OpenAlex, None si no hay nada.
 

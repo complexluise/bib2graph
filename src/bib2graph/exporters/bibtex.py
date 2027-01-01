@@ -32,7 +32,7 @@ import pyarrow as pa
 from bib2graph.constants import Col
 
 #: ADR 0072: ``work_type`` -> ``@tipo`` BibTeX.  Sin ``work_type`` o con uno que
-#: no está acá, ``@article`` (default congelado de ADR 0050 D4).
+#: no está aquí, ``@article`` (default congelado de ADR 0050 D4).
 WORK_TYPE_TO_BIBTEX: dict[str, str] = {
     "article": "article",
     "review": "article",
@@ -275,7 +275,7 @@ class BibtexExporter:
         except ImportError as exc:
             raise ImportError(
                 "bibtexparser no está instalado. "
-                'Instalá el extra: pip install "bib2graph[bibtex]" '
+                'Instala el extra: pip install "bib2graph[bibtex]" '
                 "o uv sync --extra bibtex"
             ) from exc
 

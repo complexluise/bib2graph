@@ -556,7 +556,7 @@ def test_integracion_from_bib_resolve_cierra_gap1(tmp_path: Path) -> None:
         transport=transport,
     )
 
-    # 1. No crasheó (si llegamos acá, el segfault fue corregido)
+    # 1. No crasheó (si llegamos aquí, el segfault fue corregido)
     assert seed_data["papers_added"] > 0, "El .bib cargó 0 papers"
     assert seed_data["total_papers"] >= seed_data["papers_added"]
 

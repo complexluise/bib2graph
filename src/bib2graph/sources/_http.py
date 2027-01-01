@@ -34,7 +34,7 @@ def timeout_network_error(
     """``NetworkError`` tipado (``UPSTREAM_TIMEOUT``) para fallos transitorios agotados.
 
     El mensaje dice que el *servidor* tardó en responder o cortó la conexión
-    (no "verificá tu conexión") y sugiere reintentar (H7, N3).
+    (no "verifica tu conexión") y sugiere reintentar (H7, N3).
     """
     msg = (
         MSG_UPSTREAM_TIMEOUT

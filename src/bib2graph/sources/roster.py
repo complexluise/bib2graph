@@ -5,7 +5,7 @@ encabezado o ``.txt`` con uno por línea), normaliza ids de OpenAlex (``A…``),
 ORCID y ROR, y compila el filtro nativo de OpenAlex que usa ``seed``
 (``authorships.author.id:A1|A2``, ``authorships.institutions.ror:…``).
 
-Un nombre sin id **no** se convierte en id acá: la desambiguación (candidatos
+Un nombre sin id **no** se convierte en id aquí: la desambiguación (candidatos
 con ORCID, afiliación y obras) la orquesta ``cli/commands/_seed_lists.py`` y la
 confirma el usuario escribiendo el id en el roster.
 """
@@ -143,7 +143,7 @@ def load_author_roster(path: str | Path) -> list[RosterEntry]:
     """
     p = Path(path)
     if not p.exists():
-        raise FileNotFoundError(f"El roster '{p}' no existe. Verificá la ruta.")
+        raise FileNotFoundError(f"El roster '{p}' no existe. Verifica la ruta.")
     text = p.read_text(encoding="utf-8-sig")
     suffix = p.suffix.lower()
     if suffix == ".tsv":
@@ -161,7 +161,7 @@ def _check_size(values: list[str], what: str) -> None:
     if len(values) > MAX_FILTER_VALUES:
         raise ValueError(
             f"{len(values)} {what} superan el máximo de {MAX_FILTER_VALUES} valores "
-            "por filtro de OpenAlex: partí la lista y sembrá los lotes en serie en el "
+            "por filtro de OpenAlex: parte la lista y siembra los lotes en serie en el "
             "mismo workspace."
         )
 
@@ -207,7 +207,7 @@ def parse_institutions(values: list[str]) -> tuple[str, list[str]]:
                 )
     if rors and inst_ids:
         raise ValueError(
-            "--institution mezcla ROR e ids I… de OpenAlex: usá un solo tipo por seed."
+            "--institution mezcla ROR e ids I… de OpenAlex: usa un solo tipo por seed."
         )
     if not rors and not inst_ids:
         raise ValueError("--institution está vacío.")

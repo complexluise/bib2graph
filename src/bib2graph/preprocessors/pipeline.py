@@ -12,7 +12,7 @@ garantizando que no pueden diverger (issue #175, ADR 0031).
 
 Fuente única:
   ``THRESHOLD_AUTHORS`` y ``THRESHOLD_KEYWORDS`` son la fuente canónica.  No
-  dupliques estos valores en ningún otro módulo; importalos desde acá.
+  dupliques estos valores en ningún otro módulo; impórtalos desde aquí.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ THRESHOLD_AUTHORS: float = 0.92
 THRESHOLD_KEYWORDS: float = 0.90
 
 
-#: Versión de la semántica de ``normalize_and_dedup``.  Subila si cambia lo que
+#: Versión de la semántica de ``normalize_and_dedup``.  Súbela si cambia lo que
 #: la pipeline hace con una fila (normalize, dedup, DOI): invalida la marca de
 #: punto fijo de los stores (ADR 0071) y fuerza una ingesta completa.
 INGEST_PIPELINE_VERSION = "1"

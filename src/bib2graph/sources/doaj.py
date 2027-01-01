@@ -291,8 +291,8 @@ class DoajSource:
             retry_after = last_exc.response.headers.get("Retry-After")
             msg = (
                 "DOAJ respondió 429 (Too Many Requests) tras agotar los "
-                "reintentos. El search es público y sin key: esperá antes de "
-                "reintentar o reducí el volumen (--max-results)."
+                "reintentos. El search es público y sin key: espera antes de "
+                "reintentar o reduce el volumen (--max-results)."
             )
             if retry_after:
                 msg += f" DOAJ indicó Retry-After: {retry_after}."
@@ -300,8 +300,8 @@ class DoajSource:
         if status == 504:
             raise NetworkError(
                 "DOAJ respondió 504 (Gateway Timeout) tras agotar los "
-                "reintentos: la petición tardó demasiado upstream. Simplificá "
-                "la query (menos términos, max_results más chico) y reintentá.",
+                "reintentos: la petición tardó demasiado upstream. Simplifica "
+                "la query (menos términos, max_results más chico) y reintenta.",
                 subcode="UPSTREAM_TIMEOUT",
             ) from last_exc
         raise last_exc
@@ -412,9 +412,9 @@ class DoajSource:
             NotImplementedError: Siempre (fallar fuerte, como ``BibtexSource.seed``).
         """
         raise NotImplementedError(
-            "DoajSource: carga desde archivo no soportada; usá seed() con una "
+            "DoajSource: carga desde archivo no soportada; usa seed() con una "
             "query nativa de DOAJ (b2g seed --equation ... --source doaj). "
-            "Para un .bib usá b2g seed --from-bib."
+            "Para un .bib usa b2g seed --from-bib."
         )
 
 

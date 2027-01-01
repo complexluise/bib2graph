@@ -36,7 +36,7 @@ def test_tres_caminos_sugieren_el_mismo_comando(tmp_path: Path) -> None:
     chain = run_chain(store_path, direction="forward", preview=True)
     chain_text = " ".join(chain["warnings"])
     assert COCITATION_FIX_COMMAND in chain_text
-    assert "Ejecutá ``b2g build`` primero" not in chain_text
+    assert "Ejecuta ``b2g build`` primero" not in chain_text
 
     # 3) build (semillas sin aceptar → no corre la pasada cited_by)
     build = run_build(store_path)

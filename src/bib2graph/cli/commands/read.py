@@ -274,7 +274,7 @@ _STATS_MISSING_KEY: dict[str, str] = {
         "vez por cada autor/institución/keyword). 'label' agrupa por la etiqueta "
         "de la ecuación que trajo cada paper (seed --label; un paper puede sumar "
         "en varias). 'type' agrupa por tipo de obra (article, preprint, book…; "
-        "key null = sin dato: completalo con 'b2g hydrate --missing type')."
+        "key null = sin dato: complétalo con 'b2g hydrate --missing type')."
     ),
 )
 @click.option(
@@ -649,7 +649,7 @@ def refs_cmd(
     provider, origin = resolve_provider(source, ws)
     reject_email_for(provider, email)
     if no_network and (budget is not None or email is not None):
-        raise UsageError("--no-network no usa red: quitá --budget/--email.")
+        raise UsageError("--no-network no usa red: quita --budget/--email.")
     refs_source = None if no_network else _refs_source(provider, email)
     data = get_refs(
         ws,

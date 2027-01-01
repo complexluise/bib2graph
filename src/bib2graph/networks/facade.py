@@ -304,7 +304,7 @@ def _build_artifact(
             # Warning accionable: no crashear (D3 — manejo de atributo inexistente).
             logger.warning(
                 "assortativity_attribute='%s' no existe en los nodos del grafo "
-                "ni como columna en el corpus. Verificá el nombre del atributo. "
+                "ni como columna en el corpus. Verifica el nombre del atributo. "
                 "Asortatividad no calculada para la red '%s'.",
                 attr,
                 spec.kind,

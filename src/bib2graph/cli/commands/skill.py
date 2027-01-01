@@ -223,7 +223,7 @@ def _locate_skill_source(skill: str = DEFAULT_SKILL) -> Path:
 
     raise RuntimeError(
         f"No se puede localizar el directorio de la skill vendida '{skill}'. "
-        "Verificá que el paquete bib2graph esté instalado correctamente "
+        "Verifica que el paquete bib2graph esté instalado correctamente "
         f"(src/bib2graph/{'/'.join(parts)}/ debe contener SKILL.md)."
     )
 
@@ -291,7 +291,7 @@ def _expand_skills(skill: str) -> list[str]:
         raise UsageError(
             f"Skill '{skill}' no existe. "
             f"Skills disponibles: {sorted(_SKILLS)} (o '{ALL_SKILLS}'). "
-            "Corré `b2g skill providers` para ver la lista completa."
+            "Ejecuta `b2g skill providers` para ver la lista completa."
         )
     return [skill]
 
@@ -337,7 +337,7 @@ def run_skill_add(
         raise UsageError(
             f"Provider '{provider}' no soportado. "
             f"Providers disponibles: {sorted(_PROVIDERS)}. "
-            "Corré `b2g skill providers` para ver la lista completa."
+            "Ejecuta `b2g skill providers` para ver la lista completa."
         )
     names = _expand_skills(skill)
 
@@ -356,7 +356,7 @@ def run_skill_add(
         if dest.exists() and not identical and not force:
             raise UsageError(
                 f"El destino ya existe y difiere de la versión vendida: {dest}. "
-                "Usá --force para pisar la instalación existente."
+                "Usa --force para pisar la instalación existente."
             )
         plan.append((name, source, dest, identical))
 
@@ -448,7 +448,7 @@ def skill_grp(ctx: click.Context) -> None:
     skills del cliente. La skill mapeo-estado-arte (--skill) trae además
     assets YAML y scripts Python A-E: add NO los ejecuta; los corre el
     investigador con uv run (dependencias en el extra [mapeo]).
-    Auditalas antes con:
+    Audítalas antes con:
     python -c "import bib2graph,pathlib;print(pathlib.Path(bib2graph.__file__).parent)"
 
     Ejemplos:
@@ -561,7 +561,7 @@ def add_cmd(
             "Qué hace (a grandes rasgos):\n"
             f"  {item['how_to']}\n"
             "\n"
-            "Agente (cualquier proveedor): leé este archivo para operarla →\n"
+            "Agente (cualquier proveedor): lee este archivo para operarla →\n"
             f"  {item['skill_md']}"
         )
         if item["skill"] == DEFAULT_SKILL:

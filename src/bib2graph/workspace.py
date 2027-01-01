@@ -93,9 +93,9 @@ class WorkspaceNotFoundError(Exception):
         if message is None:
             message = (
                 "No se encontró un workspace activo.\n"
-                "  • Creá uno con: b2g init <nombre> (o b2g init . para el directorio actual)\n"
-                "  • O apuntá a uno con: --workspace <carpeta>\n"
-                "  • O exportá la variable: export B2G_WORKSPACE=<carpeta>"
+                "  • Crea uno con: b2g init <nombre> (o b2g init . para el directorio actual)\n"
+                "  • O apunta a uno con: --workspace <carpeta>\n"
+                "  • O exporta la variable: export B2G_WORKSPACE=<carpeta>"
             )
         super().__init__(message)
 
@@ -222,7 +222,7 @@ class Workspace:
         if manifest_path.exists():
             raise WorkspaceExistsError(
                 f"Ya existe un workspace en '{root}'. "
-                "Si querés reiniciarlo, borrá workspace.json manualmente."
+                "Si quieres reiniciarlo, borra workspace.json manualmente."
             )
 
         root.mkdir(parents=True, exist_ok=True)
@@ -268,7 +268,7 @@ class Workspace:
         if not manifest_path.exists():
             raise WorkspaceNotFoundError(
                 f"No se encontró workspace.json en '{root}'. "
-                "¿Es esta la carpeta correcta? Podés crear el workspace con "
+                "¿Es esta la carpeta correcta? Puedes crear el workspace con "
                 f"'b2g init {root.name}' o apuntar a otro con '--workspace <carpeta>'."
             )
         manifest = _read_manifest(manifest_path)
@@ -535,7 +535,7 @@ def _read_manifest(path: Path) -> WorkspaceManifest:
             raise WorkspaceManifestError(
                 f"workspace.json ('{path}') tiene un 'source' inválido: "
                 f"{raw.get('source')!r}. Proveedores válidos: {valid}. "
-                "Corregí el campo 'source' del archivo."
+                "Corrige el campo 'source' del archivo."
             ) from exc
         raise WorkspaceManifestError(
             f"workspace.json ('{path}') es inválido: {exc}"

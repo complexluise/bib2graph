@@ -159,7 +159,7 @@ def _entry_to_row(
 
 
 #: ADR 0072: ``@tipo`` de BibTeX -> vocabulario de ``type`` de OpenAlex.  Un tipo
-#: que no está acá (``@misc``, ``@online``…) queda como ``other``.
+#: que no está aquí (``@misc``, ``@online``…) queda como ``other``.
 BIBTEX_TO_WORK_TYPE: dict[str, str] = {
     "article": "article",
     "inproceedings": "article",
@@ -343,7 +343,7 @@ class BibtexSource:
         except ImportError as exc:
             raise ImportError(
                 "bibtexparser no está instalado. "
-                'Instalá el extra: pip install "bib2graph[bibtex]" '
+                'Instala el extra: pip install "bib2graph[bibtex]" '
                 "o uv sync --extra bibtex"
             ) from exc
 
@@ -360,7 +360,7 @@ class BibtexSource:
             # este try/except captura errores graves del parser (p.ej. encoding inesperado).
             raise ValueError(
                 f"Error al parsear el archivo BibTeX '{path}': {exc}. "
-                "Verificá que el archivo esté bien formado (codificación UTF-8, llaves balanceadas)."
+                "Verifica que el archivo esté bien formado (codificación UTF-8, llaves balanceadas)."
             ) from exc
 
         # R5: detectar si el parser encontró errores/warnings internos y avisar.
