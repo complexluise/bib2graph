@@ -122,7 +122,7 @@ def create_cmd(
     # ADR 0029: usar snapshots_dir del workspace si no se especifica --out-dir
     ws = resolve_workspace(ctx.obj)
     effective_out_dir: Path = Path(out_dir) if out_dir is not None else ws.snapshots_dir
-    # ADR 0057 D1: sin --source, todos los carriles; con --source, solo ese.
+    # ADR 0059 D1: sin --source, todos los carriles; con --source, solo ese.
     provider = resolve_provider(source, ws) if source is not None else None
 
     data = run_snapshot(

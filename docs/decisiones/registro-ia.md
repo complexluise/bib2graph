@@ -526,3 +526,13 @@ equivalencias sin cambiar ids, #360 `build` sin rechazados por defecto). Las fil
 | 0056.1 | **Token nuevo `active` como default de `build`**, con `all` intacto como inclusión explícita (no cambiar la semántica de `all` ni pasar a `accepted`) | `all` tiene que seguir significando "todo" (también en `export`); `accepted` deja afuera los candidatos sin curar y rompería el one-shot | Alta: es un default | Pendiente |
 | 0056.2 | **`build` sella `networks/.scope` y `status` compara contra `scoped(scope sellado)`**; sin sello = `all` | `build` sella el hash filtrado y `status` compara contra el carril completo: con el default nuevo, todo corpus con un rechazo quedaría *stale* para siempre. Arregla también `--scope accepted|seeds` | Alta | Pendiente |
 | 0056.3 | **`read top` se alinea** (`--scope`, default `active`); `chain` y `export` aceptan `active` pero **no cambian su default** | `read top` lee la misma red que `build`. `chain` forrajea desde semillas (ADR 0020) y `export` serializa el corpus con su estado (PRISMA): cambiarles el default es otra decisión | Alta | Pendiente |
+
+## 2026-12-31 — Scope del build en el Arrow y `read stats` por idioma/proveedor (ADR 0057)
+
+Hallazgos O1/O3 de la e2e de 0.16.0 (#385, #384). Diseño concreto propuesto por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0057.1 | **Clave nueva `network_corpus_scope`** en la metadata del Arrow (no reusar `network_scope`) | `network_scope` ya significa el scope de la `NetworkSpec` (ADR 0052); cambiarlo rompería a quien lo lee | Alta: es aditiva | Pendiente |
+| 0057.2 | **Vocab CLI** (`seeds`, no `seeds_only`) en la metadata y el envelope | Es el que el usuario tipea en `build --scope` y el que expone `data.scope` del build | Alta | Pendiente |
+| 0057.3 | **`read stats --group-by provider` cuenta todos los carriles** (`main.corpus`) e ignora `--source` | Dentro de un carril `provider` es constante: agrupar ahí no audita nada | Media: restringirlo al carril cambiaría `total` | Pendiente |

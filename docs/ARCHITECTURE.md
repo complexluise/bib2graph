@@ -376,7 +376,7 @@ a stderr + `warnings[]` (retiro **0.11.0**), salvo `thesaurus` que se retiró si
 **Transiciones automáticas:** `seed`→`SEEDED` (con estado previo = `reseed`, ronda++),
 `chain`→`FORAGED`, `chain --since`→`MONITORED`, `curate filter`→`FILTERED`, `build`→`BUILT`,
 `snapshot restore`→`FILTERED` (un workspace nuevo retoma el estado sellado en el snapshot, ADR
-0057); el resto transversal. El **contrato de salida** (envelope `schema="1"`,
+0059); el resto transversal. El **contrato de salida** (envelope `schema="1"`,
 exit codes, FSM) no cambia. **Artefactos one-shot honestos:** el `--json` de `build`, `snapshot
 create` y `read top` lleva un bloque aditivo **`maturity`** que autodeclara el resultado como borrador
 sin pulir. Contrato vivo de la superficie en [`API.md`](API.md) §Convenciones CLI.

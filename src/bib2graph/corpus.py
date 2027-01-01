@@ -88,7 +88,7 @@ def read_corpus_parquet(
         Tabla Arrow con exactamente ``CORPUS_SCHEMA``.
     """
     path = Path(path)
-    table = pq.read_table(str(path))  # type: ignore[no-untyped-call]
+    table = pq.read_table(str(path))
     meta = table.schema.metadata or {}
     sealed = meta.get(_PARQUET_SCHEMA_VERSION_KEY)
     pre_v3 = False
@@ -442,7 +442,7 @@ class Manifest(BaseModel):
     Se serializa a ``manifest.json`` junto al ``corpus.parquet`` del snapshot.
     Los campos obligatorios no tienen default; los opcionales sí (D5).
 
-    ``loop_state``/``loop_round`` (ADR 0057 D2): estado y ronda del lazo del
+    ``loop_state``/``loop_round`` (ADR 0059 D2): estado y ronda del lazo del
     workspace al sellar el snapshot; ``None`` en un manifest anterior o en un
     corpus que no salió de un store.
     """
@@ -629,9 +629,10 @@ class Corpus:
 
         if scope == "active":
             filtered = table.filter(
-                pc.invert(  # type: ignore[attr-defined]
-                    pc.equal(  # type: ignore[attr-defined]
-                        table.column(Col.CURATION_STATUS), CurationStatus.REJECTED
+                pc.invert(
+                    pc.equal(
+                        table.column(Col.CURATION_STATUS),
+                        pa.scalar(CurationStatus.REJECTED.value),
                     )
                 )
             )
@@ -644,15 +645,17 @@ class Corpus:
             filtered = table.filter(mask)
         elif scope == "accepted":
             is_seed_mask = table.column(Col.IS_SEED)
-            is_accepted_mask = pc.equal(  # type: ignore[attr-defined]
-                table.column(Col.CURATION_STATUS), CurationStatus.ACCEPTED
+            is_accepted_mask = pc.equal(
+                table.column(Col.CURATION_STATUS),
+                pa.scalar(CurationStatus.ACCEPTED.value),
             )
-            is_rejected_mask = pc.equal(  # type: ignore[attr-defined]
-                table.column(Col.CURATION_STATUS), CurationStatus.REJECTED
+            is_rejected_mask = pc.equal(
+                table.column(Col.CURATION_STATUS),
+                pa.scalar(CurationStatus.REJECTED.value),
             )
-            mask = pc.and_(  # type: ignore[attr-defined]
-                pc.or_(is_seed_mask, is_accepted_mask),  # type: ignore[attr-defined]
-                pc.invert(is_rejected_mask),  # type: ignore[attr-defined]
+            mask = pc.and_(
+                pc.or_(is_seed_mask, is_accepted_mask),
+                pc.invert(is_rejected_mask),
             )
             filtered = table.filter(mask)
         else:
@@ -902,7 +905,7 @@ class Corpus:
                 _PARQUET_SCHEMA_VERSION_KEY: SCHEMA_VERSION.encode("utf-8"),
             }
         )
-        pq.write_table(table, path / "corpus.parquet")  # type: ignore[no-untyped-call]
+        pq.write_table(table, path / "corpus.parquet")
         (path / "manifest.json").write_text(
             manifest.model_dump_json(indent=2), encoding="utf-8"
         )

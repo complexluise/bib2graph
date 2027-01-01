@@ -70,7 +70,7 @@ ciclo, ADR 0045 #259 — ver §Envelope), `migration_v4_conflicts` (hasta 10 ids
 migración v3→v4 aún no re-decididos, ADR 0054) + `migration_v4_conflicts_total` (total real, aditivo),
 `store_schema_version` (versión del `library.duckdb` en `store_meta`, §4.0; no confundir con
 `workspace.json.schema_version`, que versiona el formato del manifest del workspace; ADR
-[0057](decisiones/0057-snapshot-de-workspace-estado-y-fusion-v4.md) D2), `networks_cache_stale: bool` (+ `warnings` accionable
+[0059](decisiones/0059-snapshot-de-workspace-estado-y-fusion-v4.md) D2), `networks_cache_stale: bool` (+ `warnings` accionable
 cuando la cache de `networks/` quedó obsoleta: compara contra el hash del carril sellado **filtrado por
 el scope sellado** en `networks/.scope`, o `all` si la cache no lo tiene; 0.16.0, ADR
 [0056](decisiones/0056-build-excluye-rechazados-scope-active.md); solo se evalúa si el carril consultado
@@ -138,10 +138,17 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
   = papers **nuevos netos** en el carril (antes informaba lo traído); `papers_fetched` = lo que trajo el
   proveedor; `papers_existing` = traídos cuyo id ya estaba en el carril antes de sembrar; `papers_duplicated_in_batch` (aditivo) = traídos colapsados por dedup dentro del mismo lote; invariante `papers_fetched == papers_added + papers_existing + papers_duplicated_in_batch`; `skipped_entries` (solo `--from-bib`, aditivo) = entradas `.bib` descartadas por no tener título (no cuentan en `papers_fetched`; van a `data.warnings`/envelope `warnings`, sin `UserWarning` crudo por stderr); `untitled` = registros ingestados con título
   vacío (además, `warning`). Falta `bibtexparser`
-  (`[bibtex]`) → `DependencyError` exit 3; archivo inexistente / `.bib` mal formado → `DataError` exit 2.
+  (`[bibtex]`) → `DependencyError` exit 3 (el mensaje da el comando exacto por instalador: `uv tool
+  install`, `uv add` o `pip install` de `"bib2graph[bibtex]"`, #266); archivo inexistente / `.bib` mal
+  formado → `DataError` exit 2. **Sin `--resolve`** (y con ≥1 paper traído) emite un `warning` desde
+  el inicio: el corpus queda de solo metadata (sin `source_id`), así que `chain` trae 0 y `build` da
+  redes vacías hasta resolver los DOIs (#266).
   - **`--resolve`** (solo con `--from-bib`): tras cargar, encadena la resolución DOI→`source_id`
     (`service/resolve.py::resolve_dois`) reusando el store abierto; suma `data["resolve"]`.
     **`--email`** se permite con `--from-bib` solo junto a `--resolve` (se propaga al polite pool).
+    Si `resolve.total_with_doi == 0` (el `.bib` no trae `doi`) o si ningún DOI pendiente se resolvió,
+    emite un `warning` con la causa y el siguiente paso (#266). Los `warnings` son aditivos: la forma
+    de `data` no cambia.
 
 Flags OpenAlex (**solo con `--equation`/`--spec`**): **`--max-results INT`** (default del source 200;
 muestras chicas); **`--exclude TEXT`** (repetible) = negaciones quirúrgicas inyectadas **dentro** de la
@@ -427,9 +434,10 @@ accionable (no error). `--scope` es propio de `export` — es distinto del `buil
 workspace}` **más una clave según la familia** — **`rows_exported`** (nº de filas del corpus)
 para `arrow`/`bibtex`, **`networks_exported`** (nº de redes) para `graphml`/`csv`. **Son claves
 distintas, NO unificadas:** el consumidor sabe por cuál mira qué familia exportó. **Para `--format
-arrow` se suman 7 campos aditivos del bloque de red (ADR 0052 D5)** — `network_type`,
+arrow` se suman 8 campos aditivos del bloque de red (ADR 0052 D5 + ADR 0057)** — `network_type`,
 `network_nodes`, `network_edges`, `network_communities`, `network_modularity`, `network_type_algo`,
-`network_resolution` — todos `null`/`0` cuando no hay red embebida (modo degradado o kind no-paper);
+`network_resolution` — más `network_corpus_scope` (ADR 0057) — todos `null`/`0` cuando no hay red
+embebida (modo degradado o kind no-paper);
 ver §1.8. Los avisos (p. ej. `--scope` ignorado con `graphml`/`csv`, `equation_hash` omitido, modo
 degradado, kind no-paper) van en el **`warnings` top-level del envelope, NO en `data`** (canal único,
 §Envelope). `--out-dir` override (default `ws.exports_dir`).
@@ -481,9 +489,10 @@ autor/institución/keyword devuelven `[]` y omiten el archivo, por diseño). **D
 `build` reusa `predict_build_preview` (la **misma** fuente que `status`, no-divergencia por-corpus) y lo
 emite en `data["empty_networks"]` (lista de `{kind, reason, fix_command}`, separada de `data["warnings"]`
 corpus-level). **Contrato único de co-citación vacía (N5):** si la co-citación saldría vacía figura
-**siempre** en `empty_networks` con su `reason` y `fix_command` (`b2g chain --direction forward`), tanto
-cuando se construye el artefacto vacío (`cited_by_id` parcial) como cuando `Networks.quick` la **omite**
-(ningún `cited_by_id`; `networks_built` cuenta solo las redes construidas). **Capacidades en el diagnóstico (ADR 0053 Corte 5):**
+**siempre** en `empty_networks` con su `reason` y `fix_command` (`b2g chain --direction forward`) y
+lleva **un** `warning`, haya `cited_by_id` parcial o ninguno. En modo quick la co-citación vacía **no se
+escribe** en `networks/cocitation/` ni cuenta en `networks_built` (#392); con `--spec` se escribe
+porque se pidió explícitamente. **Capacidades en el diagnóstico (ADR 0053 Corte 5):**
 `predict_build_preview(corpus, *, can_resolve=True, has_citations=True)` recibe del proveedor activo
 `can_resolve = has(resolve_doi)` y `has_citations = has(forward) or has(backward)`. Con
 `can_resolve=False` no sugiere `b2g seed --resolve`, y con `has_citations=False` no sugiere arreglos
@@ -513,14 +522,14 @@ transición la define el verbo.
   OpenAlex). **Preserva la curación** (`decision`/`curation_status`/`is_seed`, D3) y **reconstruye la
   tabla `equations`** (D1, ADR 0050) desde el `manifest.json` **hermano** del parquet si existe —graceful:
   sin manifest hermano (o `equations` ausente) → 0 ecuaciones, sin error—, cerrando el round-trip de
-  procedencia con `snapshot create`. **Estado del lazo** (ADR 0057 D2): `snapshot create` sella
+  procedencia con `snapshot create`. **Estado del lazo** (ADR 0059 D2): `snapshot create` sella
   `loop_state`/`loop_round` en el `manifest.json`; en un store **sin estado** (workspace nuevo),
   `restore` retoma ese estado y esa ronda. Si el manifest no los trae (snapshot anterior, parquet
   externo) o el store ya tiene estado, **transiciona a `FILTERED`** (transición permisiva `filter`,
   ronda sin cambio). Parquet inexistente o schema no canónico → `DataError` exit 2. `data = {papers_loaded,
   total_papers, state, round, providers}`; `providers = {<carril>: <papers del parquet>}`. (El verbo
   suelto `b2g restore` se retiró en 0.12.0; su capacidad es `b2g snapshot restore`.)
-- **Carriles (ADR [0057](decisiones/0057-snapshot-de-workspace-estado-y-fusion-v4.md) D1).**
+- **Carriles (ADR [0059](decisiones/0059-snapshot-de-workspace-estado-y-fusion-v4.md) D1).**
   `snapshot create` sin `--source` fotografía **todos** los carriles del workspace: cada fila lleva su
   `provider` y la identidad es `(id, provider)`, como en el store. El `corpus_hash` ordena por
   `(id, provider)` (en un carril da lo mismo que por `id`) y `manifest.equations`/`filters`/`enrichers`
@@ -545,8 +554,11 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
 - **`read list`** — filtros AND combinables: `--query TEXT` (substring case-insensitive sobre el
   **título**), `--status {candidate,accepted,rejected}`, `--seeds`/`--candidates` (por `is_seed`),
   `--year INT`. `data = {papers: [{id, title, year, curation_status, is_seed}], count}`.
-- **`read stats --group-by {status,year,is_seed}`** (default `status`): conteos agrupados. `data =
-  {group_by, total, groups: [{key, count}]}`. `--group-by` inválido → exit 1 (UsageError de `Choice`).
+- **`read stats --group-by {status,year,is_seed,language,provider}`** (default `status`): conteos
+  agrupados. `data = {group_by, total, groups: [{key, count}]}`. `language`: `key = null` = papers sin
+  idioma. `provider` cuenta **todos los carriles** del store (audita carriles; ignora `--source`) y su
+  `total` es el del store entero (ADR [0057](decisiones/0057-scope-del-build-en-arrow-y-stats-por-idioma-proveedor.md)).
+  `--group-by` inválido → exit 1 (UsageError de `Choice`).
 - **`read show --id <ID>`**: delega en `get_paper` (resuelve **id | doi | source_id**, prioridad
   id>doi>source_id, ADR 0036, vía el helper compartido `service/_identity.py::resolve_idents` —**misma**
   resolución que `curate accept`/`reject`, ADR 0049). El DOI de entrada pasa por `normalize_doi` antes
@@ -588,7 +600,8 @@ scope **`--user`** (default) o **`--project`**:
 La transformación del contenido es **identidad** (mismo `SKILL.md` para todo provider; OpenCode ya lee
 `.claude/skills/` de todos modos — ADR 0046, fase 1). **Idempotente**; si el destino existe y difiere,
 falla accionable y **`--force`** pisa. **Funciona SIN workspace** y emite `--json` `schema="1"` **sin
-transición de FSM**. La skill es markdown sin dependencias Python (la IA está en el Claude Code / OpenCode
+transición de FSM**. La skill es **solo markdown** (sin código ejecutable, scripts ni hooks; `skill
+--help` lo declara para que un agente no tenga que auditarla a ciegas, #266) sin dependencias Python (la IA está en el Claude Code / OpenCode
 del usuario, no en el producto; ADR 0022). `data = {install_path, scope, provider, installed,
 already_present, skill_md, reference_dir, how_to}`.
 
@@ -657,7 +670,7 @@ Opción **local** (después del verbo, como `--json`). En **`init`, `seed`, `cha
 `Source` (Corte 1, #251). Desde el Corte 3b de #253 elige también el **carril** que leen o escriben
 **`curate {dump,apply,accept,reject,filter}`, `read {list,stats,show,top}`, `status`, `validate`,
 `export` y `snapshot create`** (en `snapshot create` el default no es un carril sino **todos**, ADR
-0057 D1). `snapshot restore` **no** la tiene: usa el carril del parquet (§`snapshot`). Valores: `click.Choice` derivado del registro de proveedores
+0059 D1). `snapshot restore` **no** la tiene: usa el carril del parquet (§`snapshot`). Valores: `click.Choice` derivado del registro de proveedores
 (`sources/registry.py::PROVIDERS`): hoy **`openalex | s2 | doaj`** (`doaj` entró con #252, Corte 5;
 no se publica un proveedor antes de que su `Source` exista). Un proveedor por invocación; no hay `--source a,b` ni
 variable de entorno.
@@ -666,7 +679,7 @@ variable de entorno.
   **escribe** el default de la investigación.
 - **`workspace.json.source`** (campo aditivo; `schema_version` sigue en `"1"` porque versiona el
   **formato de `workspace.json`**, no el store: migrar el `library.duckdb` no lo toca; la versión del
-  store la informa `status.data.store_schema_version`, ADR 0057 D2): un manifest **sin** el
+  store la informa `status.data.store_schema_version`, ADR 0059 D2): un manifest **sin** el
   campo se lee como `openalex`, sin reescribir el archivo. Acepta `openalex`, `s2` y `doaj`. Un valor desconocido → `UsageError`
   **exit 1** que lista los proveedores válidos. En Python: `Workspace.provider` (`Workspace.source`
   sigue siendo el origen de la resolución, `flag|env|cwd|init`).
@@ -723,7 +736,7 @@ variable de entorno.
 **Transiciones automáticas del ciclo** (ADR 0021 §F): `seed`→`SEEDED` (con estado previo = `reseed`,
 ronda++), `chain`→`FORAGED`, `chain --since`→`MONITORED`, `curate filter`→`FILTERED`, `build`→`BUILT`,
 `snapshot restore`→`FILTERED` (en un workspace sin estado, el estado sellado del snapshot si lo
-trae; ADR 0057 D2). El resto (`read`, `export`, `snapshot create`, `status`, `validate`,
+trae; ADR 0059 D2). El resto (`read`, `export`, `snapshot create`, `status`, `validate`,
 `curate {dump,apply,accept,reject}`, `skill`, `schema`) **no transiciona**. El estado destino lo dicta
 `bib2graph.cycle.apply_transition` (fuente única; los comandos no hardcodean el destino).
 
@@ -1049,8 +1062,9 @@ def list_papers(ws: Workspace, *, query=None, status=None, is_seed=None, year=No
     query = substring case-insensitive sobre el título; status = curation_status exacto;
     is_seed True/False; year exacto. Raises StoreError. (Detrás de `read list`.)"""
 
-def corpus_stats(ws: Workspace, *, group_by="status") -> dict[str, Any]:
-    """Conteos agrupados por status (default) | year | is_seed. Devuelve:
+def corpus_stats(ws: Workspace, *, group_by="status", provider=None) -> dict[str, Any]:
+    """Conteos agrupados por status (default) | year | is_seed | language | provider
+    (este último sobre todos los carriles, ADR 0057). Devuelve:
     {group_by, total, groups: [{key, count}]}. Raises DataError si group_by inválido;
     StoreError si el store falla. (Detrás de `read stats`.)"""
 
@@ -1475,7 +1489,7 @@ class Manifest(BaseModel):
     preprocessors: list[PreprocRef] = []         # normalize + thesaurus aplicados
     filters: list[FilterStep] = []               # criterios incl/excl con conteos (flujo PRISMA)
     enrichers: list[EnricherRef] = []            # opcional (resolución de refs / 2º nivel)
-    loop_state: str | None = None                # estado del lazo del workspace al sellar (ADR 0057 D2);
+    loop_state: str | None = None                # estado del lazo del workspace al sellar (ADR 0059 D2);
     loop_round: int | None = None                # None en manifests anteriores o corpus sin store.
                                                   # `snapshot restore` lo retoma en un workspace sin estado.
 
@@ -1752,7 +1766,7 @@ consumidor joinea con `papers.id` por igualdad exacta de string. **No** se expor
 consumidor programático). Esta es la **decisión más contraintuitiva** del ADR 0052 pero la única que
 mantiene la coherencia con la identidad DOI-ancla del corpus (ADR [0036](decisiones/0036-identidad-source-id-agnostica-doi-ancla.md)).
 
-#### 4 claves nuevas en la metadata del schema Arrow (aditivas sobre §1.6)
+#### 5 claves nuevas en la metadata del schema Arrow (aditivas sobre §1.6)
 
 `arrow_with_network` extiende la metadata con (solo si hay `NetworkArtifact`):
 
@@ -1762,6 +1776,7 @@ mantiene la coherencia con la identidad DOI-ancla del corpus (ADR [0036](decisio
 | `network_type_algo` | `"louvain"` \| `"label_prop"` \| `"greedy_modularity"` | Solo presente si `network_type` está presente. Refleja el `clustering` del `NetworkSpec` del `b2g build` que produjo la red. |
 | `network_resolution` | float como string | Solo presente si `network_type` está presente. Refleja la `resolution` del `NetworkSpec`. |
 | `network_scope` | `"full"` \| `"seeds_only"` | Solo presente si `network_type` está presente. Refleja el `scope` del `NetworkSpec`. |
+| `network_corpus_scope` | `"active"` \| `"all"` \| `"accepted"` \| `"seeds"` | Solo presente si `network_type` está presente. Scope del **corpus** con que `b2g build` armó la red (sello `networks/.scope`, vocab CLI; cache sin sello → `"all"`). Explica los `community_id = -1` de los papers que el export incluye y el build no (p. ej. rechazados con `build` default y `export --scope all`). ADR [0057](decisiones/0057-scope-del-build-en-arrow-y-stats-por-idioma-proveedor.md). |
 
 Conviven con `equation_hash` / `equation_hash_algo` / `equation_expression` / `equation_id` de §1.6.
 La metadata es **inmutable** una vez escrita; el consumidor la lee y, si `network_type` está ausente,
@@ -1810,7 +1825,7 @@ presencia/ausencia de las columnas de red (es la disciplina que el constraint "r
 
 #### Envelope `--json` aditivo para `export --format arrow` (ADR 0052 D5)
 
-`schema="1"` intacto. Se agregan al dict `data` los siguientes 7 campos **siempre** presentes en
+`schema="1"` intacto. Se agregan al dict `data` los siguientes 8 campos **siempre** presentes en
 `--format arrow` (los otros formatos de `export` no los llevan), todos `null`/`0` cuando no hay red
 embebida:
 
@@ -1823,6 +1838,7 @@ embebida:
 | `network_modularity` | `float` \| `null` | Modularidad de Newman de la partición (`nx.community.modularity`). `null` en modo degradado. |
 | `network_type_algo` | `string` \| `null` | `"louvain"` \| `"label_prop"` \| `"greedy_modularity"`. `null` en modo degradado. |
 | `network_resolution` | `float` \| `null` | Resolución del `NetworkSpec`. `null` en modo degradado. |
+| `network_corpus_scope` | `string` \| `null` | Igual a la metadata `network_corpus_scope` (ADR 0057). `null` en modo degradado. |
 
 Son **informativos** (el consumidor puede sacarlos del Arrow leyendo la metadata y las columnas, pero
 tenerlos en el envelope le evita parsear el schema). El bloque `maturity` existente se mantiene intacto
@@ -2176,7 +2192,7 @@ DOI canónico único.
 - **Ids `doi:`:** se recalculan con `_compute_id` sobre el DOI canónico. Si el DOI era basura
   (`normalize_doi` → `None`), el id cae a `src:`/`tt:`: es el único cambio de prefijo del paso.
 - **Colisiones dentro de un carril** (mismo DOI escrito de dos formas), `_merge_collision_group`
-  (ADR [0057](decisiones/0057-snapshot-de-workspace-estado-y-fusion-v4.md) D3): una fila **ancla**
+  (ADR [0059](decisiones/0059-snapshot-de-workspace-estado-y-fusion-v4.md) D3): una fila **ancla**
   aporta los escalares y el `curation_status`, así título y estado salen de la misma fila. Ancla = la
   decisión humana más reciente por `decided_at` (con decisión le gana a sin decisión); empate →
   `accepted > rejected > candidate`; empate → menor `_seq`. Los nulos del ancla se completan con el

@@ -39,7 +39,14 @@ También funciona con pip:
 pip install bib2graph
 ```
 
-Sembrar desde archivos BibTeX necesita un extra: `bib2graph[bibtex]`.
+Sembrar desde archivos BibTeX necesita un extra: `bib2graph[bibtex]`
+(`uv tool install "bib2graph[bibtex]"`, `uv add "bib2graph[bibtex]"` o
+`pip install "bib2graph[bibtex]"`, según cómo instalaste bib2graph).
+
+> **Sin acceso a OpenAlex** (sandbox, allowlist de dominios): `b2g seed --from-bib refs.bib` funciona
+> sin red, pero deja un corpus de **solo metadata** (sin `source_id`): `chain` trae 0 y `build` da
+> redes vacías. Para forrajear y graficar hay que resolver los DOIs contra `api.openalex.org`
+> (`b2g seed --from-bib refs.bib --resolve`), así que el `.bib` necesita el campo `doi`.
 
 ## Quickstart
 
@@ -75,6 +82,10 @@ b2g skill add            # instala la skill en ~/.claude/skills/bib2graph/
 Después, en Claude Code: *"usá bib2graph para armar la red de citación de estos papers…"*. La skill
 viaja **dentro del mismo paquete** que el CLI, así que **siempre está al día con tu versión** de
 bib2graph. Usá `--project` para instalarla solo en el proyecto actual.
+
+La skill es **solo texto markdown** (`SKILL.md` + `reference/*.md`): sin código ejecutable, scripts,
+hooks ni dependencias. `b2g skill add` solo copia esos archivos desde el paquete instalado (sin
+descargas); podés auditarlos antes en `src/bib2graph/skill/` o en el directorio `skill/` del paquete.
 
 ### Desde Python
 

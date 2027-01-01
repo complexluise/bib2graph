@@ -83,11 +83,20 @@ Según la respuesta 1, ramificá:
 
 ```
 b2g init <nombre>
-b2g seed --equation "<ecuación>"   # o: seed --from-bib refs.bib
+b2g seed --equation "<ecuación>"   # o: seed --from-bib refs.bib --resolve
 b2g chain --depth 1
 b2g build
 b2g read top
 ```
+
+**Partiendo de un `.bib`:** `seed --from-bib` necesita el extra `[bibtex]` (el
+error exit 3 trae el comando exacto de instalación) y, **sin `--resolve`**, deja
+un corpus de solo metadata: `chain` trae 0 y `build` da redes vacías (el seed
+ya lo avisa en `warnings`). Usá `--resolve` (resuelve los DOIs contra OpenAlex;
+requiere red y el campo `doi` en el `.bib`). Si `resolve` informa 0 con DOI,
+pedile al usuario que agregue los DOIs o pasá a `seed --equation`. Un error de
+red con `subcode` `FORBIDDEN` (HTTP 403) suele ser allowlist/proxy del sandbox,
+no "sin internet": avisá al usuario que habilite `api.openalex.org`.
 
 Qué entrega: un set de papers forrajeado por scent + las redes + los más
 centrales. Al terminar, mostrá el **mapa "estás acá"** (sección abajo) y ofrecé
@@ -225,7 +234,8 @@ los verbos de trabajo: `seed`, `chain`, `curate`, `build`, `read`, `export`,
 - `build` — `--scope active|all|accepted|seeds` (default `active`) · `--spec` ·
   `--min-weight` · `--max-citing` · `--thesaurus` · `--out-dir`
 - `read list` (`--query`, `--status`, `--seeds|--candidates`, `--year`) ·
-  `read stats --group-by` · `read show --id` · `read top` (`--top N`, `--kind`,
+  `read stats --group-by status|year|is_seed|language|provider` (`provider` cuenta
+  todos los carriles) · `read show --id` · `read top` (`--top N`, `--kind`,
   `--scope`, default `active`)
 - `export` — `--format graphml|csv|arrow|bibtex` · `--scope` · `--network-type` ·
   `--no-network` · `--out-dir`

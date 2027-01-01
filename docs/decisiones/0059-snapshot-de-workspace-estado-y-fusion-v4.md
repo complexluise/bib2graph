@@ -1,4 +1,4 @@
-# 0057 — Snapshot de todo el workspace, estado del lazo al restaurar y fusión determinista en la migración v4
+# 0059 — Snapshot de todo el workspace, estado del lazo al restaurar y fusión determinista en la migración v4
 
 - **Estado:** Propuesta
 - **Fecha:** 2026-12-31

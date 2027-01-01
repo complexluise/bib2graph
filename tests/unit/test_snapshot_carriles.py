@@ -1,4 +1,4 @@
-"""#393 (ADR 0057 D1): el snapshot fotografía TODOS los carriles del workspace.
+"""#393 (ADR 0059 D1): el snapshot fotografía TODOS los carriles del workspace.
 
 `snapshot create` sin `--source` lleva todos los carriles (PK `(id, provider)`);
 con `--source` sigue siendo de un carril. `snapshot restore` restaura cada carril
@@ -148,7 +148,7 @@ def test_corpus_hash_de_varios_carriles_no_depende_del_orden() -> None:
     assert forward == backward
 
 
-# #394 (ADR 0057 D2): estado del lazo al restaurar y versión del store.
+# #394 (ADR 0059 D2): estado del lazo al restaurar y versión del store.
 
 
 def _set_state(ws: Workspace, state: str, round_: int) -> None:

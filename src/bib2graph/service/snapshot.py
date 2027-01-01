@@ -3,7 +3,7 @@
 Capa neutral: sin ``print``, ``sys.exit``, Click ni FastAPI.
 
 ``run_snapshot`` — exporta una foto sellada del workspace, todos los carriles
-o uno (parquet + manifest.json; ADR 0057 D1). No transiciona el CycleState.
+o uno (parquet + manifest.json; ADR 0059 D1). No transiciona el CycleState.
 
 ``run_restore`` — rehidrata un corpus desde un parquet curado, lo mergea
 carril por carril con el existente y aplica normalize+dedup; un workspace
@@ -102,7 +102,7 @@ def _restored_loop_state(
     current_round: int,
     manifest: dict[str, Any],
 ) -> tuple[CycleState, int]:
-    """Estado y ronda del lazo tras ``restore`` (ADR 0057 D2).
+    """Estado y ronda del lazo tras ``restore`` (ADR 0059 D2).
 
     - Store sin estado (workspace nuevo) y manifest con ``loop_state`` sellado:
       el workspace retoma el estado y la ronda del snapshot.
@@ -146,7 +146,7 @@ def _store_lanes(store_path: Path, legacy: Provider) -> list[Provider]:
 def _load_lanes(
     store_path: Path, lanes: list[Provider], legacy: Provider
 ) -> tuple[Corpus, list[Any]]:
-    """Carga cada carril y los une en un ``Corpus`` en memoria (ADR 0057 D1).
+    """Carga cada carril y los une en un ``Corpus`` en memoria (ADR 0059 D1).
 
     El manifest une las ecuaciones, filtros y enrichers de los carriles (cada
     ``EquationRef`` lleva su ``engine``, que es lo que ``restore`` necesita) y
@@ -168,7 +168,7 @@ def _load_lanes(
             store = _open_store(store_path, lane, legacy)
             stores.append(store)
             corpora.append(store.load())
-        # ADR 0057 D2: el lazo es del workspace (no del carril); se sella para
+        # ADR 0059 D2: el lazo es del workspace (no del carril); se sella para
         # que restore en un workspace nuevo lo recupere.
         state = stores[0].backend.loop_state()
         sealed = {
@@ -213,7 +213,7 @@ def run_snapshot(
     Carga el corpus del store y exporta un snapshot sellado (parquet +
     manifest.json) al directorio indicado.  No transiciona el CycleState.
 
-    ADR 0057 D1: sin ``provider`` el snapshot lleva **todos** los carriles
+    ADR 0059 D1: sin ``provider`` el snapshot lleva **todos** los carriles
     (la columna ``provider`` distingue cada fila; PK ``(id, provider)``).
 
     Args:
@@ -266,7 +266,7 @@ def run_restore(
 
     Lee el parquet con el schema canónico (``CORPUS_SCHEMA``), lo hidrata con
     ``Corpus.from_arrow``, hace merge con el corpus existente, aplica
-    normalize + dedup y persiste.  Estado del lazo (ADR 0057 D2): un store
+    normalize + dedup y persiste.  Estado del lazo (ADR 0059 D2): un store
     sin estado (workspace nuevo) retoma el ``loop_state``/``loop_round`` que
     sella el ``manifest.json`` hermano; si no hay estado sellado, o el store ya
     tiene estado, transiciona a ``FILTERED`` (el corpus ya fue curado).
@@ -302,7 +302,7 @@ def run_restore(
         corpus_path: Ruta al archivo ``.parquet`` con el corpus curado.
         decided_at: Timestamp inyectado por el llamador (R2/ADR 0017).
         provider: Carril de la investigación (``workspace.json.source``).  Los
-            carriles destino NO salen de acá sino del parquet (ADR 0057 D1):
+            carriles destino NO salen de acá sino del parquet (ADR 0059 D1):
             cada fila vuelve al carril de su columna ``provider``; un parquet
             v1 (sin la columna) se lee como ``openalex``.  ``provider`` sirve de
             carril legacy si abrir el store migra un v1, de carril cuando el
@@ -337,8 +337,8 @@ def run_restore(
             "Verificá que el archivo tenga el schema canónico de bib2graph."
         ) from exc
 
-    # ADR 0057 D1: cada fila va a su carril; un parquet vacío usa el del workspace.
-    import pyarrow.compute as pc
+    # ADR 0059 D1: cada fila va a su carril; un parquet vacío usa el del workspace.
+    import pyarrow as pa
 
     tokens = sorted(
         {str(v) for v in table.column(Col.PROVIDER.value).unique().to_pylist()}
@@ -350,10 +350,11 @@ def run_restore(
             f"El parquet '{resolved}' declara un proveedor desconocido: {exc}."
         ) from exc
 
+    row_lanes = table.column(Col.PROVIDER.value).to_pylist()
     incoming_by_lane: dict[Provider, Corpus] = {}
     for lane in lanes:
         lane_table = (
-            table.filter(pc.equal(table.column(Col.PROVIDER.value), lane.value))  # type: ignore[attr-defined]
+            table.filter(pa.array([v == lane.value for v in row_lanes]))
             if tokens
             else table
         )

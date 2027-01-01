@@ -158,7 +158,7 @@ def test_envelope_trae_data_provider(tmp_path: Path, cmd: list[str]) -> None:
 
     default = _run(ws, *cmd, "--json")
     if cmd == ["snapshot", "create"]:
-        # ADR 0057 D1: sin --source fotografía todos los carriles, sin eco único.
+        # ADR 0059 D1: sin --source fotografía todos los carriles, sin eco único.
         assert "provider" not in _json(default)["data"]
         assert _json(default)["data"]["providers"] == {"openalex": 3, "s2": 2}
     # `read show --id x` no existe en openalex: el error no lleva data.
@@ -367,7 +367,7 @@ def test_restore_registra_external_ids_con_el_carril_del_parquet(
 
 
 def test_restore_parquet_con_dos_carriles_restaura_cada_uno(tmp_path: Path) -> None:
-    # ADR 0057 D1 (#393): antes era DataError; ahora cada fila vuelve a su carril.
+    # ADR 0059 D1 (#393): antes era DataError; ahora cada fila vuelve a su carril.
     ws = _ws(tmp_path)
     parquet = _parquet(tmp_path / "c.parquet", [_row("a", "openalex"), _row("b", "s2")])
     result = _run(ws, "snapshot", "restore", "--from-corpus", str(parquet), "--json")

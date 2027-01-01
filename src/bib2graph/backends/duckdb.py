@@ -32,7 +32,7 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import duckdb
 import pyarrow as pa
@@ -558,7 +558,7 @@ def _event_timestamp(event: dict[str, object]) -> str:
 def _merge_collision_group(rows: list[dict[str, object]]) -> dict[str, object]:
     """Fusiona las filas de un carril que la migración v4 junta en un mismo id.
 
-    Regla determinista (ADR 0057 D3, #383): una fila **ancla** aporta los
+    Regla determinista (ADR 0059 D3, #383): una fila **ancla** aporta los
     escalares, así título, año y estado salen de la misma fila.
 
     - Ancla = la fila cuya curación gana: la decisión humana más reciente por
@@ -895,8 +895,8 @@ class DuckDBBackend:
         ).to_arrow_table()
         if len(tt_rows) == 0:
             return
-        old_ids = tt_rows.column("id").to_pylist()
-        providers = tt_rows.column("provider").to_pylist()
+        old_ids = cast("list[str]", tt_rows.column("id").to_pylist())
+        providers = cast("list[str]", tt_rows.column("provider").to_pylist())
         titles = tt_rows.column("title").to_pylist()
         years = tt_rows.column("year").to_pylist()
         new_ids = [
@@ -1000,7 +1000,7 @@ class DuckDBBackend:
         - Los ids ``doi:`` se recalculan con ``_compute_id`` (un DOI basura cae a
           ``src:``/``tt:``).
         - Filas del mismo carril que caen en el mismo ``(id, provider)`` se
-          fusionan con ``_merge_collision_group`` (fila ancla, ADR 0057 D3).
+          fusionan con ``_merge_collision_group`` (fila ancla, ADR 0059 D3).
         - ``external_ids.paper_id`` se remapea; la curación se sincroniza entre
           carriles; el reporte queda en ``store_meta.migration_v4``.
 
@@ -1012,8 +1012,8 @@ class DuckDBBackend:
         rows = self._con.execute(
             "SELECT id, provider, doi, source_id, title, year FROM corpus"
         ).to_arrow_table()
-        old_ids = rows.column("id").to_pylist()
-        providers = rows.column("provider").to_pylist()
+        old_ids = cast("list[str]", rows.column("id").to_pylist())
+        providers = cast("list[str]", rows.column("provider").to_pylist())
         old_dois = rows.column("doi").to_pylist()
         source_ids = rows.column("source_id").to_pylist()
         titles = rows.column("title").to_pylist()
@@ -1096,7 +1096,7 @@ class DuckDBBackend:
             human: dict[str, list[str]] = {}
             count: dict[str, int] = {}
             for nid, status, prov in zip(
-                candidates.column("nid").to_pylist(),
+                cast("list[str]", candidates.column("nid").to_pylist()),
                 candidates.column("curation_status").to_pylist(),
                 candidates.column("provenance").to_pylist(),
                 strict=True,
@@ -1361,7 +1361,7 @@ class DuckDBBackend:
             finally:
                 self._con.unregister("_equiv_new")
         pairs = zip(
-            result.column("id").to_pylist(),
+            cast("list[str]", result.column("id").to_pylist()),
             result.column("class_id").to_pylist(),
             strict=True,
         )
