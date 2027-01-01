@@ -23,3 +23,17 @@ def map_scope(scope: str) -> str:
     if scope == "seeds":
         return "seeds_only"
     return scope
+
+
+def to_cli_scope(scope: str) -> str:
+    """Inversa de :func:`map_scope`: vocab interno → vocab de ``--scope``.
+
+    Args:
+        scope: Vocab interno (``active`` | ``all`` | ``accepted`` | ``seeds_only``).
+
+    Returns:
+        Vocab CLI: ``active`` | ``all`` | ``accepted`` | ``seeds``.
+    """
+    if scope == "seeds_only":
+        return "seeds"
+    return scope

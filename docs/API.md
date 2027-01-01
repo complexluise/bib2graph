@@ -423,9 +423,10 @@ accionable (no error). `--scope` es propio de `export` — es distinto del `buil
 workspace}` **más una clave según la familia** — **`rows_exported`** (nº de filas del corpus)
 para `arrow`/`bibtex`, **`networks_exported`** (nº de redes) para `graphml`/`csv`. **Son claves
 distintas, NO unificadas:** el consumidor sabe por cuál mira qué familia exportó. **Para `--format
-arrow` se suman 7 campos aditivos del bloque de red (ADR 0052 D5)** — `network_type`,
+arrow` se suman 8 campos aditivos del bloque de red (ADR 0052 D5 + ADR 0057)** — `network_type`,
 `network_nodes`, `network_edges`, `network_communities`, `network_modularity`, `network_type_algo`,
-`network_resolution` — todos `null`/`0` cuando no hay red embebida (modo degradado o kind no-paper);
+`network_resolution` — más `network_corpus_scope` (ADR 0057) — todos `null`/`0` cuando no hay red
+embebida (modo degradado o kind no-paper);
 ver §1.8. Los avisos (p. ej. `--scope` ignorado con `graphml`/`csv`, `equation_hash` omitido, modo
 degradado, kind no-paper) van en el **`warnings` top-level del envelope, NO en `data`** (canal único,
 §Envelope). `--out-dir` override (default `ws.exports_dir`).
@@ -1732,7 +1733,7 @@ consumidor joinea con `papers.id` por igualdad exacta de string. **No** se expor
 consumidor programático). Esta es la **decisión más contraintuitiva** del ADR 0052 pero la única que
 mantiene la coherencia con la identidad DOI-ancla del corpus (ADR [0036](decisiones/0036-identidad-source-id-agnostica-doi-ancla.md)).
 
-#### 4 claves nuevas en la metadata del schema Arrow (aditivas sobre §1.6)
+#### 5 claves nuevas en la metadata del schema Arrow (aditivas sobre §1.6)
 
 `arrow_with_network` extiende la metadata con (solo si hay `NetworkArtifact`):
 
@@ -1742,6 +1743,7 @@ mantiene la coherencia con la identidad DOI-ancla del corpus (ADR [0036](decisio
 | `network_type_algo` | `"louvain"` \| `"label_prop"` \| `"greedy_modularity"` | Solo presente si `network_type` está presente. Refleja el `clustering` del `NetworkSpec` del `b2g build` que produjo la red. |
 | `network_resolution` | float como string | Solo presente si `network_type` está presente. Refleja la `resolution` del `NetworkSpec`. |
 | `network_scope` | `"full"` \| `"seeds_only"` | Solo presente si `network_type` está presente. Refleja el `scope` del `NetworkSpec`. |
+| `network_corpus_scope` | `"active"` \| `"all"` \| `"accepted"` \| `"seeds"` | Solo presente si `network_type` está presente. Scope del **corpus** con que `b2g build` armó la red (sello `networks/.scope`, vocab CLI; cache sin sello → `"all"`). Explica los `community_id = -1` de los papers que el export incluye y el build no (p. ej. rechazados con `build` default y `export --scope all`). ADR [0057](decisiones/0057-scope-del-build-en-arrow-y-stats-por-idioma-proveedor.md). |
 
 Conviven con `equation_hash` / `equation_hash_algo` / `equation_expression` / `equation_id` de §1.6.
 La metadata es **inmutable** una vez escrita; el consumidor la lee y, si `network_type` está ausente,
@@ -1790,7 +1792,7 @@ presencia/ausencia de las columnas de red (es la disciplina que el constraint "r
 
 #### Envelope `--json` aditivo para `export --format arrow` (ADR 0052 D5)
 
-`schema="1"` intacto. Se agregan al dict `data` los siguientes 7 campos **siempre** presentes en
+`schema="1"` intacto. Se agregan al dict `data` los siguientes 8 campos **siempre** presentes en
 `--format arrow` (los otros formatos de `export` no los llevan), todos `null`/`0` cuando no hay red
 embebida:
 
@@ -1803,6 +1805,7 @@ embebida:
 | `network_modularity` | `float` \| `null` | Modularidad de Newman de la partición (`nx.community.modularity`). `null` en modo degradado. |
 | `network_type_algo` | `string` \| `null` | `"louvain"` \| `"label_prop"` \| `"greedy_modularity"`. `null` en modo degradado. |
 | `network_resolution` | `float` \| `null` | Resolución del `NetworkSpec`. `null` en modo degradado. |
+| `network_corpus_scope` | `string` \| `null` | Igual a la metadata `network_corpus_scope` (ADR 0057). `null` en modo degradado. |
 
 Son **informativos** (el consumidor puede sacarlos del Arrow leyendo la metadata y las columnas, pero
 tenerlos en el envelope le evita parsear el schema). El bloque `maturity` existente se mantiene intacto
