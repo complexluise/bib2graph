@@ -85,6 +85,17 @@ la procedencia deja de ser invisible (antes solo se veía en la metadata del `.a
 agregar un verbo** (es estado, no una acción — ADR 0037). Todos campos aditivos, `schema="1"`
 intacto. **`validate`** chequea la consistencia del workspace (read-only).
 
+**`status.data.health`** (ADR [0066](decisiones/0066-panel-de-salud-del-corpus-en-status.md), #437):
+salud y cobertura del carril sobre el scope **`active`** (lo que `build` proyecta por defecto),
+calculada con SQL agregado (`service.reads.corpus_health`, sin cargar el corpus). Campos: `scope`,
+`total`; `with_references`, `with_abstract`, `with_doi` como `{n, pct}` (`pct` con un decimal);
+`probable_duplicates: {groups, papers}` (misma clave de título sin acentos, solo letras y dígitos, de
+≥20 caracteres; solo informa); `networks: {<kind>: {n, pct}}` = papers que aportan ≥1 arista a cada
+red, con los predicados de `build_preview` (`cocitation` cuenta semillas y lleva `base: "seeds"`);
+`by_language: [{language, total, with_references, with_abstract, with_doi,
+in_bibliographic_coupling}]`, de mayor a menor (`language: null` = sin idioma). En modo humano,
+sección "Salud del corpus (scope active, N papers):" con los 5 idiomas más grandes.
+
 **Carriles en `status`/`validate`** (ADR 0053 D2.3, Corte 3b). Ambos toman **`--source`** y ecoan
 `data.provider`. En `status`, `total_papers`, `counts_by_status`, `build_preview`, `readiness` y
 `equations` son **del carril activo** (`--source` o `workspace.json.source`); el bloque aditivo
