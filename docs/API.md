@@ -2154,10 +2154,15 @@ DOI canónico único.
   re-anclan a `doi:`.
 - **Ids `doi:`:** se recalculan con `_compute_id` sobre el DOI canónico. Si el DOI era basura
   (`normalize_doi` → `None`), el id cae a `src:`/`tt:`: es el único cambio de prefijo del paso.
-- **Colisiones dentro de un carril** (mismo DOI escrito de dos formas): `_merge_rows` en orden de
-  `_seq`, menor `_seq`, **`is_seed` = OR** (una semilla no deja de serlo por fusionarse) y
-  `curation_status` por `_merge_curation_status`. La `provenance` se fusiona append-only, así que la
-  decisión que no ganó queda en el log. Entre carriles no se fusiona nada.
+- **Colisiones dentro de un carril** (mismo DOI escrito de dos formas), `_merge_collision_group`
+  (ADR [0057](decisiones/0057-snapshot-de-workspace-estado-y-fusion-v4.md) D3): una fila **ancla**
+  aporta los escalares y el `curation_status`, así título y estado salen de la misma fila. Ancla = la
+  decisión humana más reciente por `decided_at` (con decisión le gana a sin decisión); empate →
+  `accepted > rejected > candidate`; empate → menor `_seq`. Los nulos del ancla se completan con el
+  primer no nulo de las otras filas en orden de `_seq`; listas = unión ordenada; **`is_seed` = OR**;
+  menor `_seq`. La `provenance` es la unión de eventos únicos **ordenada por instante**
+  (`decided_at` o `fetched_at`; los eventos sin instante van primero), así que la decisión que no
+  ganó queda en el log. Entre carriles no se fusiona nada.
 - **`external_ids.paper_id`** se remapea como en v2→v3 (`MIN(id)` ante colisión del mismo `engine`) y
   la curación se re-sincroniza entre carriles (D2.2) para los ids nuevos.
 - **Reporte:** `store_meta.migration_v4 = {migrated_at, ids_changed, rows_merged, curation_conflicts}`.
