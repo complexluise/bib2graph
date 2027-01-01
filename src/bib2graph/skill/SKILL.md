@@ -114,6 +114,8 @@ b2g curate reject --ids ...                # decisión HUMANA
 b2g curate accept --ids ...                # decisión HUMANA
 b2g build --scope accepted   # default: 'active' (todo menos rechazados); 'all' los incluye
 b2g read top / read show
+b2g read refs --top 20                     # la base intelectual (refs no incorporadas)
+b2g chain --direction backward --materialize --min-scent 2   # incorporarlas
 #   ↳ el humano lee, muta la ecuación, vuelve a seed   ⟲
 b2g snapshot create                        # congela el set reproducible (PRISMA)
 ```
@@ -226,7 +228,9 @@ los verbos de trabajo: `seed`, `chain`, `curate`, `build`, `read`, `export`,
 - `chain` — `--direction backward|forward|both` (default `both`) · `--depth` ·
   `--max-candidates` · `--max-citing` · `--preview` · `--since 90d|6m|1y|AAAA-MM-DD`
   · origen acotado (excluyentes): `--ids` | `--top N` |
-  `--scope active|all|accepted|seeds` · `--budget N` (tope de llamadas HTTP)
+  `--scope active|all|accepted|seeds` · `--budget N` (tope de llamadas HTTP) ·
+  `--materialize` + `--min-scent N` y/o `--max-candidates N` (el backward incorpora
+  sus referencias como candidatas; sin él solo las registra)
 - `curate dump` (`--scope candidates|seeds|all`, `--out`; escribe
   `exports/curacion.csv`) · `curate apply <csv>` · `curate accept|reject`
   (`--ids`, `--query`, `--year-gte/--year-lte`, `--language`, `--type`,
@@ -236,7 +240,9 @@ los verbos de trabajo: `seed`, `chain`, `curate`, `build`, `read`, `export`,
 - `read list` (`--query`, `--status`, `--seeds|--candidates`, `--year`) ·
   `read stats --group-by status|year|is_seed|language|provider` (`provider` cuenta
   todos los carriles) · `read show --id` · `read top` (`--top N`, `--kind`,
-  `--scope`, default `active`)
+  `--scope`, default `active`) · `read refs` (base intelectual: referencias más
+  citadas aún no incorporadas; `--top N`, `--scope`, `--min-count`, `--no-network`,
+  `--budget`)
 - `export` — `--format graphml|csv|arrow|bibtex` · `--scope` · `--network-type` ·
   `--no-network` · `--out-dir`
 - `snapshot create` · `snapshot restore --from-corpus` · `status` · `validate` ·
