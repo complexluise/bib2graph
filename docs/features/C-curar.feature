@@ -54,7 +54,7 @@ Característica: Curar el corpus con filtros PRISMA y biblioteca viva
     Cuando ejecuto "b2g curate filter --json"
     Entonces el exit code es 2
     Y "error.code" indica un error de datos (DataError)
-    # "Debés especificar al menos un criterio: --year-gte/--year-lte/--language/--type/--min-citations."
+    # "Debes especificar al menos un criterio: --year-gte/--year-lte/--language/--type/--min-citations."
 
   Escenario: C3 — Filtro por mínimo de citas
     Cuando ejecuto "b2g curate filter --min-citations 5 --json"
@@ -74,7 +74,7 @@ Característica: Curar el corpus con filtros PRISMA y biblioteca viva
     Cuando ejecuto "b2g curate accept --ids oa:no-existe --json"
     Entonces el exit code es 2
     Y "error.code" indica un error de datos (DataError)
-    # "IDs no encontrados en el corpus: [...]. Verificá con b2g read show --id <ID>."
+    # "IDs no encontrados en el corpus: [...]. Verifica con b2g read show --id <ID>."
 
   Escenario: C4 — Rechazar candidatos por ID
     Cuando ejecuto "b2g curate reject --ids oa:abc123def456 --json"

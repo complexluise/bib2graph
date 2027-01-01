@@ -12,7 +12,7 @@
 site_name: bib2graph
 site_description: >-
   De una búsqueda bibliográfica a redes de citación reproducibles — una
-  biblioteca de literatura que curás vos, sin servidores ni planillas.
+  biblioteca de literatura que curas tú, sin servidores ni hojas de cálculo.
 site_author: Equipo bib2graph
 site_url: https://complexluise.github.io/bib2graph/
 copyright: Copyright &copy; 2026 Equipo bib2graph (complexluise) — GPL-3.0-or-later
@@ -25,7 +25,7 @@ docs_dir: docs
 
 # `mkdocs serve` solo vigila docs_dir y este archivo. La "API de Python" se
 # genera desde los docstrings de src/ (mkdocstrings); sin esto, editar el código
-# NO recarga el sitio en vivo y seguís viendo el build anterior.
+# NO recarga el sitio en vivo y sigues viendo el build anterior.
 watch:
   - src
 
@@ -142,7 +142,7 @@ not_in_nav: |
   /decisiones/0*.md
   /decisiones/registro-ia.md
 
-# Contenido interno: no se publica en el sitio. Si algo de acá hay que mostrar,
+# Contenido interno: no se publica en el sitio. Si algo de aquí hay que mostrar,
 # se promueve explícitamente a una página del nav.
 exclude_docs: |
   Notas/

@@ -27,8 +27,8 @@ Para usar la herramienta desde la terminal, mira la [referencia del CLI `b2g`](.
 
 -   :material-seed: **[Fuentes (siembra)](fuentes.md)**
 
-    `Source` y sus implementaciones (OpenAlex, BibTeX): de una ecuación de
-    búsqueda o un `.bib` al corpus inicial.
+    `Source` y sus implementaciones (OpenAlex, Semantic Scholar, DOAJ, BibTeX):
+    de una ecuación de búsqueda o un `.bib` al corpus inicial.
 
 -   :material-graph-outline: **[Forrajeo y curación](forrajeo.md)**
 
@@ -48,6 +48,6 @@ Para usar la herramienta desde la terminal, mira la [referencia del CLI `b2g`](.
 -   :material-export: **[Exportadores](exportadores.md)**
 
     `GraphMLExporter` y `CsvExporter` para llevar las redes a Gephi, Cytoscape o
-    networkx.
+    networkx; `ArrowExporter` y `BibtexExporter` para el corpus.
 
 </div>

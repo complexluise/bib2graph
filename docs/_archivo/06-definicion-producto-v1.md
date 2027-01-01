@@ -28,7 +28,7 @@ frente al "magic black box".
 
 ## 3. Qué puedo esperar (y qué NO) en V1
 
-**Esperá (in scope):**
+**Espera (in scope):**
 - Sembrar con **ecuación de búsqueda** y/o **papers semilla**.
 - **Chaining asistido** (backward/forward snowballing) sobre OpenAlex, rankeado por estructura.
 - **Ejercicio bibliotecario**: dedup/normalización apoyada en IDs de OpenAlex, filtros de
@@ -38,7 +38,7 @@ frente al "magic black box".
 - **Registro reproducible** de cada corrida.
 - **CLI agente-native** (`--json`, exit codes).
 
-**NO esperés (fuera de V1, explícito):**
+**NO esperes (fuera de V1, explícito):**
 - Máquina de **tensiones** (intención de cita supporting/contrasting) → **v2**.
 - Lectura de **PDFs full-text** → futuro.
 - **GUI / web** → fuera.

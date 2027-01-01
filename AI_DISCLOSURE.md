@@ -34,13 +34,13 @@ IA generativa**:
 El diferenciador no es "más IA": es una biblioteca de literatura **curada, abierta y
 reproducible** que el investigador posee.
 
-## Qué implica para vos
+## Qué implica para ti
 
-- **Verificá las salidas.** La reproducibilidad es un objetivo de diseño (cada snapshot lleva
+- **Verifica las salidas.** La reproducibilidad es un objetivo de diseño (cada snapshot lleva
   su manifiesto con versiones de librería, schema y fuente), pero la validez científica de un
   análisis es responsabilidad de quien lo corre.
-- **Esperá cambios.** Mientras estemos en `0.x`, la API puede cambiar entre releases menores.
-- **Reportá problemas.** Issues y feedback son muy bienvenidos en esta etapa.
+- **Espera cambios.** Mientras estemos en `0.x`, la API puede cambiar entre releases menores.
+- **Reporta problemas.** Issues y feedback son muy bienvenidos en esta etapa.
 
 ## Licencia
 
