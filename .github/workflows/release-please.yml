@@ -22,7 +22,7 @@ jobs:
       # Vacío cuando no hay PR pendiente. Lo consume `sync-lockfile`.
       pr: ${{ steps.release.outputs.pr }}
     steps:
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@v5
         id: release
         with:
           # target-branch FIJO a main: release-please gestiona SIEMPRE main aunque
