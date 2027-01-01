@@ -64,6 +64,7 @@ class OpenAlexEnricher:
         max_citing_per_paper: int | None = None,
         provider_name: str = "openalex",
         call_budget: CallBudget | None = None,
+        ref_doi_cache: dict[str, str | None] | None = None,
     ) -> None:
         """Inicializa el enricher con un source ya configurado.
 
@@ -81,7 +82,14 @@ class OpenAlexEnricher:
                 refs→DOI cuenta UNA llamada por lote de ``_REFS_DOI_BATCH`` ids
                 y para limpio (resultado parcial, reanudable) al agotarse.
                 ``None`` = sin tope ni conteo.
+            ref_doi_cache: Caché del mapeo parcial ref→DOI (ADR 0057, #396),
+                de entrada **y** salida.  La pasada refs→DOI lo usa como
+                mapeo ya conocido y, al terminar, lo reemplaza **en el lugar**
+                por el mapeo de las refs de filas que siguen incompletas (las
+                completas viven en ``references_doi``).  El llamador lo
+                persiste.  ``None`` = sin caché.
         """
+        self._ref_doi_cache = ref_doi_cache
         self._call_budget = call_budget
         self._provider_name = provider_name
         self._source = source
@@ -168,17 +176,26 @@ class OpenAlexEnricher:
                 for rid, doi in zip(refs, dois, strict=True):
                     if doi or rid not in known:
                         known[rid] = doi
+        # #396 (ADR 0057): el mapeo de filas que una corrida anterior no
+        # completó (p. ej. más refs que las cubribles por --budget) vive en el
+        # caché; se suma como ya conocido para no volver a pedirlo.
+        cache = self._ref_doi_cache
+        if cache:
+            for rid, doi in cache.items():
+                if rid in all_ref_ids and (doi or rid not in known):
+                    known[rid] = doi
 
         if not all_ref_ids:
+            if cache is not None:
+                cache.clear()
             return self._with_refs_doi_ref(corpus, resolved=0, total=0)
 
         # F1 (e2e 0.16): los lotes se arman recorriendo las FILAS en orden
         # estable (id de paper) y sus refs, no ordenando las refs globalmente:
         # así cada lote completa filas enteras en lo posible y, si el budget
         # corta, las filas ya completas se persisten (corridas sucesivas con
-        # budget chico siempre avanzan).  Límite conocido: una fila con más refs
-        # que lo cubrible por el budget de UNA corrida no se completa (no hay
-        # dónde persistir un mapeo parcial sin cambiar el esquema).
+        # budget chico siempre avanzan).  Lo resuelto de una fila que no llegó
+        # a completarse queda en el caché (#396), así que también avanza.
         pending: list[str] = []
         queued: set[str] = set()
         for row in sorted(rows, key=lambda r: str(r.get(Col.ID) or "")):
@@ -204,6 +221,7 @@ class OpenAlexEnricher:
         left_pending = len(all_ref_ids - attempted.keys())
 
         enriched_rows: list[dict[str, Any]] = []
+        partial: dict[str, str | None] = {}
         for row in rows:
             row_copy = dict(row)
             refs = row_copy.get(Col.REFERENCES_ID) or []
@@ -211,8 +229,18 @@ class OpenAlexEnricher:
                 row_copy[Col.REFERENCES_DOI] = None
             elif all(rid in attempted for rid in refs):
                 row_copy[Col.REFERENCES_DOI] = [attempted[rid] for rid in refs]
-            # else: fila con refs aún sin intentar (budget) → intacta.
+            else:
+                # Fila con refs aún sin intentar (budget) → intacta; lo ya
+                # intentado de ella va al caché (#396).
+                for rid in refs:
+                    if rid in attempted:
+                        partial[rid] = attempted[rid]
             enriched_rows.append(row_copy)
+        if cache is not None:
+            # Solo lo de filas incompletas: lo de las completas ya quedó en
+            # ``references_doi``, así el caché no crece sin límite.
+            cache.clear()
+            cache.update(partial)
 
         from bib2graph.schemas import CORPUS_SCHEMA
 

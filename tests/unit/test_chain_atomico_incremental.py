@@ -289,8 +289,10 @@ class TestBudgetCuentaRefsDoi:
 
         calls.clear()
         again = run_chain(path, direction="backward", transport=_transport(calls=calls))
-        # La fila no quedó procesada (tenía refs sin intentar): se reintenta entera.
-        assert len(_dois_calls(calls)) == 3
+        # #396: la fila no quedó completa, pero el mapeo parcial se guardó en el
+        # caché: solo se piden las 50 refs que faltaban.
+        assert len(_dois_calls(calls)) == 1
+        assert again["enrichment"]["refs_reused"] == 200
         assert again["enrichment"]["refs_pending"] == 0
 
 
@@ -345,6 +347,90 @@ class TestF1ReanudacionAvanza:
         )
         # La 1ª corrida completó P0 y P1 (100 refs): la 2ª las reusa.
         assert again["enrichment"]["refs_reused"] >= 100
+
+
+class TestCacheMapeoParcialRefsDoi:
+    """#396: un paper con más refs que las cubribles por --budget avanza entre corridas."""
+
+    def test_paper_grande_con_budget_1_avanza_y_no_repite_refs(
+        self, tmp_path: Path
+    ) -> None:
+        from bib2graph.cli.commands.chain import run_chain
+
+        path = tmp_path / "lib.duckdb"
+        refs = [f"R{i:03d}" for i in range(250)]
+        _seed_store_with_rows(path, [_row("P1", source_id="W1", references_id=refs)])
+
+        pendings: list[int] = []
+        requested: list[str] = []
+        for _ in range(3):
+            calls: list[str] = []
+            result = run_chain(
+                path, direction="backward", budget=1, transport=_transport(calls=calls)
+            )
+            pendings.append(result["enrichment"]["refs_pending"])
+            for c in _dois_calls(calls):
+                requested += c.removeprefix("openalex_id:").split(",")[0].split("|")
+
+        assert pendings == [150, 50, 0]
+        # Ninguna ref se pidió dos veces entre corridas.
+        assert sorted(requested) == refs
+
+        from bib2graph.stores.duckdb import DuckDBStore
+
+        store = DuckDBStore(path)
+        try:
+            row = store.load().to_arrow().to_pylist()[0]
+            assert row[Col.REFERENCES_DOI] == [f"10.1/{r.lower()}" for r in refs]
+            # Fila completa: su mapeo vive en references_doi y el caché se vacía.
+            assert store.backend.load_ref_doi_cache() == {}
+        finally:
+            store.close()
+
+    def test_fallo_de_red_no_toca_el_cache(self, tmp_path: Path) -> None:
+        from bib2graph.cli.commands.chain import run_chain
+        from bib2graph.stores.duckdb import DuckDBStore
+
+        path = tmp_path / "lib.duckdb"
+        refs = [f"R{i:03d}" for i in range(150)]
+        _seed_store_with_rows(path, [_row("P1", source_id="W1", references_id=refs)])
+        run_chain(path, direction="backward", budget=1, transport=_transport(calls=[]))
+        store = DuckDBStore(path)
+        try:
+            cached = store.backend.load_ref_doi_cache()
+        finally:
+            store.close()
+        assert len(cached) == 100
+
+        result = run_chain(
+            path,
+            direction="backward",
+            transport=_transport(calls=[], fail_dois=True),
+        )
+        assert result["enrichment"] == {"refs_doi_failed": True}
+        store = DuckDBStore(path)
+        try:
+            assert store.backend.load_ref_doi_cache() == cached
+        finally:
+            store.close()
+
+
+class TestRefDoiCacheBackend:
+    def test_replace_es_por_carril_y_guarda_null(self, tmp_path: Path) -> None:
+        path = tmp_path / "lib.duckdb"
+        oa = DuckDBBackend(path=path, provider="openalex")
+        oa.replace_ref_doi_cache({"R1": "10.1/r1", "R2": None})
+        oa.close()
+        s2 = DuckDBBackend(path=path, provider="s2")
+        s2.replace_ref_doi_cache({"X1": "10.1/x1"})
+        s2.replace_ref_doi_cache({})
+        assert s2.load_ref_doi_cache() == {}
+        s2.close()
+        oa = DuckDBBackend(path=path, provider="openalex")
+        try:
+            assert oa.load_ref_doi_cache() == {"R1": "10.1/r1", "R2": None}
+        finally:
+            oa.close()
 
 
 class TestF5BudgetUsedSinBudget:

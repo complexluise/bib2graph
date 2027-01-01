@@ -240,8 +240,8 @@ loop_state, round, enrichment, budget_used, budget_stopped, workspace, provider}
     **`data["budget_used"]`** (llamadas realizadas). `budget_used` **incluye** las requests de la pasada
     refs→DOI posterior (un request por lote de 100 referencias aún sin resolver; ADR 0038 enmienda N1/N2):
     comparten el mismo tope y, si se agota, la pasada para limpia (`enrichment.refs_pending > 0`,
-    `budget_stopped=true`). La pasada es **incremental** y arma los lotes recorriendo las filas en orden de `id` (cada corrida cortada persiste las filas completas; una fila con más refs que las cubribles por un budget no se completa): solo pide las refs de filas sin `references_doi`
-    (`enrichment.refs_requested`/`refs_reused`/`refs_requests`). Si falla por red, `chain` degrada: persiste
+    `budget_stopped=true`). La pasada es **incremental** y arma los lotes recorriendo las filas en orden de `id` (cada corrida cortada persiste las filas completas, y lo ya resuelto de una fila incompleta queda en la tabla lateral `ref_doi_cache`, ADR 0057, así que corridas sucesivas siempre avanzan): solo pide las refs que no estén en `references_doi` ni en el caché
+    (`enrichment.refs_requested`/`refs_reused`/`refs_requests`; `refs_reused` incluye lo del caché). Si falla por red, `chain` degrada: persiste
     lo forrajeado, `loop_state=FORAGED`, exit 0, `enrichment={"refs_doi_failed": true}` + `warnings`.
     Sin `--budget`: sin tope (`budget_used` = requests realizadas de forrajeo + refs→DOI, `budget_stopped=false`). Ver `CallBudget` en §5. **Solo `openalex`:**
     `--budget` con otro proveedor → `UsageError` exit 1 (no se ignora en silencio).
@@ -2099,6 +2099,11 @@ que sale de ella (`load()`, `to_arrow()`, `query`) es de ese carril
   `manifest.equations` y la regla "1 ecuación → `equation_hash`" (§1.6) son por carril.
   `external_ids` es por `engine` (= carril, §4.1). **`loop_state_log` queda por workspace** (la FSM es
   de la investigación, no del carril; ADR 0053 R6).
+- **`ref_doi_cache(provider, ref_id, doi)`** (ADR [0057](decisiones/0057-cache-mapeo-parcial-refs-doi.md)):
+  caché por carril del mapeo ref→DOI de las filas que la pasada refs→DOI de `chain` aún no completó
+  (`doi` nulo = intentada, sin DOI). Derivada: se poda a filas incompletas, no viaja en el snapshot, no
+  entra en el `corpus_hash` y no sube `schema_version`. `DuckDBBackend.load_ref_doi_cache()` /
+  `replace_ref_doi_cache(mapping)`.
 - **`store_meta(key VARCHAR PRIMARY KEY, value VARCHAR)`** guarda `schema_version` del **store**
   (distinta de `SCHEMA_VERSION` del corpus, §1.1). Ausente = `"1"`. Un store nuevo nace en `"4"`.
 

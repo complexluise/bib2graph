@@ -427,6 +427,10 @@ def run_chain(
         # mismo --budget del forrajeo; sin --budget solo se cuentan.
         refs_budget = call_budget
         used_before_refs = refs_budget.used
+        # #396 (ADR 0057): mapeo parcial ref→DOI de corridas anteriores; la
+        # pasada lo lee y lo deja con lo de las filas que siguen incompletas.
+        ref_doi_cache = store.backend.load_ref_doi_cache()
+        ref_doi_cache_before = dict(ref_doi_cache)
         try:
             enriched_deduped, enrich_metrics = enrich_corpus(
                 merged_deduped,
@@ -435,16 +439,16 @@ def run_chain(
                 provider=provider,
                 warnings=chain_warnings,
                 call_budget=refs_budget,
+                ref_doi_cache=ref_doi_cache,
             )
         except (NetworkError, httpx.HTTPError) as exc:
-            # N1: el merge ya está en el archivo (el backend clonado escribe al
-            # mismo .duckdb), así que abortar acá dejaba el carril crecido con
-            # loop_state SEEDED y un reintento con new_candidates=0.  Se
+            # N1: un fallo de red en la pasada no tira lo forrajeado.  Se
             # degrada: se persiste lo forrajeado, se transiciona a FORAGED y se
             # avisa; la pasada es idempotente/incremental y se reintenta con
-            # el próximo `b2g chain`.
+            # el próximo `b2g chain`.  El caché queda como estaba.
             chain_warnings.append(_refs_doi_failure_warning(exc))
             enrich_metrics = {"refs_doi_failed": True}
+            ref_doi_cache = ref_doi_cache_before
         else:
             merged_deduped = enriched_deduped
         refs_requests = refs_budget.used - used_before_refs
@@ -452,8 +456,8 @@ def run_chain(
             chain_warnings.append(
                 f"--budget agotado: quedaron {enrich_metrics['refs_pending']} "
                 "referencias sin resolver a DOI; la próxima corrida retoma "
-                "donde quedó (la pasada es incremental y avanza por papers "
-                "completos)."
+                "donde quedó (la pasada es incremental y guarda lo ya "
+                "resuelto)."
             )
 
         total_papers = len(merged_deduped)
@@ -468,6 +472,8 @@ def run_chain(
         store.persist_replace(merged_deduped)
         # #141: persistir EnricherRef (refs_doi) para que manifest.enrichers sobreviva.
         store.backend.persist_enricher_refs(merged_deduped.manifest.enrichers)
+        if ref_doi_cache != ref_doi_cache_before:
+            store.backend.replace_ref_doi_cache(ref_doi_cache)
 
         # #54: persistir IDs backward observados en la tabla auxiliar.
         if ranked.observed_refs:
