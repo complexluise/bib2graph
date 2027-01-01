@@ -2,18 +2,17 @@
 
 > ⚠️ **NOTA DE SESIÓN — no es decisión ni ADR.** Traduce a retroalimentación accionable el
 > informe técnico de un **tercero** (agente IA `opencode`/minimax + colega) que usó
-> `bib2graph==0.7.0` (instalado desde **test.pypi**) en un proyecto real —
-> *"Pensamiento complejo en educación"* — corriendo el pipeline completo `init → seed
+> `bib2graph==0.7.0` (instalado desde **test.pypi**) en un proyecto real de investigación
+> corriendo el pipeline completo `init → seed
 > --from-bib → enrich → chain → build → export` sobre 540 papers en Windows 11.
 > Fecha: 2026-06-18. Es la primera **validación externa no asistida** → alimenta el **Gate
 > #34**. Documento hermano: [`16-retroalimentacion-gui-mvp.md`](16-retroalimentacion-gui-mvp.md)
-> (mi propia prueba de la GUI). Fuente: `pensamiento-complejo-en-educacion/.../analisis/`
-> (`informe_tecnico_bib2graph.md`, `informe.md`).
+> (mi propia prueba de la GUI). Fuente: informes técnicos locales del tercero (no versionados).
 
-## Veredicto del tercero (textual, resumido)
+## Veredicto del tercero (resumido)
 
-> "La librería es un buen esqueleto y los projectors están bien implementados, pero **necesita
-> babysitting**: no es 'agente-native out of the box' como anuncia el CLI." El pipeline se
+La librería es un buen esqueleto y los projectors están bien implementados, pero **necesita
+acompañamiento**: todavía no es *agent-native* de punta a punta como anuncia el CLI. El pipeline se
 > completó **solo gracias a 5 scripts puente** que el colega tuvo que escribir
 > (`resolve_dois.py`, `forward_chain.py`, `dedup.py`, `build_t4_t7.py`, `analisis/*`).
 

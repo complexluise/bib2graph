@@ -24,7 +24,7 @@
 
 La skill `mapeo-estado-arte` (estado del arte por comunidades y tensiones: partición canónica con
 gate, muestreo estratificado, extracción, PID+T y reporte) vivía solo en la carpeta de skills de un
-usuario, sin git. El QA de la skill (b2g-qa/06-skill/mapeo) la encontró rota por desajuste con la
+usuario, sin git. El QA de la skill (local) la encontró rota por desajuste con la
 CLI (`b2g enrich`, `build --scope all`) y recomendó versionarla en el repo: depende de contratos
 públicos de bib2graph (arrow, `nodos.csv`, `status --json`, flags) que cambian entre versiones, y el
 repo ya tiene el mecanismo que evita ese drift para la skill `bib2graph` (vendida en el wheel +

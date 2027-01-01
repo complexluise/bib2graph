@@ -1,6 +1,6 @@
 """G3-4 (inventario 0.18.0) — benchmark de seeds sucesivos sobre un store grande.
 
-En ``instrumentos-politica-publica`` (16 k papers, 52 ecuaciones) cada ``seed``
+En una investigación real (16 k papers, 52 ecuaciones) cada ``seed``
 pasó de 30 s a 30 min.  Este benchmark mide si el costo de UN seed crece con el
 tamaño del store (reescritura completa) en vez de con el tamaño del lote.
 

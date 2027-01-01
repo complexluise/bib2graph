@@ -4,7 +4,7 @@
 - **Fecha:** 2026-12-31
 - **Decidido por:** hallazgos G2-5, G4-10, G3-11, G3-16, G3-17 y G4-14 del inventario de
   investigaciones reales ([#436](https://github.com/complexluise/bib2graph/issues/436); evidencia en
-  `b2g-qa/03-inventario-investigaciones`, carpeta local del PO). Nombres de flags y campos, el orden de
+  un inventario de uso real, local y no versionado). Nombres de flags y campos, el orden de
   los grupos y la regla de partición de `--by-community` son **síntesis de la IA**; van en
   `registro-ia.md` (0065.x) para que el PO los valide.
 - **Milestone:** 0.18.0. Aditivo: `schema="1"` intacto; el Arrow del corpus no cambia.
