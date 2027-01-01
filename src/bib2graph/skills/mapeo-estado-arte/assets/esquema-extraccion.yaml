@@ -12,7 +12,8 @@ ficha:
   venue: str|null
   idioma: str|null
   autores: [str]           # tal como vienen de OpenAlex
-  citas_openalex: int|null # solo si el export trae cited_by_count
+  citas_openalex: int|null # cited_by_count del proveedor (ADR 0072); null si no vino
+  tipo_obra: str|null      # work_type (article, preprint, book…); null si no vino
   cluster: int             # comunidad de la partición canónica (Artefacto A); -1 = fuera
   centralidad: float       # intra-comunidad (Artefacto A)
   estrato_muestreo: str    # nucleo | medio | periferia | dirigido (Artefacto B)

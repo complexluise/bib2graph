@@ -66,8 +66,10 @@ export lo trae, título completo), `clustering_evidencia.json`, `particion_canon
 
 1. `c_fetch_abstracts.py`: toma abstract, título completo, autores, venue, idioma y nº de
    referencias del arrow (una sola exportación; antes eran N llamadas a `read show`, ~10× más
-   lento). Fallback a `b2g read show` si no hay arrow. `citas_openalex` sale de
-   `cited_by_count` de `nodos.csv` (vía `clusters.csv`) si el export lo trae.
+   lento). Fallback a `b2g read show` si no hay arrow. `citas_openalex` sale de la columna
+   `cited_by_count` del arrow (citas globales del proveedor, no `len(cited_by_id)`) y, si falta, de
+   `nodos.csv` (vía `clusters.csv`); `work_type` va a la ficha. En un store que viene de una versión
+   anterior están vacías hasta `b2g hydrate --missing type,cited_by_count`.
 2. **Autoría** (`extracciones.json`): el LLM lee cada abstract. Sin abstract → title-only.
 3. `c_extraccion.py`: valida cobertura, confianza en [0,1], campos del esquema, avisa
    extracciones fuera de la muestra y fichas sin abstract con evidencia → `fichas.jsonl`.

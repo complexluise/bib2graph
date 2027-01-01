@@ -37,6 +37,9 @@ HYDRATE_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
     "language": (Col.LANGUAGE, (Col.LANGUAGE,)),
     "venue": (Col.SOURCE, (Col.SOURCE,)),
     "year": (Col.YEAR, (Col.YEAR,)),
+    # ADR 0072: completa los stores migrados a v5 (columnas nuevas en NULL).
+    "type": (Col.WORK_TYPE, (Col.WORK_TYPE,)),
+    "cited_by_count": (Col.CITED_BY_COUNT, (Col.CITED_BY_COUNT,)),
 }
 
 

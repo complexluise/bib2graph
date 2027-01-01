@@ -28,15 +28,17 @@ tensiones → síntesis. No caracterices antes de leer.
 |---|---|
 | Centrales con título y comunidad | `b2g read top --top 20 --json` (`central[].community`) |
 | Un paper completo (abstract, autores, refs, procedencia) | `b2g read show --id <id interno, DOI o W…> --json` |
-| Buscar por título / filtrar | `b2g read list --query "<texto>"`, `--status`, `--seeds`, `--year` |
-| Distribuciones | `b2g read stats --group-by year` (también `status`, `is_seed`, `language`, `provider`) |
+| Buscar por título / filtrar | `b2g read list --query "<texto>"`, `--status`, `--seeds`, `--year`, `--type` |
+| Los más citados (citas globales del proveedor) | `b2g read list --sort cited_by_count --limit 20` |
+| Distribuciones | `b2g read stats --group-by year` (también `status`, `is_seed`, `language`, `provider`, `venue`, `type`) |
 | Abstracts, comunidad y métricas de **todos** los papers | `b2g export --format arrow --network-type bibliographic_coupling --json` → `exports/corpus.arrow` |
 | Nodos y aristas por red | `b2g export --format csv` → `nodos.csv` / `aristas.csv` por red |
 | Resumen por comunidad | `networks/<red>/clusters.csv` (tras `build`) |
 | Algoritmo y resolución de la partición | `networks/<red>/metrics.json` |
 
 El `corpus.arrow` trae por paper `title`, `abstract`, `year`, `authors_raw`,
-`language`, `references_id`, `cited_by_id`, `curation_status` y, con red,
+`language`, `references_id`, `cited_by_id`, `work_type`, `cited_by_count`,
+`curation_status` y, con red,
 `community_id`, `degree_weighted` e `intra_community_pagerank`. El envelope
 `--json` del export trae `network_modularity` y `network_communities`. Leelo
 con un script guardado en `scripts/` (ver `forrajeo.md` para un ejemplo con

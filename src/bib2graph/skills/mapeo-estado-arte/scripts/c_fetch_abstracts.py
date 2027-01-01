@@ -55,6 +55,10 @@ def _anio(*vals):
     return None
 
 
+#: Primer conteo de citas presente (``0`` es un valor), o ``None``: misma regla que ``_anio``.
+_citas = _anio
+
+
 def main():
     utf8_stdio()
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
@@ -103,9 +107,10 @@ def main():
                 "language": d.get("language"),
                 "authors": _lista(d.get("authors_raw")),
                 "curation_status": d.get("curation_status"),
-                # citas: `cited_by_count` de nodos.csv (export --fields, ADR 0065) vía
-                # clusters.csv; None si el export no lo trae.
-                "citas_openalex": int(citas[pid]) if pid in citas else None,
+                # citas: columna `cited_by_count` del arrow (citas globales del
+                # proveedor, ADR 0072); si falta, la de nodos.csv vía clusters.csv.
+                "citas_openalex": _citas(d.get("cited_by_count"), citas.get(pid)),
+                "work_type": d.get("work_type"),
                 "n_referencias": len(_lista(d.get("references_id"))),
                 "abstract": (d.get("abstract") or "").strip(),
             }

@@ -860,14 +860,16 @@ def test_campos_adicionales_venue_authors_keywords_cited_by_count() -> None:
     assert attrs["venue"] == "Revista de Ejemplo"
     assert attrs["authors"] == "Ana Pérez|José Muñoz"
     assert attrs["keywords"] == "bibliometría|análisis de redes"
-    assert attrs["cited_by_count"] == 3
+    # ADR 0072: len(cited_by_id) es cited_by_in_corpus; cited_by_count = columna.
+    assert attrs["cited_by_in_corpus"] == 3
+    assert "cited_by_count" not in attrs
 
     # El nodo sin ninguno de esos datos no trae claves basura (criterio "vacío = ausente")
     attrs_vacio = g.nodes["POA"]
     assert "venue" not in attrs_vacio
     assert "authors" not in attrs_vacio
     assert "keywords" not in attrs_vacio
-    assert "cited_by_count" not in attrs_vacio
+    assert "cited_by_in_corpus" not in attrs_vacio
 
 
 @pytest.mark.unit
@@ -886,7 +888,7 @@ def test_export_csv_incluye_url_fallback_y_campos_nuevos(tmp_path: Path) -> None
 
     content = (tmp_path / "nodos.csv").read_text(encoding="utf-8-sig")
     header = content.splitlines()[0]
-    for col in ("url", "venue", "authors", "keywords", "cited_by_count"):
+    for col in ("url", "venue", "authors", "keywords", "cited_by_in_corpus"):
         assert col in header, (
             f"columna {col!r} ausente en nodos.csv; header: {header!r}"
         )

@@ -169,6 +169,8 @@ def test_from_arrow_falla_tipo_incorrecto() -> None:
             data[field.name] = pa.array([row[field.name]], type=pa.string())
         elif field.name == "is_seed":
             data[field.name] = pa.array([row[field.name]], type=pa.bool_())
+        elif field.name in {"work_type", "cited_by_count"}:
+            data[field.name] = pa.array([None], type=field.type)  # ADR 0072
         else:
             data[field.name] = pa.array([row[field.name]], type=pa.list_(pa.string()))
 

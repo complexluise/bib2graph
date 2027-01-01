@@ -163,7 +163,8 @@ def dump_cmd(
     Por defecto exporta solo los candidatos forrajeados (is_seed=False,
     status=candidate).  Editá las columnas ``decision``, ``tags`` y ``note``
     en Excel/Calc y luego reimportá con ``b2g curate apply``.  Incluye
-    ``abstract``, ``topics`` y ``cited_by_count``.  Re-dumpear sobre el mismo
+    ``abstract``, ``topics``, ``work_type``, ``cited_by_count`` (citas
+    globales del proveedor) y ``cited_by_in_corpus``.  Re-dumpear sobre el mismo
     archivo conserva por id la ``note`` y las columnas que agregaste.
 
     Curación TRANSVERSAL: no transiciona el CycleState.
