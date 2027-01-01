@@ -439,7 +439,7 @@ class Workspace:
             try:
                 import pyarrow.parquet as pq
 
-                meta = pq.read_metadata(parquet_path)  # type: ignore[no-untyped-call]
+                meta = pq.read_metadata(parquet_path)
                 total_papers = meta.num_rows
             except Exception:
                 pass

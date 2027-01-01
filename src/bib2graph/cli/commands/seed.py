@@ -26,7 +26,7 @@ import json
 import warnings
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import click
 
@@ -472,7 +472,7 @@ def run_seed_from_bib(
         papers_fetched = len(corpus)
         papers_added, papers_existing, papers_dup = _split_counts(
             existing_ids,
-            corpus.to_arrow().column("id").to_pylist(),
+            cast("list[str]", corpus.to_arrow().column("id").to_pylist()),
             total_before,
             total_papers,
         )

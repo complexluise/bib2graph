@@ -211,6 +211,7 @@ def _filter_table_by_scope(table: Any, scope: str) -> Any:
     Returns:
         Tabla Arrow filtrada.
     """
+    import pyarrow as pa
     import pyarrow.compute as pc
 
     if scope == "all":
@@ -220,10 +221,10 @@ def _filter_table_by_scope(table: Any, scope: str) -> Any:
         return table.filter(mask)
     else:
         status_col = table.column(Col.CURATION_STATUS)
-        is_candidate = pc.equal(status_col, CurationStatus.CANDIDATE)  # type: ignore[attr-defined]
+        is_candidate = pc.equal(status_col, pa.scalar(CurationStatus.CANDIDATE.value))
         is_seed_col = table.column(Col.IS_SEED)
-        not_seed = pc.invert(is_seed_col)  # type: ignore[attr-defined]
-        mask = pc.and_(is_candidate, not_seed)  # type: ignore[attr-defined]
+        not_seed = pc.invert(is_seed_col)
+        mask = pc.and_(is_candidate, not_seed)
         return table.filter(mask)
 
 

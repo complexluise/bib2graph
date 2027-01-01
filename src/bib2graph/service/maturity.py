@@ -68,6 +68,7 @@ def compute_maturity(
         - ``"saturated"``: bool (siempre False).
         - ``"empty_networks"``: list[str] (solo kinds).
     """
+    import pyarrow as pa
     import pyarrow.compute as pc
 
     from bib2graph.constants import Col, CurationStatus
@@ -75,10 +76,10 @@ def compute_maturity(
     table = corpus.to_arrow()
 
     curation_col = table.column(Col.CURATION_STATUS)
-    accepted_mask = pc.equal(curation_col, CurationStatus.ACCEPTED)  # type: ignore[attr-defined]
-    rejected_mask = pc.equal(curation_col, CurationStatus.REJECTED)  # type: ignore[attr-defined]
-    curated_mask = pc.or_(accepted_mask, rejected_mask)  # type: ignore[attr-defined]
-    curated = bool(pc.any(curated_mask).as_py())  # type: ignore[attr-defined]
+    accepted_mask = pc.equal(curation_col, pa.scalar(CurationStatus.ACCEPTED.value))
+    rejected_mask = pc.equal(curation_col, pa.scalar(CurationStatus.REJECTED.value))
+    curated_mask = pc.or_(accepted_mask, rejected_mask)
+    curated = bool(pc.any(curated_mask).as_py())
 
     return {
         "curated": curated,
