@@ -423,24 +423,30 @@ def test_skill_reference_ciclo_accesible() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _skill_docs() -> list[Path]:
+    """SKILL.md + todos los ``reference/*.md`` vendidos en el paquete."""
+    import importlib.resources as _res
+
+    skill_dir = Path(str(_res.files("bib2graph") / "skill"))
+    return [skill_dir / "SKILL.md", *sorted((skill_dir / "reference").glob("*.md"))]
+
+
 @pytest.mark.unit
 def test_skill_md_anti_drift_comandos_en_cli() -> None:
-    """Todos los verbos b2g mencionados en SKILL.md están registrados en el CLI.
+    """Todos los verbos b2g mencionados en la skill están registrados en el CLI.
 
-    Parsea el SKILL.md vendido, extrae todos los patrones ``b2g <cmd> [<subcmd>]``
-    (ignorando flags ``--foo`` y placeholders ``<...>``), y verifica que:
+    Parsea el SKILL.md vendido y cada ``reference/*.md``, extrae todos los
+    patrones ``b2g <cmd> [<subcmd>]`` (ignorando flags ``--foo`` y placeholders
+    ``<...>``), y verifica que:
     - Cada ``<cmd>`` de primer nivel está en ``b2g.commands``.
     - Cada ``<subcmd>`` (cuando existe y es un token-palabra) está en el grupo
       correspondiente.
 
-    Si SKILL.md menciona un verbo que el CLI no expone, este test FALLA.
+    Si la skill menciona un verbo que el CLI no expone, este test FALLA.
     Esto impide que el skill describa comandos inexistentes (drift).
     """
-    import importlib.resources as _res
-
-    # 1. Leer SKILL.md
-    skill_path = Path(str(_res.files("bib2graph") / "skill" / "SKILL.md"))
-    text = skill_path.read_text(encoding="utf-8")
+    # 1. Leer SKILL.md + reference/*.md
+    text = "\n".join(p.read_text(encoding="utf-8") for p in _skill_docs())
 
     # 2. Extraer patrones: b2g <word> [<word>]
     #    \w+ captura solo chars de palabra (a-z, A-Z, 0-9, _) — filtra
@@ -731,3 +737,134 @@ def test_skill_md_paso_ultima_version_y_version_lock() -> None:
         "Sin red",
     ):
         assert needle in text, f"SKILL.md no menciona {needle!r}"
+
+
+# ---------------------------------------------------------------------------
+# Anti-drift de flags: todo `b2g <cmd> [<sub>] --flag` citado existe (Click)
+# ---------------------------------------------------------------------------
+
+_B2G_CALL = re.compile(r"b2g[ \t]+(\w+)(?:[ \t]+(\w+))?")
+_FLAG = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
+_QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
+#: Fin de la invocación dentro de una línea: comentario, pipe, redirección,
+#: encadenado u otra invocación de b2g.
+_CALL_END = re.compile(r"\s[#|;>]|\s&&|\s2>|\bb2g\b")
+#: Opciones del grupo raíz ``b2g`` (valen antes del verbo).
+_GLOBAL_OPTS = {"--workspace", "--version", "--help"}
+
+
+def _flags_citados(text: str) -> list[tuple[str, str, str, str]]:
+    """Extrae ``(cmd, sub, flag, línea)`` de cada invocación ``b2g …`` del texto.
+
+    La invocación termina en el primer backtick (código inline), comentario,
+    pipe, redirección u otra invocación de ``b2g``. El contenido entre comillas
+    (ecuaciones) se descarta para no confundir texto con flags.
+    """
+    found: list[tuple[str, str, str, str]] = []
+    for line in text.splitlines():
+        for m in _B2G_CALL.finditer(line):
+            seg = line[m.end() :].split("`", 1)[0]
+            seg = _QUOTED.sub(" ", seg)
+            end = _CALL_END.search(seg)
+            if end:
+                seg = seg[: end.start()]
+            for flag in _FLAG.findall(seg):
+                found.append((m.group(1), m.group(2) or "", flag, line.strip()))
+    return found
+
+
+@pytest.mark.unit
+def test_skill_anti_drift_flags_en_cli() -> None:
+    """Cada ``--flag`` de una invocación ``b2g …`` citada en la skill existe en el CLI.
+
+    Introspección de Click: el flag tiene que estar entre los ``opts`` del
+    comando (o subcomando) citado, o ser una opción global de ``b2g``. Así la
+    skill no puede enseñar flags inexistentes (uso real: agentes que inventaban
+    flags) ni arrastrar flags retirados entre versiones.
+    """
+    b2g_cmds: dict[str, Any] = b2g.commands  # type: ignore[attr-defined]
+    citados: list[tuple[str, str, str, str]] = []
+    for path in _skill_docs():
+        citados.extend(_flags_citados(path.read_text(encoding="utf-8")))
+
+    assert len(citados) > 20, "La regex no encontró flags: ¿se rompió el parser?"
+
+    errores: list[str] = []
+    for cmd, sub, flag, line in citados:
+        obj = b2g_cmds.get(cmd)
+        if obj is None:
+            continue  # lo reporta test_skill_md_anti_drift_comandos_en_cli
+        if sub and hasattr(obj, "commands"):
+            obj = obj.commands.get(sub, obj)
+        opts = {o for p in obj.params for o in (*p.opts, *p.secondary_opts)}
+        if flag not in opts | _GLOBAL_OPTS:
+            errores.append(f"b2g {cmd} {sub}".strip() + f" {flag}  <-  {line}")
+
+    assert not errores, "Flags citados en la skill que el CLI no expone:\n" + "\n".join(
+        errores
+    )
+
+
+@pytest.mark.unit
+def test_skill_anti_drift_flags_detecta_flag_inventado() -> None:
+    """El parser de flags detecta un flag inexistente (control negativo)."""
+    citados = _flags_citados("Corré `b2g seed --from-list ids.txt --preview`.")
+    assert [(c, f) for c, _, f, _ in citados] == [
+        ("seed", "--from-list"),
+        ("seed", "--preview"),
+    ]
+    seed_opts = {o for p in b2g.commands["seed"].params for o in p.opts}  # type: ignore[attr-defined]
+    assert "--from-list" not in seed_opts
+
+
+@pytest.mark.unit
+def test_skill_referencias_citadas_existen_y_estan_indexadas() -> None:
+    """Todo ``reference/<x>.md`` citado en SKILL.md existe, y todo archivo de
+    ``reference/`` está citado en SKILL.md (la skill es navegable desde su índice).
+    """
+    import importlib.resources as _res
+
+    skill_dir = Path(str(_res.files("bib2graph") / "skill"))
+    text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    citados = set(re.findall(r"reference/([\w-]+\.md)", text))
+    presentes = {p.name for p in (skill_dir / "reference").glob("*.md")}
+
+    assert citados - presentes == set(), f"Citados sin archivo: {citados - presentes}"
+    assert presentes - citados == set(), f"Sin citar en SKILL.md: {presentes - citados}"
+
+
+@pytest.mark.unit
+def test_skill_md_reglas_de_uso_real() -> None:
+    """SKILL.md conserva las reglas que salieron del uso real (inventario T1)."""
+    import importlib.resources as _res
+
+    text = (_res.files("bib2graph") / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    for needle in (
+        "OPENALEX_API_KEY",  # paso 0: la key
+        "library.duckdb",  # nunca abrir el store
+        "--help",  # verificar flags antes de usarlos
+        "seed --preview",  # calibrar la ecuación
+        "snapshot create",  # cerrar con snapshot
+        "export --format bibtex --scope accepted",  # entrega a Zotero/Pandoc
+    ):
+        assert needle in text, f"SKILL.md no menciona {needle!r}"
+
+
+@pytest.mark.unit
+def test_skill_fuente_unica_no_se_versiona_copia_instalada() -> None:
+    """La única fuente de la skill es ``src/bib2graph/skill/`` (inventario G1-15).
+
+    Las copias instaladas con ``b2g skill add --project`` viven en
+    ``.claude/skills/`` y no se versionan: el ``.gitignore`` del repo ignora
+    ``.claude/*`` sin re-incluir ``skills/``. Una copia local desactualizada se
+    refresca con ``b2g skill add --project --force``.
+    """
+    root = Path(__file__).resolve().parents[2]
+    lines = [
+        ln.strip()
+        for ln in (root / ".gitignore").read_text(encoding="utf-8").splitlines()
+    ]
+    assert ".claude/*" in lines, ".gitignore debe ignorar .claude/* (copias instaladas)"
+    assert not any(ln.startswith("!.claude/skills") for ln in lines), (
+        "No versiones la copia instalada de la skill: la fuente es src/bib2graph/skill/"
+    )
