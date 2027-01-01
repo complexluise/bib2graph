@@ -539,7 +539,7 @@ class TestExportFormatBibtex:
 
         import bibtexparser
 
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         assert len(parsed.entries) == 3
         ids = {e["ID"] for e in parsed.entries}
         assert ids == {"doi:p1", "doi:p2", "doi:p3"}
@@ -563,7 +563,7 @@ class TestExportFormatBibtex:
 
         import bibtexparser
 
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         for entry in parsed.entries:
             assert entry["ENTRYTYPE"] == "article"
 
@@ -588,7 +588,7 @@ class TestExportFormatBibtex:
 
         import bibtexparser
 
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         entry_p1 = next(e for e in parsed.entries if e["ID"] == "doi:p1")
         assert entry_p1["title"] == "Seed accepted"
         assert entry_p1["author"] == "Smith, John"
@@ -616,7 +616,7 @@ class TestExportFormatBibtex:
 
         import bibtexparser
 
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         # p2 no tiene doi/author/journal — debe seguir presente con lo que hay.
         entry_p2 = next(e for e in parsed.entries if e["ID"] == "doi:p2")
         assert entry_p2["title"] == "Seed candidate"
@@ -652,7 +652,7 @@ class TestExportFormatBibtex:
         import bibtexparser
 
         bib_path = Path(data["files_written"][0])
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         assert len(parsed.entries) == 2
 
 
@@ -730,7 +730,7 @@ class TestExportCorpusVacioOScopeSinFilas:
 
         bib_path = Path(data["files_written"][0])
         assert bib_path.exists()
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         assert len(parsed.entries) == 0
 
     def test_scope_seeds_sin_semillas_exporta_arrow_con_0_filas(
@@ -814,7 +814,7 @@ class TestExportCorpusVacioOScopeSinFilas:
         import bibtexparser
 
         bib_path = Path(data["files_written"][0])
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         assert len(parsed.entries) == 0
 
 

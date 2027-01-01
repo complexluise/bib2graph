@@ -114,8 +114,9 @@ class BibtexExporter:
                 ``[bibtex]``).
         """
         try:
-            import bibtexparser
-            from bibtexparser.bwriter import BibTexWriter
+            from bibtexparser.entrypoint import write_string
+            from bibtexparser.library import Library
+            from bibtexparser.model import Entry, Field
         except ImportError as exc:
             raise ImportError(
                 "bibtexparser no está instalado. "
@@ -123,14 +124,17 @@ class BibtexExporter:
                 "o uv sync --extra bibtex"
             ) from exc
 
-        rows = table.to_pylist()
-        db = bibtexparser.bibdatabase.BibDatabase()
-        db.entries = [_row_to_entry(row) for row in rows]
-
-        writer = BibTexWriter()
-        writer.order_entries_by = None  # preservar el orden del corpus
+        # API 2.x (ADR 0057): Library de Entry en el orden del corpus (sin
+        # reordenar), campos en el orden de ``_row_to_entry``.
+        library = Library()
+        for row in table.to_pylist():
+            entry = _row_to_entry(row)
+            entry_type = entry.pop("ENTRYTYPE")
+            key = entry.pop("ID")
+            fields = [Field(name, value) for name, value in entry.items()]
+            library.add(Entry(entry_type, key, fields))
 
         resolved = Path(out_path)
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        resolved.write_text(writer.write(db), encoding="utf-8")
+        resolved.write_text(write_string(library), encoding="utf-8")
         return resolved
