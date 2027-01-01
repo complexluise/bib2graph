@@ -39,9 +39,9 @@ for ref, n in c.most_common(int(sys.argv[1]) if len(sys.argv) > 1 else 30):
 (Corrélo con `uv run --with pyarrow python scripts/refs_top.py 30` para no
 depender del Python del sistema.)
 
-- Para **traerlas al corpus** con título, abstract y referencias propias, sembralas
-  por id en lotes de ≤ 50:
-  `b2g seed --native --equation 'openalex:W…|W…|W…'`. Entran como **semillas**
+- Para **traerlas al corpus** con título, abstract y referencias propias,
+  escribí los `W…` en un `.txt` (uno por línea) y sembralos con
+  `b2g seed --from-list refs.txt --label backward`. Entran como **semillas**
   (no como candidatos del backward): anotá en la bitácora el umbral usado
   (p. ej. "citadas por ≥ 4 aceptados") para no perder la procedencia.
 

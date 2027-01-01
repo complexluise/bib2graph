@@ -74,6 +74,7 @@ from bib2graph.cli.commands.build import build_cmd
 from bib2graph.cli.commands.chain import chain_cmd
 from bib2graph.cli.commands.curate import curate_grp
 from bib2graph.cli.commands.export import export_cmd
+from bib2graph.cli.commands.hydrate import hydrate_cmd
 from bib2graph.cli.commands.init import init_cmd
 from bib2graph.cli.commands.read import read_grp
 from bib2graph.cli.commands.schema import schema_cmd
@@ -126,7 +127,7 @@ def b2g(ctx: click.Context, workspace: str | None) -> None:
     Si no hay ninguno, los comandos que necesitan la biblioteca emiten un
     error accionable (exit 1) que sugiere 'b2g init' o '--workspace'.
 
-    Verbos del ciclo (ADR 0037): init, seed, chain, build, export, status,
+    Verbos del ciclo (ADR 0037): init, seed, chain, hydrate, build, export, status,
     validate, read [list|stats|show|top], curate [dump|apply|accept|reject|filter],
     snapshot [create|restore]. Meta: skill [add] (Epic #188), schema (ADR 0045 #260).
 
@@ -140,10 +141,11 @@ def b2g(ctx: click.Context, workspace: str | None) -> None:
     ctx.obj["workspace"] = workspace
 
 
-# Superficie final (#207, ADR 0038): 10 verbos del ciclo + skill + schema = 12.
+# Superficie (#207, ADR 0038; hydrate por ADR 0068): 11 verbos del ciclo + skill + schema.
 b2g.add_command(init_cmd)
 b2g.add_command(seed_cmd)
 b2g.add_command(chain_cmd)
+b2g.add_command(hydrate_cmd)
 b2g.add_command(build_cmd)
 b2g.add_command(export_cmd)
 b2g.add_command(snapshot_grp)

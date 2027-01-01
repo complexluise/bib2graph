@@ -5,9 +5,15 @@ cualquier flag, **`b2g <verbo> --help` es la fuente autoritativa**: si algo de
 esta lista no coincide con el `--help` instalado, manda el `--help`.
 
 - `init [TARGET]` — `--name` · `--source` (proveedor por defecto)
-- `seed` — `--equation` | `--spec equation.yaml` | `--from-bib` · `--preview` ·
-  `--native` · `--exclude` · `--min-year/--max-year` · `--max-results`
-  (default 200) · `--resolve` (con `--from-bib`) · `--email`
+- `seed` — `--equation` | `--spec equation.yaml` | `--from-bib` |
+  `--from-list refs.txt|.csv` | `--authors roster.csv` / `--institution <ROR>` ·
+  `--preview` · `--native` · `--exclude` · `--min-year/--max-year` · `--type` ·
+  `--language` · `--label` · `--max-results` (default 200) · `--resolve` (con
+  `--from-bib`: también trae abstract y referencias) · `--min-confidence` (con
+  `--from-list`, default 0.85) · `--email`
+- `hydrate` — completa lo vacío desde OpenAlex: `--missing abstract,references,…`
+  (default todo) · `--scope` (default `active`) · `--preview` (cuenta sin red) ·
+  `--email`
 - `chain` — `--direction backward|forward|both` (default `both`) · `--depth 1` ·
   `--max-candidates` · `--max-citing` (default 50) · `--preview` · `--since` ·
   origen acotado (excluyentes): `--ids` | `--top N` | `--scope` · `--budget N`
@@ -34,9 +40,8 @@ versión. No los inventes; usá el camino disponible y decíselo al usuario.
 | Necesidad | No existe | Camino actual |
 |---|---|---|
 | Ver cuántos resultados tiene una ecuación | conteo en `seed --preview` | `scripts/contar.py` con el filtro del preview (`ecuaciones.md` §Medir) |
-| Sembrar desde una lista de DOIs o ids | un modo "desde lista" en `seed` | `seed --native --equation 'doi:…\|…'` u `'openalex:W…\|…'` en lotes de ≤ 50 |
 | Ver las referencias más citadas con título | un verbo de lectura de referencias | ranking en `chain --direction backward --json` + conteo sobre `exports/corpus.arrow`; traerlas con `seed --native` (`forrajeo.md`) |
-| Incorporar las referencias del backward al corpus | materializar desde `chain` | `seed --native --equation 'openalex:W…\|…'` (entran como semillas) |
+| Incorporar las referencias del backward al corpus | materializar desde `chain` | escribí los `W…` en un `.txt` y `seed --from-list refs.txt --label backward` (entran como semillas) |
 | Filtrar por tipo o idioma al sembrar | campos `type`/`language` en `--spec` | `seed --native` con `type:` y `language:` |
 | Etiquetas o capas (núcleo / contraste) | etiquetas de curación | prefijo en la `note` del CSV de curación y una tabla propia |
 | Deduplicar versiones del mismo trabajo | dedup por título | marcarlas en la curación (rechazar la versión no publicada) |

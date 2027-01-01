@@ -134,7 +134,8 @@ campo vive de eso:
 - Avisalo en la entrevista; bib2graph va a mapear solo la parte indexada.
 - Probá incluir `type:book|book-chapter|report` con `--native`.
 - Si el usuario tiene una lista propia, exportala de su gestor a `.bib` y
-  sembrá con `seed --from-bib refs.bib --resolve`: entra lo que tenga DOI; el
+  sembrá con `seed --from-bib refs.bib --resolve` (o pasá las citas por
+  `seed --from-list`, que resuelve también por título): entra lo que tenga DOI; el
   resto queda como metadata sin red.
 
 ## Una investigación, varias ecuaciones (multi-ecuación vs multi-workspace)
@@ -158,24 +159,37 @@ Cuando el corpus se define por quién publica (un grupo, un centro, una
 facultad) y no por un tema:
 
 ```
-b2g seed --native --max-results 1000 --equation 'authorships.author.id:A5023888391|A5012345678'
-b2g seed --native --equation 'authorships.institutions.ror:https://ror.org/<ror>,from_publication_date:2010-01-01'
+b2g seed --authors roster.csv --preview            # ids, candidatos y universo
+b2g seed --authors roster.csv --max-results 1000 --label grupo
+b2g seed --institution 02mhbdp94 --min-year 2010 --type article
+b2g seed --authors roster.csv --institution 02mhbdp94   # autores EN esa institución
 ```
 
-- Los ids `A…` salen de la página del autor en OpenAlex; confirmalos con el
-  usuario (hay homónimos y perfiles partidos).
-- Con rosters largos, partí la lista en lotes (≤ 50 ids por `seed`) y sembralos
-  en serie en el mismo workspace.
-- Se puede combinar con tema: `authorships.institutions.ror:…,title_and_abstract.search:(…)`.
+- El roster es un CSV con columnas `openalex_id`, `orcid` y `name` (o un `.txt`
+  con un id `A…`, ORCID o nombre por línea). Los ORCID se resuelven solos.
+- **Un nombre sin id no se siembra**: aparece en `data.authors.pending` con
+  candidatos (id, ORCID, obras, institución). Mostráselos al usuario, que elija
+  (hay homónimos y perfiles partidos; un autor puede tener dos ids válidos) y
+  escribí el id en el roster. Nunca elijas vos.
+- Hasta 100 ids o instituciones por `seed`; con más, partí el roster y sembrá en
+  serie en el mismo workspace.
+- Para combinar con tema, el filtro nativo sigue disponible:
+  `b2g seed --native --equation 'authorships.institutions.ror:https://ror.org/<ror>,title_and_abstract.search:(…)'`.
 
 ## Sembrar obras puntuales
 
-Para una lista de papers conocidos con id de OpenAlex o DOI (p. ej. referencias
-que querés traer al corpus, ver `forrajeo.md`):
+Para una lista de papers conocidos (p. ej. referencias que querés traer al
+corpus, ver `forrajeo.md`, o las semillas que propuso una búsqueda previa), una
+por línea en un `.txt`: DOI, arXiv (`arXiv:1004.2515`), id `W…` o la cita en
+texto libre. También sirve un CSV con columnas `doi`, `title`, `year`, `author`.
 
 ```
-b2g seed --native --equation 'openalex:W2741809807|W2100837269'
-b2g seed --native --equation 'doi:10.1257/aer.20131045|10.1093/qje/qjz014'
+b2g seed --from-list semillas.txt --preview    # qué se resolvió y con qué confianza
+b2g seed --from-list semillas.txt --label semillas
 ```
 
-Entran como semillas; anotá en la bitácora por qué entraron.
+- Las citas libres se resuelven por título + año + primer autor con una
+  confianza (default mínimo 0.85). Lo que no llega queda en `data.unresolved`
+  con su motivo y el mejor candidato, y **no se siembra**.
+- Entran como semillas con su registro completo; la etiqueta queda en
+  `read stats --group-by label`.
