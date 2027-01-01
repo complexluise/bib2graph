@@ -387,6 +387,32 @@ a `<workspace>/networks/<kind>/` (transiciona a `BUILT`); `export --format graph
 artefactos (`ws.networks_dir`) y los serializa (sin transición). **`export --out-dir`** override
 opcional (default `<workspace>/exports/`, = `ws.exports_dir`).
 
+**Metadatos por nodo en `export --format graphml|csv` y `--fields`** (ADR
+[0065](decisiones/0065-comunidad-y-metadatos-por-nodo-en-exports-y-lecturas.md), #436). Antes de
+serializar, el export completa cada nodo con lo que el `network.graphml` del build no trae: en redes de
+**paper** (`bibliographic_coupling`, `cocitation`) **`title`** (completo; `label` va truncado a 60
+caracteres) y **`n_references`** (`len(references_id)`), y —solo si se pide con `--fields`—
+**`abstract`**, leídos del corpus del **carril de la red** (`networks/.provider`; sin sello, el de la
+investigación); en **toda** red con comunidades, **`intra_community_pagerank`** (ADR 0052 D3, calculado
+sobre el atributo `community` del build). `title`/`abstract` se limpian de caracteres de control
+inválidos en XML. Si el store no se puede abrir, el export sale con los atributos del build y un
+`warning`. Campos por artefacto:
+
+| Artefacto | Comunidad | Metadatos por paper |
+|---|---|---|
+| `exports/<kind>/nodos.csv` (`--format csv`) | `community` (int) + `intra_community_pagerank` | `label`, `title`, `year`, `authors` (`\|`), `keywords` (`\|`), `venue`, `doi`, `url`, `cited_by_count`, `n_references`, `is_seed`, `curation_status`, `degree_centrality`; `abstract` solo con `--fields` |
+| `exports/<kind>/network.graphml` (`--format graphml`) | ídem, como node attributes | ídem (atributos ausentes cuando el valor es vacío) |
+| `exports/corpus.arrow` (`--format arrow`, con red) | `community_id` (`-1` = sin asignar) + `intra_community_pagerank` (§1.8) | columnas del corpus (§1.1): `title`, `year`, `authors_raw`, `keywords_id`, `abstract`, `references_id`, `source`… |
+| `exports/corpus.bib` | — | `title`, `author`, `year`, `doi`, `journal`, `url` (ADR 0050 D4) |
+
+**`--fields a,b,c`** (solo `--format csv|graphml`): catálogo cerrado `label, title, year, authors,
+keywords, abstract, n_references, cited_by_count, venue, doi, url, is_seed, curation_status, community,
+degree_centrality, intra_community_pagerank` (`exporters.node_fields.NODE_FIELDS`; `id` se acepta y se
+ignora). En CSV, `nodos.csv` = `id` + los campos **en el orden pedido** (celda vacía si el nodo no tiene
+el atributo, p. ej. `title` en `author_collab`); en GraphML quedan esos atributos **más `label`**.
+Sin `--fields` sale todo lo presente menos `abstract`. Campo desconocido, lista vacía o `--fields` con
+`arrow`/`bibtex` → `USAGE_ERROR` exit 1. `data.fields` ecoa la lista (`null` sin el flag).
+
 **`export --format arrow|bibtex` — serializa el CORPUS** (ADR
 [0050](decisiones/0050-contrato-export-corpus-arrow-bibtex-ecuacion.md) D4, #293, **extendido** por ADR
 [0052](decisiones/0052-red-tipada-en-arrow-corpus.md) #321 para embeber la red tipada cuando hay
@@ -580,11 +606,22 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
 - **`read list`** — filtros AND combinables: `--query TEXT` (substring case-insensitive sobre el
   **título**), `--status {candidate,accepted,rejected}`, `--seeds`/`--candidates` (por `is_seed`),
   `--year INT`. `data = {papers: [{id, title, year, curation_status, is_seed}], count}`.
-- **`read stats --group-by {status,year,is_seed,language,provider}`** (default `status`): conteos
+- **`read stats --group-by {status,year,is_seed,language,provider,venue,author,institution,keyword}
+  [--limit N]`** (default `status`): conteos
   agrupados. `data = {group_by, total, groups: [{key, count}]}`. `language`: `key = null` = papers sin
   idioma. `provider` cuenta **todos los carriles** del store (audita carriles; ignora `--source`) y su
   `total` es el del store entero (ADR [0057](decisiones/0057-scope-del-build-en-arrow-y-stats-por-idioma-proveedor.md)).
   `--group-by` inválido → exit 1 (UsageError de `Choice`).
+  **ADR [0065](decisiones/0065-comunidad-y-metadatos-por-nodo-en-exports-y-lecturas.md) (#436)** suma
+  **`venue`** (`Col.SOURCE`) y tres dimensiones **multivaluadas**: **`author`** (clave `authors_id[i]`,
+  `label` = `authors_raw[i]`), **`institution`** (`institutions_id[i]` / `institutions_raw[i]`) y
+  **`keyword`** (`keywords_id[i]`, sin `label`). Si falta el id, la clave es el nombre alineado. En las
+  multivaluadas un paper cuenta **una vez por valor** (la suma de `count` puede superar a `total`, que
+  sigue siendo el nº de papers del carril). Esas cuatro se ordenan por **`count` desc** y clave asc, con
+  el grupo `key = null` (papers sin valor) **al final**; las demás conservan el orden por clave. **`--limit
+  N`** (≥ 1, cualquier dimensión) recorta los grupos tras ordenar. `data` suma **`n_groups`** (grupos
+  antes de `--limit`) y **`multi_valued`** (bool); `groups[].label` solo en `author`/`institution`. No hay
+  `--group-by type`: el tipo de obra no se guarda en el schema.
 - **`read show --id <ID>`**: delega en `get_paper` (resuelve **id | doi | source_id**, prioridad
   id>doi>source_id, ADR 0036, vía el helper compartido `service/_identity.py::resolve_idents` —**misma**
   resolución que `curate accept`/`reject`, ADR 0049). El DOI de entrada pasa por `normalize_doi` antes
@@ -607,6 +644,15 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   `cited_by_id`) → bloque `[]` + `reason`/`fix_command` (de `predict_build_preview`; el `fix_command` es
   `b2g chain --direction forward`, el mismo que sugieren `status`, `build` y `chain --preview`, #357). `--kind` inválido →
   exit 1; `n <= 0` o red que falla genuinamente → `DataError` exit 2.
+  **`--by-community [--k N]`** (ADR [0065](decisiones/0065-comunidad-y-metadatos-por-nodo-en-exports-y-lecturas.md),
+  #436; `--k` default 5, ≥ 1): aditivo, `central`/`cocitation` no cambian y `data` suma
+  **`by_community`** = `[{community, size, top: [{id, title, year?, intra_community_pagerank,
+  degree_centrality}]}]` — top `k` de cada comunidad de la red `--kind` por `intra_community_pagerank`
+  desc (ADR 0052 D3; id asc en empate), comunidades ordenadas por `size` desc y `community` asc; las de
+  **un nodo** no se listan y se cuentan en **`singletons`**. **`partition`** = `{source, algo,
+  resolution, n_communities}`: `source = "build"` si usó la partición de `networks/<kind>/` (cache del
+  carril consultado, no stale y sellada con el mismo `--scope`) —la misma `community` que viaja en
+  `nodos.csv`/GraphML/Arrow—; si no, `"recomputed"` (mismo camino que `get_network`).
 
 **`skill add [--provider claude-code|opencode] [--user|--project] [--force]`** (comando meta, ADR
 [0039](decisiones/0039-skill-comando-meta-distribucion.md), enmendado por ADR
@@ -1088,13 +1134,16 @@ def list_papers(ws: Workspace, *, query=None, status=None, is_seed=None, year=No
     query = substring case-insensitive sobre el título; status = curation_status exacto;
     is_seed True/False; year exacto. Raises StoreError. (Detrás de `read list`.)"""
 
-def corpus_stats(ws: Workspace, *, group_by="status", provider=None) -> dict[str, Any]:
+def corpus_stats(ws: Workspace, *, group_by="status", provider=None, limit=None) -> dict[str, Any]:
     """Conteos agrupados por status (default) | year | is_seed | language | provider
-    (este último sobre todos los carriles, ADR 0057). Devuelve:
-    {group_by, total, groups: [{key, count}]}. Raises DataError si group_by inválido;
+    (este último sobre todos los carriles, ADR 0057) | venue | author | institution | keyword
+    (ADR 0065; las tres últimas multivaluadas, ordenadas por count desc con null al final).
+    Devuelve: {group_by, total, groups: [{key, count, label?}], n_groups, multi_valued}.
+    `limit` recorta groups tras ordenar. Raises DataError si group_by inválido o limit <= 0;
     StoreError si el store falla. (Detrás de `read stats`.)"""
 
-def get_top(ws: Workspace, *, n=10, kind="bibliographic_coupling", scope="active") -> dict[str, Any]:
+def get_top(ws: Workspace, *, n=10, kind="bibliographic_coupling", scope="active",
+            by_community=False, k=5) -> dict[str, Any]:
     """Salida de investigación (#157): nodos centrales + pares de co-citación con título,
     sobre redes recomputadas (NO requiere `build`; mismo camino que get_network). Devuelve:
     {kind, top, central: [{id, title, degree_centrality, community?}],
@@ -1107,7 +1156,8 @@ def get_top(ws: Workspace, *, n=10, kind="bibliographic_coupling", scope="active
     (de predict_build_preview), NO error. `maturity` (aditivo, #160, ver Apéndice `maturity`):
     SIEMPRE presente, scope = el `scope` pedido (default "active", ADR 0056),
     empty_networks=["cocitation"] si la co-citación quedó vacía.
-    Raises DataError si kind inválido, n <= 0, o la red
+    by_community=True (ADR 0065) suma by_community, singletons y partition (ver §`read top`).
+    Raises DataError si kind inválido, n <= 0, k <= 0 con by_community, o la red
     falla genuinamente; StoreError si el store falla. (Detrás de `read top`.)"""
 
 
@@ -2804,6 +2854,14 @@ class Exporter(Protocol):
 
 class GraphMLExporter: ...   # v1 — para Gephi / VOSviewer / Cytoscape
 class CsvExporter: ...       # v1 — nodos.csv + aristas.csv para pandas
+# Ambos aceptan `export(g, results, out_dir, *, fields=None)` (ADR 0065): `fields` fija las
+# columnas de nodos.csv (id + fields, en orden) / filtra los atributos del GraphML (+ label).
+
+# exporters/node_fields.py (ADR 0065) — metadatos por nodo del export de red
+NODE_FIELDS: tuple[str, ...]          # catálogo cerrado de `--fields`
+def parse_fields(spec: str) -> list[str]: ...   # ValueError si vacío o desconocido
+def enrich_paper_nodes(g, table, *, include_abstract=False) -> int: ...  # title, n_references, abstract?
+def add_intra_community_pagerank(g) -> None: ...  # sobre el atributo `community`
 
 # --- Exportadores de CORPUS (ADR 0050 D4, v1) — serializan Corpus.scoped(scope).to_arrow() ---
 class ArrowExporter:         # v1 — `corpus.arrow` (Feather / Arrow IPC)
