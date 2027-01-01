@@ -71,7 +71,7 @@ todos los carriles) arma las clases así:
 1. **Clave por fila:** `(_title_key(title), year, surname_key(authors_raw[0]))`, donde
    `surname_key(nombre)` toma la parte antes de la coma si hay coma (`"Morin, Edgar"`) o el nombre
    entero si no (`"Edgar Morin"`), le aplica `_title_key` y se queda con el **último token**
-   (`"morin"`; `"Higuera-Cárdenas, Luis"` y `"Luis Higuera Cárdenas"` dan `"cardenas"`).
+   (`"morin"`; `"Pérez-Gómez, Ana"` y `"Ana Pérez Gómez"` dan `"gomez"`).
 2. **Filas elegibles:** la clave de título tiene **3 o más tokens**, `year` no es nulo y hay primer
    autor con `surname_key` no vacío. Si falta cualquiera de las tres, la fila no participa. Esto deja
    afuera los títulos genéricos cortos (`Editorial`, `Introduction`, `Book review`) y los registros

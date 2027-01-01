@@ -10,7 +10,7 @@
   [0055](0055-equivalencias-papers-sin-doi-entre-carriles.md) (equivalencias y sincronización de la
   curación entre carriles), [0061](0061-compatibilidad-duckdb-1x-2x.md) (DuckDB 1.x/2.x).
 - **Origen:** [#451](https://github.com/complexluise/bib2graph/issues/451); hallazgo G3-4 del
-  inventario (instrumentos-politica-publica: de 30 s a 30 min por `seed` sobre ~16 k papers).
+  inventario (una investigación real de ~16 k papers: de 30 s a 30 min por `seed`).
 
 ## Contexto
 

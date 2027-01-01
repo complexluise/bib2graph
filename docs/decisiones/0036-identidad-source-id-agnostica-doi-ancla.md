@@ -129,7 +129,7 @@ el contrato.)
   (la mayoría): hoy su `id` es `oa:…`, pasará a `doi:…`. Eso cambia el `corpus_hash` (D2, ADR 0013) y
   por lo tanto **toca el contrato D1/D2** y el gate de reproducibilidad R2 (ADR 0017). Afecta a
   `examples/valoraciones/` (corpus congelado commiteado, ADR 0030); el workspace
-  `pensamiento-complejo-grafo` de la sesión **no se versiona**, así que queda fuera de la migración.
+  local de la sesión **no se versiona**, así que queda fuera de la migración.
   **Es una migración real, única y acotada**: regenerar/relabelar el `id` y refrescar el
   hash esperado de los ejemplos. *Recomendación: tratarla como paso explícito del hito, con el corpus
   de ejemplo re-snapshoteado y el test de reproducibilidad actualizado en el mismo PR.*
