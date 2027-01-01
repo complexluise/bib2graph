@@ -314,6 +314,66 @@ def test_consolidate_refs_une_citantes_sin_sumar_dobles() -> None:
     assert any(e["ref_id"] == "C" for e in out)
 
 
+def _version_work(wid: str, title: str, year: int, doi: str | None) -> dict[str, Any]:
+    return {
+        "id": f"https://openalex.org/{wid}",
+        "doi": f"https://doi.org/{doi}" if doi else None,
+        "title": title,
+        "publication_year": year,
+        "authorships": [{"author": {"display_name": "Ana Pérez"}}],
+        "referenced_works": [],
+    }
+
+
+def test_get_refs_consolida_versiones_de_la_misma_obra(tmp_path: Path) -> None:
+    """Preprint y publicada (dos works de OpenAlex, sin DOI común) citadas por
+    papers distintos cuentan como una sola referencia (#441, ADR 0070)."""
+    from bib2graph.service.reads import get_refs
+
+    ws = _workspace(
+        tmp_path,
+        [
+            _row("S1", references_id=["V1", "R3"]),
+            _row("S2", references_id=["V2"]),
+            _row("S3", references_id=["R3"]),
+        ],
+    )
+    works = {
+        "V1": _version_work(
+            "V1", "Deep learning for citation network analysis", 2020, "10.5/v1"
+        ),
+        "V2": _version_work(
+            "V2", "Deep Learning for Citation Network Analysis", 2019, None
+        ),
+        "R3": _version_work("R3", "An unrelated classic on sociology", 1980, None),
+    }
+    data = get_refs(ws, n=5, source=_FakeOpenAlex(works).source())
+
+    by_id = {r["ref_id"]: r for r in data["refs"]}
+    assert set(by_id) == {"V1", "R3"}  # V2 fundida en la publicada (con DOI)
+    assert by_id["V1"]["count"] == 2
+    assert by_id["V1"]["aliases"] == ["V2"]
+    assert by_id["R3"]["count"] == 2
+    assert data["total"] == 2
+
+
+def test_consolidate_refs_sin_titulos_no_agrupa_versiones() -> None:
+    from bib2graph.service.reads import consolidate_refs
+
+    entries = [
+        {
+            "ref_id": r,
+            "citers": {r},
+            "doi": None,
+            "title": None,
+            "year": None,
+            "aliases": [],
+        }
+        for r in ("A", "B")
+    ]
+    assert len(consolidate_refs(entries)) == 2
+
+
 # ---------------------------------------------------------------------------
 # 1b. CLI read refs
 # ---------------------------------------------------------------------------

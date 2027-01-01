@@ -23,7 +23,8 @@ La salida del backward dice cuántas referencias quedaron registradas
   título, año y DOI (un request por cada 100 listadas; `--budget N` lo topa,
   `--no-network` muestra solo ids y DOIs conocidos). `--scope accepted` cuenta
   solo semillas + aceptados; `--min-count N` corta las poco citadas. Los ids del
-  motor con el mismo DOI salen como una sola entrada (`aliases`).
+  motor con el mismo DOI y las versiones de la misma obra (preprint y publicada)
+  salen como una sola entrada (`aliases`).
 - **Traerlas:** `b2g chain --direction backward --materialize --min-scent N`
   (o `--max-candidates N` para las N más citadas) las incorpora como
   **candidatas** con procedencia `chaining:backward` (no como semillas).

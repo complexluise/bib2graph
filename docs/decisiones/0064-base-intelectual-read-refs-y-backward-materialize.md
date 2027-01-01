@@ -36,12 +36,16 @@ consolidaba ids de motor duplicados del mismo trabajo.
   `ref_doi_cache` (ADR 0058); título y año quedan `null`. Con red se resuelven título, año y DOI
   **solo de las N listadas**, por lotes de 100 ids (`fetch_works_by_ids`, un request por lote,
   contado contra `--budget`). Un fallo de red degrada a lo local con un warning; no es error.
-- **D3 — Consolidación por DOI, con punto de extensión.** `service.reads.consolidate_refs` une en una
-  entrada los ids de motor con el mismo DOI: los citantes se **unen** (no se suman dos veces), el id
-  con más citantes es el principal y los demás van a `aliases`. Corre antes del corte a N y otra vez
-  después de resolver (un DOI nuevo puede revelar duplicados o una referencia ya incorporada). El
-  agrupador de versiones de `curate dedup` (#441, título difuso + año) se enchufa en esa misma
-  función para consolidar también las referencias sin DOI; el contrato no cambia.
+- **D3 — Consolidación por DOI y por versiones de la misma obra.** `service.reads.consolidate_refs`
+  une en una entrada las referencias que son el mismo trabajo; los citantes se **unen** (un paper que
+  cita dos versiones cuenta una vez) y los demás ids van a `aliases`. Dos pasadas: (1) **mismo DOI**
+  (ids de motor duplicados; principal = el de más citantes); (2) **versiones** con el agrupador de
+  `curate dedup`, `preprocessors.dedup.group_work_versions` (ADR
+  [0070](0070-dedup-versiones-del-mismo-trabajo.md): apellido del primer autor + año ±1 + título
+  difuso; principal = el canónico que elige, que prefiere la versión publicada). La segunda pasada
+  necesita título, año y autores, así que solo agrupa entre referencias ya resueltas por red (las N
+  listadas); con `--no-network` solo actúa la primera. Corre antes del corte a N y otra vez después
+  de resolver (lo resuelto puede revelar duplicados o una referencia ya incorporada).
 - **D4 — `chain --materialize` incorpora sin sembrar.** Con `--direction backward` (o `both`), las
   referencias backward elegidas se traen por id y entran al corpus como **candidatas**
   (`is_seed=False`, `curation_status=candidate`) con provenance `action="fetched"`,
