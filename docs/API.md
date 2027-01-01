@@ -477,9 +477,10 @@ autor/institución/keyword devuelven `[]` y omiten el archivo, por diseño). **D
 `build` reusa `predict_build_preview` (la **misma** fuente que `status`, no-divergencia por-corpus) y lo
 emite en `data["empty_networks"]` (lista de `{kind, reason, fix_command}`, separada de `data["warnings"]`
 corpus-level). **Contrato único de co-citación vacía (N5):** si la co-citación saldría vacía figura
-**siempre** en `empty_networks` con su `reason` y `fix_command` (`b2g chain --direction forward`), tanto
-cuando se construye el artefacto vacío (`cited_by_id` parcial) como cuando `Networks.quick` la **omite**
-(ningún `cited_by_id`; `networks_built` cuenta solo las redes construidas). **Capacidades en el diagnóstico (ADR 0053 Corte 5):**
+**siempre** en `empty_networks` con su `reason` y `fix_command` (`b2g chain --direction forward`) y
+lleva **un** `warning`, haya `cited_by_id` parcial o ninguno. En modo quick la co-citación vacía **no se
+escribe** en `networks/cocitation/` ni cuenta en `networks_built` (#392); con `--spec` se escribe
+porque se pidió explícitamente. **Capacidades en el diagnóstico (ADR 0053 Corte 5):**
 `predict_build_preview(corpus, *, can_resolve=True, has_citations=True)` recibe del proveedor activo
 `can_resolve = has(resolve_doi)` y `has_citations = has(forward) or has(backward)`. Con
 `can_resolve=False` no sugiere `b2g seed --resolve`, y con `has_citations=False` no sugiere arreglos
