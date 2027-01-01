@@ -543,3 +543,30 @@ def test_cli_seed_label_con_from_bib_es_usage_error() -> None:
             b2g, ["seed", "--from-bib", "x.bib", "--label", "A", "--json"]
         )
     assert result.exit_code == 1, result.output
+
+
+def test_labels_sobreviven_snapshot_y_restore(tmp_path: Path) -> None:
+    """S-6 (ADR 0077): la etiqueta de la ecuación viaja en el manifest."""
+    from datetime import UTC, datetime
+
+    from bib2graph.service.reads import corpus_stats
+    from bib2graph.service.snapshot import run_restore, run_snapshot
+    from bib2graph.workspace import Workspace
+
+    ws = _labeled_workspace(tmp_path)
+    before = corpus_stats(ws, group_by="label")["groups"]
+    snap = run_snapshot(ws.library_path, snapshots_dir=ws.snapshots_dir, label="r1")
+    manifest = json.loads(
+        (Path(snap["snapshot_dir"]) / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert [eq["label"] for eq in manifest["equations"]] == ["A", "B"]
+
+    ws2 = Workspace.init(tmp_path / "ws2", "ws2")
+    run_restore(
+        ws2.library_path,
+        Path(snap["snapshot_dir"]) / "corpus.parquet",
+        decided_at=datetime(2026, 12, 31, tzinfo=UTC),
+    )
+    after = corpus_stats(ws2, group_by="label")["groups"]
+    assert after == before
+    assert all(g["key"] is not None for g in after)

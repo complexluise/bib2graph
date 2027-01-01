@@ -17,6 +17,7 @@ Funciones puras, sin dependencias.  Dos problemas reales de Windows:
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 
 #: Caracteres a reparar: control C1 o sustituto suelto (búsqueda en C, rápida).
@@ -85,3 +86,25 @@ def read_text_lenient(path: str | Path) -> tuple[str, str | None]:
             f"'{path}' no es UTF-8: se leyó como Windows-1252 (cp1252). "
             "Revisá acentos y comillas; para evitarlo, guardalo como UTF-8."
         )
+
+
+def fold_text(value: str | None) -> str:
+    """Forma de comparación insensible a mayúsculas y acentos (S-4, 0.18).
+
+    ``casefold`` → NFKD → sin marcas combinantes → ``casefold`` otra vez (NFKD
+    puede producir mayúsculas: ``"™"`` → ``"TM"``).  ``"Economía"`` y
+    ``"ECONOMIA"`` quedan iguales; ``None`` da ``""``.
+    """
+    if not value:
+        return ""
+    decomposed = unicodedata.normalize("NFKD", value.casefold())
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+def text_contains(haystack: str | None, needle: str) -> bool:
+    """``True`` si ``needle`` aparece en ``haystack`` ignorando mayúsculas y acentos.
+
+    Es el criterio del selector ``--query`` (``read list``, ``curate
+    accept|reject|tag``): ``"economia"`` encuentra ``"Economía circular"``.
+    """
+    return fold_text(needle) in fold_text(haystack)

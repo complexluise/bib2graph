@@ -402,6 +402,9 @@ class EquationRef(BaseModel):
             ``min_year``, ``max_year``, ``executed_query``. Vacío por
             defecto (compat con construcciones existentes).
         created_at: Sello ISO8601 UTC de creación de la ecuación, o ``None``.
+        label: Etiqueta humana de la ecuación (``seed --label``, ADR 0067 D5);
+            viaja en el manifest para que ``snapshot restore`` la conserve
+            (ADR 0077). ``None`` si la ecuación no tiene etiqueta.
     """
 
     equation_id: str
@@ -410,6 +413,7 @@ class EquationRef(BaseModel):
     engine: str | None = None
     params: dict[str, object] = Field(default_factory=dict)
     created_at: str | None = None
+    label: str | None = None
 
 
 class ChainingParams(BaseModel):

@@ -232,7 +232,10 @@ def _load_lane_table(
         )
         return None
     try:
-        return store.load().to_arrow()
+        from bib2graph.tags import with_tags_column
+
+        # ADR 0077 (S-13): ``tags`` como metadato por nodo (``--fields tags``).
+        return with_tags_column(store.load().to_arrow(), store.backend.load_tags())
     finally:
         store.close()
 
@@ -345,6 +348,8 @@ def _export_corpus(
         # DuckDBBackend vivo (lazy); to_arrow() debe correr con la conexión
         # todavía abierta.
         table = corpus.to_arrow()
+        # ADR 0077 (S-13): las etiquetas de curación viajan en el Arrow.
+        tags_by_id = store.backend.load_tags() if format == "arrow" else {}
         if format == "arrow":
             # to_arrow() ya puebla equation_hash en la metadata cuando aplica
             # (ADR 0050 D3), pero descarta el warning ahí a propósito (no es
@@ -487,6 +492,9 @@ def _export_corpus(
                 "este Arrow sin error y armaría un grafo vacío o incorrecto. "
                 "Coordiná con el consumidor antes de usarlo."
             )
+        from bib2graph.tags import with_tags_column
+
+        table = with_tags_column(table, tags_by_id)
         dest = out_path / corpus_export_filename(lane, "arrow")
         ArrowExporter().export(table, dest)
     elif format == "bibtex":
@@ -794,7 +802,7 @@ def run_export(
         "primero; en GraphML se conserva label). Válidos: label, title, year, "
         "authors, keywords, abstract, n_references, work_type, cited_by_count, "
         "cited_by_in_corpus, venue, doi, "
-        "url, is_seed, curation_status, community, degree_centrality, "
+        "url, is_seed, curation_status, tags, community, degree_centrality, "
         "intra_community_pagerank. Sin --fields salen todos menos abstract."
     ),
 )

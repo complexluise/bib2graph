@@ -64,7 +64,8 @@ def _restore_equations_from_sibling_manifest(
     ``run_seed`` (``cli/commands/seed.py``): ``engine`` (fallback
     ``"openalex"``), ``raw_query`` desde ``params["raw_query"]`` (fallback al
     ``query`` histórico si el manifest no tiene ese campo), ``params_json``
-    con el dict ``params`` completo serializado, y ``created_at``.
+    con el dict ``params`` completo serializado, ``label`` (ADR 0077; un
+    manifest anterior sin el campo restaura sin etiqueta) y ``created_at``.
 
     Idempotente (``persist_equation`` hace upsert por ``equation_id`` — PK),
     así que restaurar el mismo snapshot dos veces no duplica filas.
@@ -94,6 +95,7 @@ def _restore_equations_from_sibling_manifest(
             engine=str(eq.get("engine") or fallback),
             raw_query=str(raw_query),
             params_json=json.dumps(params, ensure_ascii=False),
+            label=str(eq["label"]) if eq.get("label") else None,
             created_at=eq.get("created_at"),
         )
 
