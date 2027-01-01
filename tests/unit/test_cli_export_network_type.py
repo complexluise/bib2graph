@@ -569,3 +569,91 @@ class TestNoNetworkFlag:
 
         assert set(t_con.schema.names) >= _NETWORK_COLS
         assert compute_corpus_hash(t_con) == compute_corpus_hash(t_sin)
+
+
+# ---------------------------------------------------------------------------
+# #384: el Arrow registra el scope del corpus del build
+# ---------------------------------------------------------------------------
+
+
+class TestNetworkCorpusScope384:
+    """#384: metadata ``network_corpus_scope`` = scope con que ``build`` armó la red."""
+
+    def _rows_con_rechazado(self) -> list[dict[str, Any]]:
+        rows = _rows_with_shared_refs()
+        rows.append(
+            _row(
+                "doi:p4",
+                title="Rechazado",
+                is_seed=False,
+                curation_status="rejected",
+                doi="10.1/p4",
+                references_id=["R1", "R2"],
+            )
+        )
+        return rows
+
+    def test_build_default_active_queda_en_metadata(self, tmp_path: Path) -> None:
+        """Build default (active) + export --scope all: la metadata explica el -1."""
+        from bib2graph.cli.commands.build import run_build
+
+        ws = _init_workspace(tmp_path)
+        _seed_store(ws.library_path, self._rows_con_rechazado())
+        run_build(ws.library_path, out_dir=ws.networks_dir, corpus_scope="active")
+
+        result = _run_export(ws, extra_args=["--scope", "all"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        reread = _read_arrow(data["files_written"][0])
+
+        metadata = reread.schema.metadata or {}
+        assert metadata.get(b"network_corpus_scope") == b"active"
+        assert data["network_corpus_scope"] == "active"
+        # El rechazado está en el Arrow pero fuera de la red.
+        rows = {r["id"]: r for r in reread.to_pylist()}
+        assert rows["doi:p4"]["community_id"] == -1
+
+    def test_build_scope_seeds_usa_vocab_cli(self, tmp_path: Path) -> None:
+        """El sello interno ``seeds_only`` se expone como ``seeds`` (vocab CLI)."""
+        from bib2graph.cli.commands.build import run_build
+
+        ws = _init_workspace(tmp_path)
+        _seed_store(ws.library_path, _rows_with_shared_refs())
+        run_build(ws.library_path, out_dir=ws.networks_dir, corpus_scope="seeds_only")
+
+        result = _run_export(ws)
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        metadata = _read_arrow(data["files_written"][0]).schema.metadata or {}
+        assert metadata.get(b"network_corpus_scope") == b"seeds"
+        assert data["network_corpus_scope"] == "seeds"
+
+    def test_cache_sin_sello_asume_all(self, tmp_path: Path) -> None:
+        """Cache anterior a 0.16.0 (sin ``networks/.scope``) → ``all``."""
+        from bib2graph.cli.commands.build import run_build
+
+        ws = _init_workspace(tmp_path)
+        _seed_store(ws.library_path, _rows_with_shared_refs())
+        run_build(ws.library_path, out_dir=ws.networks_dir, corpus_scope="all")
+        (ws.networks_dir / ".scope").unlink()
+
+        result = _run_export(ws)
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        metadata = _read_arrow(data["files_written"][0]).schema.metadata or {}
+        assert metadata.get(b"network_corpus_scope") == b"all"
+
+    def test_sin_red_no_hay_network_corpus_scope(self, tmp_path: Path) -> None:
+        """--no-network: clave ausente en la metadata y ``None`` en el envelope."""
+        from bib2graph.cli.commands.build import run_build
+
+        ws = _init_workspace(tmp_path)
+        _seed_store(ws.library_path, _rows_with_shared_refs())
+        run_build(ws.library_path, out_dir=ws.networks_dir)
+
+        result = _run_export(ws, extra_args=["--no-network"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        metadata = _read_arrow(data["files_written"][0]).schema.metadata or {}
+        assert b"network_corpus_scope" not in metadata
+        assert data["network_corpus_scope"] is None

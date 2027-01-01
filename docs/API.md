@@ -430,9 +430,10 @@ accionable (no error). `--scope` es propio de `export` — es distinto del `buil
 workspace}` **más una clave según la familia** — **`rows_exported`** (nº de filas del corpus)
 para `arrow`/`bibtex`, **`networks_exported`** (nº de redes) para `graphml`/`csv`. **Son claves
 distintas, NO unificadas:** el consumidor sabe por cuál mira qué familia exportó. **Para `--format
-arrow` se suman 7 campos aditivos del bloque de red (ADR 0052 D5)** — `network_type`,
+arrow` se suman 8 campos aditivos del bloque de red (ADR 0052 D5 + ADR 0057)** — `network_type`,
 `network_nodes`, `network_edges`, `network_communities`, `network_modularity`, `network_type_algo`,
-`network_resolution` — todos `null`/`0` cuando no hay red embebida (modo degradado o kind no-paper);
+`network_resolution` — más `network_corpus_scope` (ADR 0057) — todos `null`/`0` cuando no hay red
+embebida (modo degradado o kind no-paper);
 ver §1.8. Los avisos (p. ej. `--scope` ignorado con `graphml`/`csv`, `equation_hash` omitido, modo
 degradado, kind no-paper) van en el **`warnings` top-level del envelope, NO en `data`** (canal único,
 §Envelope). `--out-dir` override (default `ws.exports_dir`).
@@ -484,9 +485,10 @@ autor/institución/keyword devuelven `[]` y omiten el archivo, por diseño). **D
 `build` reusa `predict_build_preview` (la **misma** fuente que `status`, no-divergencia por-corpus) y lo
 emite en `data["empty_networks"]` (lista de `{kind, reason, fix_command}`, separada de `data["warnings"]`
 corpus-level). **Contrato único de co-citación vacía (N5):** si la co-citación saldría vacía figura
-**siempre** en `empty_networks` con su `reason` y `fix_command` (`b2g chain --direction forward`), tanto
-cuando se construye el artefacto vacío (`cited_by_id` parcial) como cuando `Networks.quick` la **omite**
-(ningún `cited_by_id`; `networks_built` cuenta solo las redes construidas). **Capacidades en el diagnóstico (ADR 0053 Corte 5):**
+**siempre** en `empty_networks` con su `reason` y `fix_command` (`b2g chain --direction forward`) y
+lleva **un** `warning`, haya `cited_by_id` parcial o ninguno. En modo quick la co-citación vacía **no se
+escribe** en `networks/cocitation/` ni cuenta en `networks_built` (#392); con `--spec` se escribe
+porque se pidió explícitamente. **Capacidades en el diagnóstico (ADR 0053 Corte 5):**
 `predict_build_preview(corpus, *, can_resolve=True, has_citations=True)` recibe del proveedor activo
 `can_resolve = has(resolve_doi)` y `has_citations = has(forward) or has(backward)`. Con
 `can_resolve=False` no sugiere `b2g seed --resolve`, y con `has_citations=False` no sugiere arreglos
@@ -538,8 +540,11 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
 - **`read list`** — filtros AND combinables: `--query TEXT` (substring case-insensitive sobre el
   **título**), `--status {candidate,accepted,rejected}`, `--seeds`/`--candidates` (por `is_seed`),
   `--year INT`. `data = {papers: [{id, title, year, curation_status, is_seed}], count}`.
-- **`read stats --group-by {status,year,is_seed}`** (default `status`): conteos agrupados. `data =
-  {group_by, total, groups: [{key, count}]}`. `--group-by` inválido → exit 1 (UsageError de `Choice`).
+- **`read stats --group-by {status,year,is_seed,language,provider}`** (default `status`): conteos
+  agrupados. `data = {group_by, total, groups: [{key, count}]}`. `language`: `key = null` = papers sin
+  idioma. `provider` cuenta **todos los carriles** del store (audita carriles; ignora `--source`) y su
+  `total` es el del store entero (ADR [0057](decisiones/0057-scope-del-build-en-arrow-y-stats-por-idioma-proveedor.md)).
+  `--group-by` inválido → exit 1 (UsageError de `Choice`).
 - **`read show --id <ID>`**: delega en `get_paper` (resuelve **id | doi | source_id**, prioridad
   id>doi>source_id, ADR 0036, vía el helper compartido `service/_identity.py::resolve_idents` —**misma**
   resolución que `curate accept`/`reject`, ADR 0049). El DOI de entrada pasa por `normalize_doi` antes
@@ -1039,8 +1044,9 @@ def list_papers(ws: Workspace, *, query=None, status=None, is_seed=None, year=No
     query = substring case-insensitive sobre el título; status = curation_status exacto;
     is_seed True/False; year exacto. Raises StoreError. (Detrás de `read list`.)"""
 
-def corpus_stats(ws: Workspace, *, group_by="status") -> dict[str, Any]:
-    """Conteos agrupados por status (default) | year | is_seed. Devuelve:
+def corpus_stats(ws: Workspace, *, group_by="status", provider=None) -> dict[str, Any]:
+    """Conteos agrupados por status (default) | year | is_seed | language | provider
+    (este último sobre todos los carriles, ADR 0057). Devuelve:
     {group_by, total, groups: [{key, count}]}. Raises DataError si group_by inválido;
     StoreError si el store falla. (Detrás de `read stats`.)"""
 
@@ -1739,7 +1745,7 @@ consumidor joinea con `papers.id` por igualdad exacta de string. **No** se expor
 consumidor programático). Esta es la **decisión más contraintuitiva** del ADR 0052 pero la única que
 mantiene la coherencia con la identidad DOI-ancla del corpus (ADR [0036](decisiones/0036-identidad-source-id-agnostica-doi-ancla.md)).
 
-#### 4 claves nuevas en la metadata del schema Arrow (aditivas sobre §1.6)
+#### 5 claves nuevas en la metadata del schema Arrow (aditivas sobre §1.6)
 
 `arrow_with_network` extiende la metadata con (solo si hay `NetworkArtifact`):
 
@@ -1749,6 +1755,7 @@ mantiene la coherencia con la identidad DOI-ancla del corpus (ADR [0036](decisio
 | `network_type_algo` | `"louvain"` \| `"label_prop"` \| `"greedy_modularity"` | Solo presente si `network_type` está presente. Refleja el `clustering` del `NetworkSpec` del `b2g build` que produjo la red. |
 | `network_resolution` | float como string | Solo presente si `network_type` está presente. Refleja la `resolution` del `NetworkSpec`. |
 | `network_scope` | `"full"` \| `"seeds_only"` | Solo presente si `network_type` está presente. Refleja el `scope` del `NetworkSpec`. |
+| `network_corpus_scope` | `"active"` \| `"all"` \| `"accepted"` \| `"seeds"` | Solo presente si `network_type` está presente. Scope del **corpus** con que `b2g build` armó la red (sello `networks/.scope`, vocab CLI; cache sin sello → `"all"`). Explica los `community_id = -1` de los papers que el export incluye y el build no (p. ej. rechazados con `build` default y `export --scope all`). ADR [0057](decisiones/0057-scope-del-build-en-arrow-y-stats-por-idioma-proveedor.md). |
 
 Conviven con `equation_hash` / `equation_hash_algo` / `equation_expression` / `equation_id` de §1.6.
 La metadata es **inmutable** una vez escrita; el consumidor la lee y, si `network_type` está ausente,
@@ -1797,7 +1804,7 @@ presencia/ausencia de las columnas de red (es la disciplina que el constraint "r
 
 #### Envelope `--json` aditivo para `export --format arrow` (ADR 0052 D5)
 
-`schema="1"` intacto. Se agregan al dict `data` los siguientes 7 campos **siempre** presentes en
+`schema="1"` intacto. Se agregan al dict `data` los siguientes 8 campos **siempre** presentes en
 `--format arrow` (los otros formatos de `export` no los llevan), todos `null`/`0` cuando no hay red
 embebida:
 
@@ -1810,6 +1817,7 @@ embebida:
 | `network_modularity` | `float` \| `null` | Modularidad de Newman de la partición (`nx.community.modularity`). `null` en modo degradado. |
 | `network_type_algo` | `string` \| `null` | `"louvain"` \| `"label_prop"` \| `"greedy_modularity"`. `null` en modo degradado. |
 | `network_resolution` | `float` \| `null` | Resolución del `NetworkSpec`. `null` en modo degradado. |
+| `network_corpus_scope` | `string` \| `null` | Igual a la metadata `network_corpus_scope` (ADR 0057). `null` en modo degradado. |
 
 Son **informativos** (el consumidor puede sacarlos del Arrow leyendo la metadata y las columnas, pero
 tenerlos en el envelope le evita parsear el schema). El bloque `maturity` existente se mantiene intacto
