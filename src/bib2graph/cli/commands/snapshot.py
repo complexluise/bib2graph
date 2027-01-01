@@ -150,6 +150,8 @@ def create_cmd(
         emit_human(f"Snapshot exportado en: {data['snapshot_dir']}")
         emit_human(f"corpus_hash: {data['corpus_hash']}")
         emit_human(f"Total papers: {data['total_papers']}")
+        lanes = ", ".join(f"{k}={v}" for k, v in data["providers"].items())
+        emit_human(f"Carriles: {lanes or '(vacío)'}")
 
 
 # snapshot restore
@@ -177,9 +179,10 @@ def restore_sub_cmd(
     """Rehidrata el corpus desde un parquet curado sin tocar la red.
 
     \b
-    Carga el parquet con el schema canónico de bib2graph, hace merge con
-    el corpus existente y transiciona el lazo a FILTERED (el corpus ya
-    fue curado; build y networks pueden correr a continuación).
+    Carga el parquet con el schema canónico de bib2graph y hace merge con
+    el corpus existente. En un workspace nuevo retoma el estado del lazo
+    sellado en el snapshot; si no lo trae, o la investigación ya tiene
+    estado, transiciona a FILTERED (el corpus ya fue curado).
 
     \b
     Preserva las columnas de curación del parquet (curation_status, is_seed).
@@ -221,6 +224,9 @@ def restore_sub_cmd(
     else:
         emit_human(f"Corpus restaurado: {data['papers_loaded']} papers importados.")
         emit_human(f"Total en corpus: {data['total_papers']}")
+        emit_human(
+            "Carriles: " + ", ".join(f"{k}={v}" for k, v in data["providers"].items())
+        )
         emit_human(f"Estado del lazo: {data['state']}")
 
 

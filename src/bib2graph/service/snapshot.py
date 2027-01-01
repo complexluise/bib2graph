@@ -6,8 +6,8 @@ Capa neutral: sin ``print``, ``sys.exit``, Click ni FastAPI.
 o uno (parquet + manifest.json; ADR 0057 D1). No transiciona el CycleState.
 
 ``run_restore`` — rehidrata un corpus desde un parquet curado, lo mergea
-carril por carril con el existente, aplica normalize+dedup y transiciona el
-estado del lazo a ``FILTERED``.
+carril por carril con el existente y aplica normalize+dedup; un workspace
+nuevo retoma el estado del lazo sellado, si no transiciona a ``FILTERED``.
 
 ``decided_at`` se inyecta desde la frontera CLI (R2/ADR 0017): el servicio
 no llama ``datetime.now()`` directamente.  El CLI (``cli/commands/snapshot.py``
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
     from bib2graph.corpus import Corpus
+    from bib2graph.cycle import CycleState
     from bib2graph.stores.duckdb import DuckDBStore
 
 
@@ -96,6 +97,33 @@ def _restore_equations_from_sibling_manifest(
         )
 
 
+def _restored_loop_state(
+    current_state: CycleState | None,
+    current_round: int,
+    manifest: dict[str, Any],
+) -> tuple[CycleState, int]:
+    """Estado y ronda del lazo tras ``restore`` (ADR 0057 D2).
+
+    - Store sin estado (workspace nuevo) y manifest con ``loop_state`` sellado:
+      el workspace retoma el estado y la ronda del snapshot.
+    - Si no: transición ``filter`` → ``FILTERED`` (el corpus restaurado ya pasó
+      curación). Es permisiva: vale desde cualquier estado; un store sin estado
+      arranca de un ``SEEDED`` ficticio. La ronda no cambia y nunca es < 1
+      (``loop_round()`` da 0 en bases legacy y vacías).
+    """
+    from bib2graph.cycle import CycleState, apply_transition
+
+    sealed = manifest.get("loop_state")
+    if current_state is None and sealed in {s.value for s in CycleState}:
+        sealed_round = manifest.get("loop_round")
+        return CycleState(sealed), max(
+            int(sealed_round) if isinstance(sealed_round, int) else 1, 1
+        )
+    return apply_transition(
+        current_state or CycleState.SEEDED, "filter", max(current_round, 1)
+    )
+
+
 def _lane_counts(table: pa.Table) -> dict[str, int]:
     """``{carril: filas}`` de ``table``, ordenado por carril."""
     from collections import Counter
@@ -121,7 +149,8 @@ def _load_lanes(
     """Carga cada carril y los une en un ``Corpus`` en memoria (ADR 0057 D1).
 
     El manifest une las ecuaciones, filtros y enrichers de los carriles (cada
-    ``EquationRef`` lleva su ``engine``, que es lo que ``restore`` necesita).
+    ``EquationRef`` lleva su ``engine``, que es lo que ``restore`` necesita) y
+    sella el estado del lazo (``loop_state``/``loop_round``).
 
     Returns:
         ``(corpus, stores)``: ``stores`` quedan abiertos si hay un solo carril
@@ -139,6 +168,16 @@ def _load_lanes(
             store = _open_store(store_path, lane, legacy)
             stores.append(store)
             corpora.append(store.load())
+        # ADR 0057 D2: el lazo es del workspace (no del carril); se sella para
+        # que restore en un workspace nuevo lo recupere.
+        state = stores[0].backend.loop_state()
+        sealed = {
+            "loop_state": str(state) if state is not None else None,
+            "loop_round": stores[0].backend.loop_round() if state is not None else None,
+        }
+        corpora = [
+            c.with_manifest(c.manifest.model_copy(update=sealed)) for c in corpora
+        ]
     except BaseException:
         for store in stores:
             store.close()
@@ -227,9 +266,10 @@ def run_restore(
 
     Lee el parquet con el schema canónico (``CORPUS_SCHEMA``), lo hidrata con
     ``Corpus.from_arrow``, hace merge con el corpus existente, aplica
-    normalize + dedup y persiste.  Transiciona el ``CycleState`` a
-    ``FILTERED`` (el corpus ya fue curado; ver docstring de
-    ``cli/commands/restore.py`` para la justificación).
+    normalize + dedup y persiste.  Estado del lazo (ADR 0057 D2): un store
+    sin estado (workspace nuevo) retoma el ``loop_state``/``loop_round`` que
+    sella el ``manifest.json`` hermano; si no hay estado sellado, o el store ya
+    tiene estado, transiciona a ``FILTERED`` (el corpus ya fue curado).
 
     Preserva las columnas de curación del parquet
     (``decision`` / ``curation_status`` / ``is_seed``): el merge de ``Corpus``
@@ -281,7 +321,6 @@ def run_restore(
     """
     from bib2graph.constants import Col
     from bib2graph.corpus import Corpus, read_corpus_parquet
-    from bib2graph.cycle import CycleState, apply_transition
 
     resolved = Path(corpus_path)
     if not resolved.exists():
@@ -339,14 +378,10 @@ def run_restore(
                 store.load().to_arrow().replace_schema_metadata(None)
             )
             if new_state is None:
-                # Transición a FILTERED: el corpus restaurado ya pasó curación.
-                # apply_transition es permisiva — acepta "filter" desde cualquier
-                # estado (incluido None: un store vacío arranca de SEEDED ficticio).
-                # La ronda nunca es < 1: loop_round() da 0 en bases legacy y vacías.
-                current_state = store.backend.loop_state()
-                current_round = max(store.backend.loop_round(), 1)
-                new_state, new_round = apply_transition(
-                    current_state or CycleState.SEEDED, "filter", current_round
+                new_state, new_round = _restored_loop_state(
+                    store.backend.loop_state(),
+                    store.backend.loop_round(),
+                    _read_sibling_manifest(resolved),
                 )
 
             # Merge primero, dedup después sobre el carril COMPLETO (fix bug

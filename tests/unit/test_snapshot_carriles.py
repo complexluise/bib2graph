@@ -146,3 +146,73 @@ def test_corpus_hash_de_varios_carriles_no_depende_del_orden() -> None:
     forward = compute_corpus_hash(_table(rows))
     backward = compute_corpus_hash(_table(list(reversed(rows))))
     assert forward == backward
+
+
+# #394 (ADR 0057 D2): estado del lazo al restaurar y versión del store.
+
+
+def _set_state(ws: Workspace, state: str, round_: int) -> None:
+    from bib2graph.cycle import CycleState
+
+    store = DuckDBStore(ws.library_path)
+    try:
+        store.backend.set_loop_state(CycleState(state), cycle_round=round_)
+    finally:
+        store.close()
+
+
+def _state(ws: Workspace) -> tuple[str | None, int]:
+    store = DuckDBStore(ws.library_path)
+    try:
+        state = store.backend.loop_state()
+        return (str(state) if state else None, store.backend.loop_round())
+    finally:
+        store.close()
+
+
+def test_snapshot_sella_el_estado_del_lazo_en_el_manifest(tmp_path: Path) -> None:
+    ws = _two_lane_ws(tmp_path)
+    _set_state(ws, "BUILT", 2)
+    snap = Path(_run(ws, "snapshot", "create")["data"]["snapshot_dir"])
+    manifest = json.loads((snap / "manifest.json").read_text(encoding="utf-8"))
+    assert (manifest["loop_state"], manifest["loop_round"]) == ("BUILT", 2)
+
+
+def test_restore_en_workspace_nuevo_adopta_el_estado_sellado(tmp_path: Path) -> None:
+    src = _two_lane_ws(tmp_path, "src")
+    _set_state(src, "SEEDED", 1)
+    snap = _run(src, "snapshot", "create")["data"]["snapshot_dir"]
+    dst = Workspace.init(tmp_path / "dst", "dst")
+
+    data = _run(
+        dst, "snapshot", "restore", "--from-corpus", str(Path(snap) / "corpus.parquet")
+    )["data"]
+
+    assert (data["state"], data["round"]) == ("SEEDED", 1)
+    assert _state(dst) == ("SEEDED", 1)
+
+
+def test_restore_sobre_una_investigacion_en_curso_sigue_yendo_a_filtered(
+    tmp_path: Path,
+) -> None:
+    src = _two_lane_ws(tmp_path, "src")
+    _set_state(src, "SEEDED", 1)
+    snap = _run(src, "snapshot", "create")["data"]["snapshot_dir"]
+    dst = _two_lane_ws(tmp_path, "dst")
+    _set_state(dst, "BUILT", 3)
+
+    data = _run(
+        dst, "snapshot", "restore", "--from-corpus", str(Path(snap) / "corpus.parquet")
+    )["data"]
+
+    assert (data["state"], data["round"]) == ("FILTERED", 3)
+
+
+def test_status_informa_la_version_del_store_y_no_la_del_workspace(
+    tmp_path: Path,
+) -> None:
+    ws = Workspace.init(tmp_path / "w", "w")
+    data = _run(ws, "status")["data"]
+    assert data["store_schema_version"] == "4"
+    manifest = json.loads((ws.root / "workspace.json").read_text(encoding="utf-8"))
+    assert manifest["schema_version"] == "1"  # versiona el formato de workspace.json

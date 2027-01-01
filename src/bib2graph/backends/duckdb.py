@@ -1168,6 +1168,14 @@ class DuckDBBackend:
         self._sync_curation_across_lanes(sorted({r[2] for r in remap}))
         return conflicts
 
+    def store_schema_version(self) -> str:
+        """Versión del esquema del store (``store_meta.schema_version``).
+
+        Es la del archivo ``.duckdb`` (ADR 0054), distinta de
+        ``workspace.json.schema_version`` (formato del manifest del workspace).
+        """
+        return self._schema_version()
+
     def pending_v4_curation_conflicts(self) -> list[str]:
         """Ids con conflicto de curación de la migración v4 aún sin re-decidir.
 

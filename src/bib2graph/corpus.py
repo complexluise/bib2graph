@@ -441,6 +441,10 @@ class Manifest(BaseModel):
 
     Se serializa a ``manifest.json`` junto al ``corpus.parquet`` del snapshot.
     Los campos obligatorios no tienen default; los opcionales sí (D5).
+
+    ``loop_state``/``loop_round`` (ADR 0057 D2): estado y ronda del lazo del
+    workspace al sellar el snapshot; ``None`` en un manifest anterior o en un
+    corpus que no salió de un store.
     """
 
     schema_version: str
@@ -454,6 +458,8 @@ class Manifest(BaseModel):
     preprocessors: list[PreprocRef] = Field(default_factory=list)
     filters: list[FilterStep] = Field(default_factory=list)
     enrichers: list[EnricherRef] = Field(default_factory=list)
+    loop_state: str | None = None
+    loop_round: int | None = None
 
 
 class Corpus:

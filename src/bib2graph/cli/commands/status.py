@@ -285,6 +285,8 @@ def status_cmd(
     _store_v4 = open_store_readonly(store_path, provider, ws.provider)
     try:
         v4_conflicts = _store_v4.backend.pending_v4_curation_conflicts()
+        # ADR 0057 D2: la versión del store vive en store_meta, no en workspace.json.
+        data["store_schema_version"] = _store_v4.backend.store_schema_version()
     finally:
         _store_v4.close()
     if v4_conflicts:

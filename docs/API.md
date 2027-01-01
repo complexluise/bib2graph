@@ -67,7 +67,10 @@ en `bib2graph.cycle`), `transitions_available`, `curation_available` (`accept`/`
 disponibles, curación transversal), `round` (contador de ronda con `reseed`), conteos por
 `curation_status`, `workspace: {root, source}` (el bloque hoy es **universal** en los comandos del
 ciclo, ADR 0045 #259 — ver §Envelope), `migration_v4_conflicts` (hasta 10 ids con conflicto de curación de la
-migración v3→v4 aún no re-decididos, ADR 0054) + `migration_v4_conflicts_total` (total real, aditivo), `networks_cache_stale: bool` (+ `warnings` accionable
+migración v3→v4 aún no re-decididos, ADR 0054) + `migration_v4_conflicts_total` (total real, aditivo),
+`store_schema_version` (versión del `library.duckdb` en `store_meta`, §4.0; no confundir con
+`workspace.json.schema_version`, que versiona el formato del manifest del workspace; ADR
+[0057](decisiones/0057-snapshot-de-workspace-estado-y-fusion-v4.md) D2), `networks_cache_stale: bool` (+ `warnings` accionable
 cuando la cache de `networks/` quedó obsoleta: compara contra el hash del carril sellado **filtrado por
 el scope sellado** en `networks/.scope`, o `all` si la cache no lo tiene; 0.16.0, ADR
 [0056](decisiones/0056-build-excluye-rechazados-scope-active.md); solo se evalúa si el carril consultado
@@ -108,7 +111,8 @@ proveedor no puede ejecutar (§`build`).
 `networks/`/`snapshots/`/`exports/`; **`b2g init .`** inicializa el cwd (adopta un `.duckdb` legacy). Si
 la carpeta ya es workspace → `WorkspaceExistsError`. **NO transiciona.** `data = {workspace_dir,
 library_path, manifest}`; `manifest` = el contenido de `workspace.json` (`name`, `created_at`,
-`bib2graph_version`, `schema_version`, `source`). **`--source {openalex,s2,doaj}`** (ADR
+`bib2graph_version`, `schema_version` —formato de `workspace.json`, no la versión del store—, `source`).
+**`--source {openalex,s2,doaj}`** (ADR
 [0053](decisiones/0053-multiproveedor-seleccion-coexistencia-identidad.md) D1, #251) fija el
 **proveedor por defecto de la investigación** y lo escribe como `"source"` en `workspace.json`
 (sin el flag: `openalex`). Ver §`--source`.
@@ -509,8 +513,11 @@ transición la define el verbo.
   OpenAlex). **Preserva la curación** (`decision`/`curation_status`/`is_seed`, D3) y **reconstruye la
   tabla `equations`** (D1, ADR 0050) desde el `manifest.json` **hermano** del parquet si existe —graceful:
   sin manifest hermano (o `equations` ausente) → 0 ecuaciones, sin error—, cerrando el round-trip de
-  procedencia con `snapshot create`. **Transiciona a `FILTERED`** (reusa la transición permisiva `filter`; válida desde cualquier estado, incluido store
-  vacío). Parquet inexistente o schema no canónico → `DataError` exit 2. `data = {papers_loaded,
+  procedencia con `snapshot create`. **Estado del lazo** (ADR 0057 D2): `snapshot create` sella
+  `loop_state`/`loop_round` en el `manifest.json`; en un store **sin estado** (workspace nuevo),
+  `restore` retoma ese estado y esa ronda. Si el manifest no los trae (snapshot anterior, parquet
+  externo) o el store ya tiene estado, **transiciona a `FILTERED`** (transición permisiva `filter`,
+  ronda sin cambio). Parquet inexistente o schema no canónico → `DataError` exit 2. `data = {papers_loaded,
   total_papers, state, round, providers}`; `providers = {<carril>: <papers del parquet>}`. (El verbo
   suelto `b2g restore` se retiró en 0.12.0; su capacidad es `b2g snapshot restore`.)
 - **Carriles (ADR [0057](decisiones/0057-snapshot-de-workspace-estado-y-fusion-v4.md) D1).**
@@ -657,7 +664,9 @@ variable de entorno.
 
 - **Precedencia:** `--source` > `workspace.json.source` > `openalex`. En `init`, el flag no pisa nada:
   **escribe** el default de la investigación.
-- **`workspace.json.source`** (campo aditivo; `schema_version` sigue en `"1"`): un manifest **sin** el
+- **`workspace.json.source`** (campo aditivo; `schema_version` sigue en `"1"` porque versiona el
+  **formato de `workspace.json`**, no el store: migrar el `library.duckdb` no lo toca; la versión del
+  store la informa `status.data.store_schema_version`, ADR 0057 D2): un manifest **sin** el
   campo se lee como `openalex`, sin reescribir el archivo. Acepta `openalex`, `s2` y `doaj`. Un valor desconocido → `UsageError`
   **exit 1** que lista los proveedores válidos. En Python: `Workspace.provider` (`Workspace.source`
   sigue siendo el origen de la resolución, `flag|env|cwd|init`).
@@ -713,7 +722,8 @@ variable de entorno.
 
 **Transiciones automáticas del ciclo** (ADR 0021 §F): `seed`→`SEEDED` (con estado previo = `reseed`,
 ronda++), `chain`→`FORAGED`, `chain --since`→`MONITORED`, `curate filter`→`FILTERED`, `build`→`BUILT`,
-`snapshot restore`→`FILTERED`. El resto (`read`, `export`, `snapshot create`, `status`, `validate`,
+`snapshot restore`→`FILTERED` (en un workspace sin estado, el estado sellado del snapshot si lo
+trae; ADR 0057 D2). El resto (`read`, `export`, `snapshot create`, `status`, `validate`,
 `curate {dump,apply,accept,reject}`, `skill`, `schema`) **no transiciona**. El estado destino lo dicta
 `bib2graph.cycle.apply_transition` (fuente única; los comandos no hardcodean el destino).
 
@@ -1465,6 +1475,9 @@ class Manifest(BaseModel):
     preprocessors: list[PreprocRef] = []         # normalize + thesaurus aplicados
     filters: list[FilterStep] = []               # criterios incl/excl con conteos (flujo PRISMA)
     enrichers: list[EnricherRef] = []            # opcional (resolución de refs / 2º nivel)
+    loop_state: str | None = None                # estado del lazo del workspace al sellar (ADR 0057 D2);
+    loop_round: int | None = None                # None en manifests anteriores o corpus sin store.
+                                                  # `snapshot restore` lo retoma en un workspace sin estado.
 
 class CorpusSnapshot:
     """Carpeta con corpus.parquet + manifest.json: EXPORT sellado del estado vivo en un instante.
