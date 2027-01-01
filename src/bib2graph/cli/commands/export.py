@@ -538,6 +538,41 @@ def _check_network_lane(
         )
 
 
+def _network_export_stale_warning(
+    networks_dir: Path, lane: Provider | str
+) -> str | None:
+    """Aviso si las redes de ``networks/`` no corresponden al corpus vivo.
+
+    Misma regla que ``status`` y que ``export --format arrow``
+    (``networks_cache_staleness``): se compara contra el carril y el scope con
+    que se selló el build.  Sin workspace resoluble o sin cache sellada, no
+    hay aviso (no hay contra qué comparar).
+    """
+    from bib2graph.service.errors import DataError as ServiceDataError
+    from bib2graph.service.errors import StoreError as ServiceStoreError
+    from bib2graph.service.reads import networks_cache_staleness
+    from bib2graph.workspace import Workspace
+
+    try:
+        ws = Workspace.open(networks_dir.parent, source="flag")
+    except Exception:
+        return None
+    try:
+        stale, sealed = networks_cache_staleness(ws, lane)
+    except (ServiceDataError, ServiceStoreError):
+        # Cache ilegible o store inabrible: el export de red no depende de él
+        # (``_load_lane_table`` ya avisa si faltan metadatos del corpus).
+        return None
+    if not stale or sealed is None:
+        return None
+    return (
+        f"las redes de networks/ (carril '{sealed.value}') están desactualizadas: "
+        "el corpus cambió desde el último build, así que el export sale con "
+        "nodos y métricas viejos. Corré "
+        f"'b2g build --source {sealed.value}' y volvé a exportar."
+    )
+
+
 def _any_cited_by(table: Any) -> bool:
     """True sii al menos un paper del corpus tiene ``cited_by_id`` no vacío.
 
@@ -675,6 +710,11 @@ def run_export(
                 f"pedido ('{Provider(provider).value}'); se exportan tal cual. Para "
                 f"el otro carril: 'b2g build --source {Provider(provider).value}'."
             )
+        # Misma regla que arrow (#456 C-2): si el corpus del carril de la red
+        # cambió desde el último build, las redes que se exportan son viejas.
+        stale_warning = _network_export_stale_warning(nets, sealed or provider)
+        if stale_warning is not None:
+            warnings.append(stale_warning)
         # ADR 0065: los metadatos por nodo salen del carril de la RED (el
         # sellado), no del pedido: si difieren, los ids no cruzarían.
         data = _export_networks(
