@@ -49,21 +49,82 @@ class QualityThresholds(BaseModel):
     min_recurrent_authors: int = 10
 
 
-def network_metrics(g: _Graph) -> dict[str, object]:
-    """Densidad, nº de componentes y clustering promedio del grafo.
+EXACT_CLUSTERING_MAX_WORK: int = 100_000_000
+"""Presupuesto de ``avg_clustering`` exacto, en Σ grado² (ADR 0074, #455).
+
+``nx.average_clustering`` cuenta triángulos en Python con un costo que crece
+como Σ grado²: ~10 s a 8,6·10⁷ (keyword_cooccurrence de un store real) y
+no termina en 20 min a 3 M aristas (acople de ~6 600 papers, 14 % de densidad,
+Σ grado² ≈ 6·10⁹).  Por encima del presupuesto se estima por muestreo
+(``APPROX_CLUSTERING_TRIALS``).
+"""
+
+APPROX_CLUSTERING_TRIALS: int = 50_000
+"""Muestras del estimador de ``avg_clustering`` aproximado (error estándar ≤ 0,0023)."""
+
+APPROX_CLUSTERING_SEED: int = 0
+"""Semilla fija del estimador: mismo grafo → mismo valor aproximado."""
+
+
+def clustering_work(g: _Graph) -> int:
+    """Costo estimado de ``nx.average_clustering`` exacto: Σ grado².
 
     Args:
         g: Grafo NetworkX (no dirigido).
 
     Returns:
-        Dict con claves ``'density'``, ``'num_components'``, ``'avg_clustering'``.
+        Suma de los grados al cuadrado.
     """
-    avg_clust = nx.average_clustering(g) if g.number_of_nodes() > 0 else 0.0
-    return {
+    return sum(d * d for _, d in g.degree())
+
+
+def network_metrics(
+    g: _Graph,
+    *,
+    exact_clustering_max_work: int = EXACT_CLUSTERING_MAX_WORK,
+) -> dict[str, object]:
+    """Densidad, nº de componentes y clustering promedio del grafo.
+
+    ADR 0074 (#455): ``avg_clustering`` es exacto mientras el costo estimado
+    (``clustering_work`` = Σ grado²) no supere ``exact_clustering_max_work``.
+    Por encima se estima con
+    ``networkx.algorithms.approximation.average_clustering`` (muestreo de
+    ``APPROX_CLUSTERING_TRIALS`` nodos con semilla fija: determinista).  El
+    método queda declarado en ``avg_clustering_method`` (``"exact"`` |
+    ``"approx"``) y, si es aproximado, el nº de muestras en
+    ``avg_clustering_trials``.
+
+    Args:
+        g: Grafo NetworkX (no dirigido).
+        exact_clustering_max_work: Presupuesto en Σ grado² para el cálculo
+            exacto.
+
+    Returns:
+        Dict con ``'density'``, ``'num_components'``, ``'avg_clustering'``,
+        ``'avg_clustering_method'`` y, si es aproximado,
+        ``'avg_clustering_trials'``.
+    """
+    result: dict[str, object] = {
         "density": nx.density(g),
         "num_components": nx.number_connected_components(g),
-        "avg_clustering": avg_clust,
     }
+    if g.number_of_nodes() == 0:
+        result["avg_clustering"] = 0.0
+        result["avg_clustering_method"] = "exact"
+    elif clustering_work(g) <= exact_clustering_max_work:
+        result["avg_clustering"] = nx.average_clustering(g)
+        result["avg_clustering_method"] = "exact"
+    else:
+        from networkx.algorithms import approximation
+
+        result["avg_clustering"] = float(
+            approximation.average_clustering(
+                g, trials=APPROX_CLUSTERING_TRIALS, seed=APPROX_CLUSTERING_SEED
+            )
+        )
+        result["avg_clustering_method"] = "approx"
+        result["avg_clustering_trials"] = APPROX_CLUSTERING_TRIALS
+    return result
 
 
 def centrality(g: _Graph) -> dict[str, dict[Any, float]]:
