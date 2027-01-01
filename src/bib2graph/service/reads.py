@@ -975,6 +975,11 @@ def _community_artifact(
         and not stale
         and ws.read_networks_scope() == scope
     ):
+        if recomputed is not None and _matches_build(ws, kind, recomputed):
+            # #455: la red viva es la del build (mismo corpus sellado, misma
+            # spec, mismos conteos y mismas comunidades): se evita releer el
+            # GraphML (~150 s para 3 M aristas con nx.read_graphml).
+            return recomputed, "build"
         cached = load_artifact_from_disk(ws, kind)
         if cached is not None and cached.communities:
             return cached, "build"
@@ -982,6 +987,43 @@ def _community_artifact(
     if recomputed is None:
         recomputed = _live_artifact(ws, kind, provider, scope)
     return recomputed, "recomputed"
+
+
+def _matches_build(ws: Workspace, kind: str, artifact: Any) -> bool:
+    """¿El artefacto recomputado es el que selló el último build? (#455).
+
+    Se llama solo con la cache al día (mismo carril, scope y ``corpus_hash``).
+    Compara lo que el build dejó en disco sin leer el GraphML:
+    ``metrics.json`` (nodos, aristas, ``clustering``, ``resolution``,
+    ``scope``) y ``clusters.csv`` (tamaño de cada comunidad).  Mismo corpus +
+    misma spec → mismo grafo y misma partición (Louvain sembrado por el
+    ``corpus_hash``, ADR 0017); los conteos cubren un ``--min-weight`` o un
+    ``keyword_filter`` distinto del build.  Sin ``clusters.csv`` (redes que
+    no son de paper) devuelve ``False`` y se usa el GraphML.
+    """
+    import csv
+    from collections import Counter
+
+    kind_dir = ws.networks_dir / kind
+    try:
+        raw = json.loads((kind_dir / "metrics.json").read_text(encoding="utf-8"))
+        with open(kind_dir / "clusters.csv", newline="", encoding="utf-8") as fh:
+            sizes = {int(r["cluster"]): int(r["size"]) for r in csv.DictReader(fh)}
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    spec = artifact.spec
+    graph = artifact.graph
+    if not artifact.communities or not isinstance(raw, dict):
+        return False
+    live_sizes = Counter(int(c) for c in artifact.communities.values())
+    return bool(
+        raw.get("nodes") == graph.number_of_nodes()
+        and raw.get("edges") == graph.number_of_edges()
+        and raw.get("clustering") == spec.clustering
+        and raw.get("resolution") == spec.resolution
+        and raw.get("scope") == spec.scope
+        and sizes == dict(live_sizes)
+    )
 
 
 def _live_artifact(

@@ -616,3 +616,4 @@ validación del PO.
 | 0074.3 | **`avg_clustering_trials` solo aparece si el método es `approx`** | Con `exact` no hay muestras que declarar; `avg_clustering_method` siempre está | Alta | Pendiente |
 | 0074.4 | **`Networks.build(..., metrics=False)` como flag público keyword-only** | `read top` vive en `service/`; usar la función privada del facade cruzaría la frontera | Alta | Pendiente |
 | 0074.5 | **Louvain y PageRank intra-comunidad sin tocar** | Son ~75 s en el-niño, dentro de "pocos minutos", y cambiarlos cambia la partición | Alta | Pendiente |
+| 0074.6 | **`--by-community` usa la red recomputada si `metrics.json` + `clusters.csv` coinciden con ella** (`source` sigue en `"build"`) | Releer 350 MB de GraphML tardaba más que recomputar; con el mismo corpus sellado y la misma spec la partición es la misma, y los conteos detectan un build con otra spec | Alta: quitar el atajo vuelve a leer el GraphML | Pendiente |

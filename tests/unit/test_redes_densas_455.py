@@ -214,3 +214,85 @@ def test_get_network_declara_el_metodo_de_clustering(tmp_path: Path) -> None:
     assert metrics["avg_clustering_method"] == "exact"
     assert "avg_clustering_trials" not in metrics
     assert metrics["n_edges"] > 0
+
+
+# ---------------------------------------------------------------------------
+# read top --by-community con build al día: no relee el GraphML
+# ---------------------------------------------------------------------------
+
+
+def _built_workspace(tmp_path: Path) -> Any:
+    from bib2graph.cli.commands.build import run_build
+
+    ws = _workspace(tmp_path)
+    run_build(ws.library_path, out_dir=ws.networks_dir)
+    return ws
+
+
+@pytest.mark.integration
+def test_by_community_con_build_al_dia_no_relee_graphml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bib2graph.service import export_network
+    from bib2graph.service.reads import get_top
+
+    ws = _built_workspace(tmp_path)
+    # Camino de referencia: la partición se lee del GraphML del build.
+    import bib2graph.service.reads as reads
+
+    monkeypatch.setattr(reads, "_matches_build", lambda *_a: False)
+    desde_disco = get_top(ws, by_community=True, k=3)
+    monkeypatch.undo()
+
+    def _boom(*_a: Any, **_k: Any) -> None:
+        raise AssertionError("no debe releer network.graphml")
+
+    monkeypatch.setattr(export_network, "load_artifact_from_disk", _boom)
+    rapido = get_top(ws, by_community=True, k=3)
+    assert desde_disco["partition"]["source"] == "build"
+    assert rapido["partition"] == desde_disco["partition"]
+    assert rapido["singletons"] == desde_disco["singletons"]
+    strip = [
+        {**b, "top": [{**n, "intra_community_pagerank": 0} for n in b["top"]]}
+        for b in rapido["by_community"]
+    ]
+    strip_ref = [
+        {**b, "top": [{**n, "intra_community_pagerank": 0} for n in b["top"]]}
+        for b in desde_disco["by_community"]
+    ]
+    assert strip == strip_ref
+    for a, b in zip(rapido["by_community"], desde_disco["by_community"], strict=True):
+        for x, y in zip(a["top"], b["top"], strict=True):
+            assert x["intra_community_pagerank"] == pytest.approx(
+                y["intra_community_pagerank"], abs=1e-12
+            )
+
+
+@pytest.mark.integration
+def test_by_community_build_con_otros_conteos_lee_graphml(tmp_path: Path) -> None:
+    import json
+
+    import bib2graph.service.reads as reads
+
+    ws = _built_workspace(tmp_path)
+    live = reads._live_artifact(ws, "bibliographic_coupling", None, "active")
+    assert reads._matches_build(ws, "bibliographic_coupling", live)
+
+    metrics_path = ws.networks_dir / "bibliographic_coupling" / "metrics.json"
+    raw = json.loads(metrics_path.read_text(encoding="utf-8"))
+    raw["edges"] += 1  # como si el build hubiera usado otro --min-weight
+    metrics_path.write_text(json.dumps(raw), encoding="utf-8")
+    assert not reads._matches_build(ws, "bibliographic_coupling", live)
+
+    data = reads.get_top(ws, by_community=True, k=3)
+    assert data["partition"]["source"] == "build"  # vino del GraphML
+
+
+@pytest.mark.integration
+def test_matches_build_sin_clusters_csv_es_false(tmp_path: Path) -> None:
+    import bib2graph.service.reads as reads
+
+    ws = _built_workspace(tmp_path)
+    (ws.networks_dir / "bibliographic_coupling" / "clusters.csv").unlink()
+    live = reads._live_artifact(ws, "bibliographic_coupling", None, "active")
+    assert not reads._matches_build(ws, "bibliographic_coupling", live)

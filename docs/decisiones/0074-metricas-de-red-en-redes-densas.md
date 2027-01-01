@@ -49,6 +49,13 @@ pero lo hacía con un `dict` de tuplas en el intérprete. La escritura GraphML d
   build al día, reusa ese mismo artefacto) y la red de co-citación del bloque `cocitation` se
   construye sin Louvain (solo se leen sus aristas). `get_network` toma las métricas del artefacto en
   vez de recalcularlas. La salida de `read top` no cambia.
+- **D2b — `--by-community` no relee el GraphML si la red viva es la del build.** Con la cache al
+  día (mismo carril, scope y `corpus_hash`, regla de ADR 0065 D3), si `metrics.json` coincide con la
+  red recomputada en nodos, aristas, `clustering`, `resolution` y `scope`, y `clusters.csv` en el
+  tamaño de cada comunidad, se usa la red recomputada y `partition.source` sigue siendo `"build"`:
+  mismo corpus y misma spec dan el mismo grafo y la misma partición (Louvain sembrado por el
+  `corpus_hash`). Si algo no coincide (otro `--min-weight`, otra spec, redes sin `clusters.csv`), se
+  lee el GraphML como antes. `nx.read_graphml` tarda ~150 s con 350 MB.
 - **D3 — Optimizaciones sin cambio de resultado.** (a) La proyección de acople/co-citación cuenta
   pares con el producto disperso `M·Mᵀ` de `scipy` (ya es dependencia del núcleo): mismas aristas,
   mismos pesos y el **mismo orden de inserción** (del que dependen el orden de nodos y Louvain).
@@ -72,11 +79,11 @@ pero lo hacía con un `dict` de tuplas en el intérprete. La escritura GraphML d
 
 ## Consecuencias
 
-- En el-niño: `build` termina en ~2 min (antes no terminaba en 20) y `read top` en ~1,5 min
-  (~2,5 min con `--by-community` y la partición del build en disco, que se relee del GraphML).
+- En el-niño: `build` termina en 2–3 min y `read top` en ~1,5 min (~2 min con `--by-community`).
+  Antes ninguno de los dos terminaba en 25 min.
 - Una red que pasa el presupuesto reporta un `avg_clustering` distinto del exacto en el tercer
   decimal, declarado en `avg_clustering_method = "approx"`.
 - Benchmark `slow` con una red sintética de ~2,9 M aristas
   (`tests/unit/test_bench_redes_densas_455.py`): ~66 s en la máquina de referencia.
-- Pendiente (fuera de este ADR): leer `network.graphml` de 350 MB con `nx.read_graphml`
-  (`read top --by-community`, `export`) tarda ~50 s.
+- Pendiente (fuera de este ADR): `export` (y `--by-community` cuando no aplica D2b) sigue leyendo
+  `network.graphml` con `nx.read_graphml`, que tarda ~150 s con 350 MB.
