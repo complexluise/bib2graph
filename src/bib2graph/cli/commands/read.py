@@ -180,12 +180,34 @@ def list_cmd(
     "--group-by",
     "group_by",
     default="status",
-    type=click.Choice(["status", "year", "is_seed", "language", "provider"]),
+    type=click.Choice(
+        [
+            "status",
+            "year",
+            "is_seed",
+            "language",
+            "provider",
+            "venue",
+            "author",
+            "institution",
+            "keyword",
+        ]
+    ),
     show_default=True,
     help=(
         "Dimensión de agrupación. 'language' agrupa por idioma (key null = sin "
-        "idioma). 'provider' cuenta todos los carriles del store e ignora --source."
+        "idioma). 'provider' cuenta todos los carriles del store e ignora --source. "
+        "'venue' (revista/fuente), 'author', 'institution' y 'keyword' se ordenan "
+        "por conteo desc; las tres últimas son multivaluadas (un paper cuenta una "
+        "vez por cada autor/institución/keyword)."
     ),
+)
+@click.option(
+    "--limit",
+    "limit",
+    default=None,
+    type=click.IntRange(min=1),
+    help="Máximo de grupos a mostrar (tras ordenar). data.n_groups dice cuántos hay.",
 )
 @source_option
 @json_option
@@ -194,18 +216,20 @@ def list_cmd(
 def stats_cmd(
     ctx: click.Context,
     group_by: str,
+    limit: int | None,
     source: str | None,
     json_output: bool,
 ) -> None:
     """Estadísticas del corpus agrupadas por una dimensión.
 
-    Dimensiones válidas: status (default), year, is_seed, language, provider.
+    Dimensiones válidas: status (default), year, is_seed, language, provider,
+    venue, author, institution, keyword.
     """
     from bib2graph.service.reads import corpus_stats
 
     ws = resolve_workspace(ctx.obj)
     provider, origin = resolve_provider(source, ws)
-    data = corpus_stats(ws, group_by=group_by, provider=provider)
+    data = corpus_stats(ws, group_by=group_by, provider=provider, limit=limit)
     data["workspace"] = workspace_echo(ws)
     data["provider"] = provider_echo(provider, origin)
 
@@ -222,7 +246,17 @@ def stats_cmd(
         emit_human(f"Total papers: {data['total']}")
         emit_human(f"Agrupado por: {data['group_by']}")
         for group in data["groups"]:
-            emit_human(f"  {group['key']}: {group['count']}")
+            label = group.get("label")
+            key = (
+                f"{label} ({group['key']})"
+                if label and label != group["key"]
+                else group["key"]
+            )
+            emit_human(f"  {key}: {group['count']}")
+        if len(data["groups"]) < data["n_groups"]:
+            emit_human(
+                f"  … {data['n_groups'] - len(data['groups'])} grupos más (--limit)"
+            )
 
 
 # read show
@@ -327,6 +361,25 @@ _NETWORK_KIND_CHOICES: list[str] = [nk.value for nk in NetworkKind]
         "rechazados; 'seeds' = solo semillas."
     ),
 )
+@click.option(
+    "--by-community",
+    "by_community",
+    is_flag=True,
+    default=False,
+    help=(
+        "Agrega el top --k de cada comunidad (≥2 nodos) de la red --kind, por "
+        "intra_community_pagerank. Usa la partición del último 'b2g build' si "
+        "está al día (misma que los exports); si no, la recomputa."
+    ),
+)
+@click.option(
+    "--k",
+    "k",
+    default=5,
+    show_default=True,
+    type=click.IntRange(min=1),
+    help="Nodos por comunidad con --by-community.",
+)
 @source_option
 @json_option
 @click.pass_context
@@ -336,6 +389,8 @@ def top_cmd(
     n: int,
     kind: str,
     scope: str,
+    by_community: bool,
+    k: int,
     source: str | None,
     json_output: bool,
 ) -> None:
@@ -359,7 +414,15 @@ def top_cmd(
 
     ws = resolve_workspace(ctx.obj)
     provider, origin = resolve_provider(source, ws)
-    data = get_top(ws, n=n, kind=kind, provider=provider, scope=map_scope(scope))
+    data = get_top(
+        ws,
+        n=n,
+        kind=kind,
+        provider=provider,
+        scope=map_scope(scope),
+        by_community=by_community,
+        k=k,
+    )
     data["workspace"] = workspace_echo(ws)
     data["provider"] = provider_echo(provider, origin)
 
@@ -389,3 +452,21 @@ def top_cmd(
             emit_human(f"\nCo-citación vacía: {data['reason']}")
             if data.get("fix_command"):
                 emit_human(f"Solución: {data['fix_command']}")
+
+        if by_community:
+            part = data["partition"]
+            emit_human(
+                f"\nPor comunidad ({kind}, partición: {part['source']}) — top {k} "
+                "por intra_community_pagerank:"
+            )
+            for block in data["by_community"]:
+                emit_human(f"  Comunidad {block['community']} ({block['size']} nodos):")
+                for node in block["top"]:
+                    pr = node["intra_community_pagerank"]
+                    emit_human(
+                        f"    {node['id']}  pr={pr:.4f}  {node.get('title') or ''}"
+                    )
+            if data["singletons"]:
+                emit_human(
+                    f"  ({data['singletons']} comunidades de un solo nodo omitidas)"
+                )
