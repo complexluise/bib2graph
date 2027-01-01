@@ -36,11 +36,15 @@ class CallBudget:
         limit: Tope de llamadas HTTP permitidas.  ``None`` = sin tope (default,
             comportamiento actual sin cambios).
         used: Llamadas HTTP realizadas hasta el momento.
+        stopped: ``True`` si algún fetch cortó trabajo pendiente por el tope
+            (no solo llegó justo al límite al terminar).  Lo usa el forward
+            para saber si un lote de semillas quedó incompleto (ADR 0076).
     """
 
     def __init__(self, limit: int | None) -> None:
         self.limit = limit
         self.used = 0
+        self.stopped = False
 
     @property
     def exhausted(self) -> bool:
@@ -50,6 +54,10 @@ class CallBudget:
     def record_call(self) -> None:
         """Registra una llamada HTTP realizada (incrementa ``used``)."""
         self.used += 1
+
+    def mark_stopped(self) -> None:
+        """Registra que un fetch dejó trabajo sin hacer por el tope."""
+        self.stopped = True
 
 
 class GrowthPreview(BaseModel):
@@ -135,6 +143,12 @@ class RankedCandidates(BaseModel):
             agotar ``call_budget`` (parada limpia, sin reintentar) — el
             resultado es parcial pero consistente.  ``False`` en el
             comportamiento normal (sin budget o budget no alcanzado).
+        forward_done_ids: ``source_id`` de las semillas cuyo forward quedó
+            completo en esta pasada (ADR 0076, reanudación tras ``--budget``).
+        forward_pending_ids: ``source_id`` de las semillas del alcance que
+            quedaron sin consultar o cortadas por ``--budget``.
+        forward_skipped: Semillas salteadas porque una corrida anterior ya las
+            había forrajeado (reanudación).
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -144,3 +158,6 @@ class RankedCandidates(BaseModel):
     observed_refs: list[str] = []
     budget_used: int = 0
     budget_stopped: bool = False
+    forward_done_ids: list[str] = []
+    forward_pending_ids: list[str] = []
+    forward_skipped: int = 0

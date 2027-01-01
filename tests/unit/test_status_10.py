@@ -34,7 +34,11 @@ pytestmark = pytest.mark.unit
 # Comandos de arreglo (fix_command) esperados, en un solo lugar: si cambia el copy
 # user-facing se edita acá y no en ~10 asserts dispersos (epic #184, sub-tarea 8).
 # Espejan los literales de networks/facade.py (_predict/_empty_network_entry).
-FIX_RESOLVE = "b2g seed --resolve"
+# ADR 0076: el arreglo de un campo faltante es ``b2g hydrate --missing <campo>``.
+FIX_REFS = "b2g hydrate --missing references"
+FIX_AUTHORS = "b2g hydrate --missing authors"
+FIX_INST = "b2g hydrate --missing institutions"
+FIX_KW = "b2g hydrate --missing keywords"
 FIX_ENRICH = "b2g chain --direction forward"
 FIX_THESAURUS = "b2g build --thesaurus <archivo>"
 
@@ -230,7 +234,7 @@ class TestPredictBuildPreview:
         bc = by_kind[NetworkKind.BIBLIOGRAPHIC_COUPLING]
         assert bc["would_be_empty"] is True
         assert "references_id" in str(bc["reason"])
-        assert bc["fix_command"] == FIX_RESOLVE
+        assert bc["fix_command"] == FIX_REFS
 
         # cocitation vacía: sin cited_by_id
         coc = by_kind[NetworkKind.COCITATION]
@@ -242,13 +246,13 @@ class TestPredictBuildPreview:
         ac = by_kind[NetworkKind.AUTHOR_COLLAB]
         assert ac["would_be_empty"] is True
         assert "authors_id" in str(ac["reason"])
-        assert ac["fix_command"] == FIX_RESOLVE
+        assert ac["fix_command"] == FIX_AUTHORS
 
         # institution_collab vacía: sin institutions_id
         ic = by_kind[NetworkKind.INSTITUTION_COLLAB]
         assert ic["would_be_empty"] is True
         assert "institutions_id" in str(ic["reason"])
-        assert ic["fix_command"] == FIX_RESOLVE
+        assert ic["fix_command"] == FIX_INST
 
         # keyword_cooccurrence vacía: keywords_raw tiene datos pero keywords_id no
         # Fix debe ser build --thesaurus (puede generarlos sin red)
@@ -346,13 +350,13 @@ class TestPredictBuildPreview:
         assert kw["fix_command"] == FIX_THESAURUS
 
     def test_fix_seed_resolve_cuando_no_hay_keywords_raw(self) -> None:
-        """Sin keywords_raw, fix_command para keyword_cooccurrence='b2g seed --resolve'."""
+        """Sin keywords_raw, fix_command para keyword_cooccurrence='b2g hydrate --missing keywords'."""
         corpus = _make_corpus(_row("P1"))
         preview = predict_build_preview(corpus)
         by_kind = {str(e["kind"]): e for e in preview}
         kw = by_kind[NetworkKind.KEYWORD_COOCCURRENCE]
         assert kw["would_be_empty"] is True
-        assert kw["fix_command"] == FIX_RESOLVE
+        assert kw["fix_command"] == FIX_KW
 
     def test_kinds_son_strings_de_networkkind(self) -> None:
         """El campo kind de cada entrada es un string válido de NetworkKind."""
@@ -554,8 +558,8 @@ class TestCasoCanonicoNota20:
         assert by_kind[NetworkKind.BIBLIOGRAPHIC_COUPLING]["would_be_empty"] is True
         assert by_kind[NetworkKind.COCITATION]["would_be_empty"] is True
 
-        # Fix para citación/colaboración = seed --resolve
-        assert by_kind[NetworkKind.BIBLIOGRAPHIC_COUPLING]["fix_command"] == FIX_RESOLVE
+        # Fix para citación/colaboración = hydrate del campo faltante
+        assert by_kind[NetworkKind.BIBLIOGRAPHIC_COUPLING]["fix_command"] == FIX_REFS
         assert by_kind[NetworkKind.COCITATION]["fix_command"] == FIX_ENRICH
 
         # Keyword fix = build --thesaurus (hay keywords_raw pero no keywords_id)
@@ -626,7 +630,7 @@ class TestChainReadiness:
         assert readiness["reason"] is not None
         # El reason debe mencionar source_id y la acción correctiva
         assert "source_id" in str(readiness["reason"])
-        assert "seed --resolve" in str(readiness["reason"])
+        assert "b2g hydrate" in str(readiness["reason"])
 
     def test_chain_con_source_id_listo(self, tmp_path: Path) -> None:
         """SEEDED con al menos 1 seed con source_id → chain ready."""

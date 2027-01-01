@@ -262,6 +262,8 @@ ARROW_NETWORK_COLUMNS: frozenset[str] = frozenset(
 # (ADR 0048); la pasada cited_by de ``b2g build`` solo corre con semillas
 # ACEPTADAS.  status / read top / build / chain --preview reusan estas constantes.
 COCITATION_FIX_COMMAND = "b2g chain --direction forward"
+#: Arreglo de cualquier red cuando el carril está vacío (ADR 0076).
+EMPTY_CORPUS_FIX_COMMAND = "b2g seed --equation '<ecuación>' --preview"
 COCITATION_HINT = (
     f"Poblá la cocitación con `{COCITATION_FIX_COMMAND}` (puebla cited_by_id sin "
     "requerir semillas aceptadas, ADR 0048); la pasada cited_by de `b2g build` "

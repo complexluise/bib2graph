@@ -673,6 +673,11 @@ class OpenAlexSource:
             params["mailto"] = self._email
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
+        else:
+            # ADR 0076: avisar una vez por corrida que se va sin key.
+            from bib2graph.service.notices import ANONYMOUS_OPENALEX, note
+
+            note(ANONYMOUS_OPENALEX)
         if self._transport is not None:
             return httpx.Client(
                 transport=self._transport,
@@ -1393,9 +1398,39 @@ class OpenAlexSource:
         )
         return list(data.get("results") or [])
 
-    def authors_by_orcid(self, orcids: list[str]) -> dict[str, str]:
-        """``{orcid: A…}`` para los ORCID que OpenAlex conoce (lotes de 100)."""
-        out: dict[str, str] = {}
+    def institutions_found(self, kind: str, values: list[str]) -> set[str]:
+        """Cuáles de estos ROR (``kind="ror"``, URL completa) o ids ``I…``
+        (``kind="id"``) existen en OpenAlex. Una request por lote de 100."""
+        found: set[str] = set()
+        key = "ror" if kind == "ror" else "openalex_id"
+        for start in range(0, len(values), 100):
+            lote = values[start : start + 100]
+            data = self._get_json(
+                "/institutions",
+                {
+                    "filter": f"{key}:" + "|".join(lote),
+                    "per_page": 100,
+                    "select": "id,ror",
+                },
+            )
+            for inst in data.get("results") or []:
+                if kind == "ror":
+                    ror = str(inst.get("ror") or "").lower()
+                    if ror:
+                        found.add(ror)
+                else:
+                    short = _oa_id_short(inst.get("id"))
+                    if short:
+                        found.add(short.upper())
+        return found
+
+    def authors_by_orcid(self, orcids: list[str]) -> dict[str, list[str]]:
+        """``{orcid: [A…, …]}`` para los ORCID que OpenAlex conoce (lotes de 100).
+
+        OpenAlex a veces parte a una persona en varios perfiles con el mismo
+        ORCID: se devuelven **todos**, del de más obras al de menos (ADR 0076).
+        """
+        found: dict[str, list[tuple[int, str]]] = {}
         unique = list(dict.fromkeys(orcids))
         for start in range(0, len(unique), 100):
             lote = unique[start : start + 100]
@@ -1403,16 +1438,22 @@ class OpenAlexSource:
                 "/authors",
                 {
                     "filter": "orcid:" + "|".join(lote),
-                    "per_page": 100,
-                    "select": "id,orcid",
+                    "per_page": 200,
+                    "select": "id,orcid,works_count",
                 },
             )
             for author in data.get("results") or []:
                 orcid = _oa_id_short(author.get("orcid"))
                 short = _oa_id_short(author.get("id"))
                 if orcid and short:
-                    out[orcid.upper()] = short
-        return out
+                    works = int(author.get("works_count") or 0)
+                    found.setdefault(orcid.upper(), []).append((works, short))
+        return {
+            orcid: list(
+                dict.fromkeys(a for _, a in sorted(hits, key=lambda h: (-h[0], h[1])))
+            )
+            for orcid, hits in found.items()
+        }
 
     def _fetch_batch_select(
         self, filter_str: str, *, select: str
@@ -1598,6 +1639,8 @@ class OpenAlexSource:
                     result[tid] = sorted(merged)
 
             if budget_hit:
+                if call_budget is not None:
+                    call_budget.mark_stopped()
                 break
 
         return result, works_map
