@@ -128,9 +128,9 @@ def _build_rate_limit_message(
         msg += (
             "El rol sembrador de S2 prácticamente exige una API key (ADR 0042, "
             "D2). Remedio: obtené una API key gratuita de Semantic Scholar "
-            "(https://www.semanticscholar.org/product/api#api-key) y pasala via "
-            "SemanticScholarSource(api_key='tu-key') o la variable de entorno "
-            "S2_API_KEY. El forrajeo (fetch_works_by_ids/fetch_citing_batch) sí "
+            "(https://www.semanticscholar.org/product/api#api-key) y exportala "
+            "en la variable de entorno S2_API_KEY (desde Python también sirve "
+            "SemanticScholarSource(api_key='tu-key')). El forrajeo (fetch_works_by_ids/fetch_citing_batch) sí "
             "funciona sin key a bajo volumen. Ver ADR 0042. "
         )
     if retry_after:

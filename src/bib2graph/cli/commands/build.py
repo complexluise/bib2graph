@@ -322,6 +322,45 @@ def _enrich_failure_warning(exc: BaseException) -> str:
     )
 
 
+def _empty_scope_message(
+    provider: Provider, scope: str, lane_total: int
+) -> tuple[str, str]:
+    """Aviso y comando sugerido cuando el build queda sin papers (G3-5).
+
+    Distingue "el carril está vacío: hay que sembrar" de "el scope filtró todo"
+    (antes siempre sugería ``--scope=all``, aunque el scope ya fuera ``all``).
+
+    Args:
+        provider: Carril del build.
+        scope: Scope pedido, en vocabulario CLI si se conoce.
+        lane_total: Papers del carril antes de aplicar el scope.
+
+    Returns:
+        ``(mensaje, fix_command)``.
+    """
+    if lane_total == 0:
+        fix = "b2g seed --equation '<ecuación>'"
+        return (
+            f"El carril '{provider.value}' no tiene papers: no hay nada que "
+            f"construir. Sembrá primero con `{fix}` (o `b2g seed --from-bib "
+            "<archivo.bib>`).",
+            fix,
+        )
+    if scope in ("accepted", "seeds", "seeds_only"):
+        fix = "b2g build --scope active"
+        hint = (
+            "aceptá papers con `b2g curate accept` o construí sobre el corpus "
+            f"activo con `{fix}` (o todo el carril con `--scope all`)."
+        )
+    else:
+        fix = "b2g build --scope all"
+        hint = (
+            "todos los papers del carril están rechazados: revisá la curación "
+            f"(`b2g curate`) o incluí los rechazados con `{fix}`."
+        )
+    return (f"scope='{scope}' dejó 0 papers (de {lane_total} del carril); {hint}", fix)
+
+
 def run_build(
     store_path: str | Path,
     *,
@@ -516,9 +555,11 @@ def run_build(
         if cocitation_hint is not None:
             build_warnings.append(cocitation_hint)
         if len(corpus) == 0:
-            msg = (
-                f"scope='{corpus_scope}' dejó 0 papers; "
-                "corré `b2g curate` para aceptar papers o usá `--scope=all`."
+            _scope_shown = (
+                scope_cli_token if scope_cli_token is not None else corpus_scope
+            )
+            msg, empty_fix = _empty_scope_message(
+                provider, _scope_shown, len(corpus_full)
             )
             _warnings.warn(msg, stacklevel=2)
             build_warnings.append(msg)
@@ -549,6 +590,7 @@ def run_build(
                 "maturity": _maturity_empty,
                 "enrichment": enrich_metrics,
                 "thesaurus": thesaurus_stats,
+                "fix_command": empty_fix,
             }
 
         # Diagnóstico pre-build (ADR 0037 §(e), fuente única con status-time).
