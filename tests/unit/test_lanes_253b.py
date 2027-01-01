@@ -276,8 +276,8 @@ def test_status_cache_sin_sello_es_del_carril_de_la_investigacion(
 # export arrow: metadata provider, red de otro carril, warning R4
 
 
-def _arrow_meta(ws: Workspace) -> dict[bytes, bytes]:
-    table = feather.read_table(str(ws.exports_dir / "corpus.arrow"))
+def _arrow_meta(ws: Workspace, name: str = "corpus.arrow") -> dict[bytes, bytes]:
+    table = feather.read_table(str(ws.exports_dir / name))
     return dict(table.schema.metadata or {})
 
 
@@ -287,7 +287,7 @@ def test_export_arrow_metadata_provider(tmp_path: Path) -> None:
     args = ["export", "--format", "arrow", "--no-network"]
     s2 = _run(ws, *args, "--source", "s2", "--json")
     assert s2.exit_code == 0, s2.output
-    assert _arrow_meta(ws)[b"provider"] == b"s2"
+    assert _arrow_meta(ws, "corpus.s2.arrow")[b"provider"] == b"s2"
     assert any("OpenAlex" in w for w in _json(s2)["warnings"])  # R4
     assert _json(s2)["data"]["rows_exported"] == 2
 
@@ -306,7 +306,7 @@ def test_export_arrow_red_de_otro_carril_falla(tmp_path: Path) -> None:
     err = _json(result)["error"]
     assert err["code"] == "DATA_ERROR"
     assert "openalex" in err["message"] and "s2" in err["message"]
-    assert not (ws.exports_dir / "corpus.arrow").exists()
+    assert not (ws.exports_dir / "corpus.s2.arrow").exists()
 
     # Con su propio carril, o sin red, anda.
     assert _run(ws, "export", "--format", "arrow", "--json").exit_code == 0

@@ -173,6 +173,20 @@ class TabularBackend(Protocol):
         """
         ...
 
+    def discard_referenced_refs(self, ref_ids: list[str]) -> int:
+        """Quita de ``referenced_but_not_fetched`` los IDs ya incorporados (ADR 0064).
+
+        Lo usa ``chain --materialize``: una referencia traída al corpus deja de
+        estar "referenciada pero no traída".  IDs ausentes se ignoran.
+
+        Args:
+            ref_ids: IDs a quitar del carril.
+
+        Returns:
+            Número de IDs efectivamente quitados.
+        """
+        ...
+
     def referenced_refs_count(self) -> int:
         """Número de IDs en ``referenced_but_not_fetched``.
 

@@ -69,11 +69,13 @@ from bib2graph.cli._click_error_handler import (
     emit_click_usage_error_envelope,
     extract_command_from_usage_error,
 )
+from bib2graph.cli._errors import emit_internal_error
 from bib2graph.cli._options import json_mode as _resolve_json_mode
 from bib2graph.cli.commands.build import build_cmd
 from bib2graph.cli.commands.chain import chain_cmd
 from bib2graph.cli.commands.curate import curate_grp
 from bib2graph.cli.commands.export import export_cmd
+from bib2graph.cli.commands.hydrate import hydrate_cmd
 from bib2graph.cli.commands.init import init_cmd
 from bib2graph.cli.commands.read import read_grp
 from bib2graph.cli.commands.schema import schema_cmd
@@ -126,7 +128,7 @@ def b2g(ctx: click.Context, workspace: str | None) -> None:
     Si no hay ninguno, los comandos que necesitan la biblioteca emiten un
     error accionable (exit 1) que sugiere 'b2g init' o '--workspace'.
 
-    Verbos del ciclo (ADR 0037): init, seed, chain, build, export, status,
+    Verbos del ciclo (ADR 0037): init, seed, chain, hydrate, build, export, status,
     validate, read [list|stats|show|top], curate [dump|apply|accept|reject|filter],
     snapshot [create|restore]. Meta: skill [add] (Epic #188), schema (ADR 0045 #260).
 
@@ -140,10 +142,11 @@ def b2g(ctx: click.Context, workspace: str | None) -> None:
     ctx.obj["workspace"] = workspace
 
 
-# Superficie final (#207, ADR 0038): 10 verbos del ciclo + skill + schema = 12.
+# Superficie (#207, ADR 0038; hydrate por ADR 0068): 11 verbos del ciclo + skill + schema.
 b2g.add_command(init_cmd)
 b2g.add_command(seed_cmd)
 b2g.add_command(chain_cmd)
+b2g.add_command(hydrate_cmd)
 b2g.add_command(build_cmd)
 b2g.add_command(export_cmd)
 b2g.add_command(snapshot_grp)
@@ -177,6 +180,55 @@ def _argv_requests_json(argv: list[str]) -> bool:
         if token == "--json":
             return True
     return False
+
+
+#: Grupos noun-verb: el nombre del comando suma el subcomando (``read show``).
+_GROUPS = frozenset({"read", "curate", "snapshot", "skill"})
+
+
+def _command_from_argv(argv: list[str]) -> str:
+    """Nombre best-effort del comando invocado, para el envelope de un error.
+
+    Salta la opción global ``--workspace <dir>`` y las opciones; si el primer
+    token es un grupo, suma el subcomando (``curate apply``).
+
+    Args:
+        argv: Argumentos sin el nombre del programa.
+
+    Returns:
+        ``"seed"``, ``"read show"``… o ``""`` si no se puede determinar.
+    """
+    words: list[str] = []
+    skip_next = False
+    for token in argv:
+        if skip_next:
+            skip_next = False
+            continue
+        if token == "--workspace":
+            skip_next = True
+            continue
+        if token.startswith("-"):
+            continue
+        words.append(token)
+        if words[0] not in _GROUPS or len(words) == 2:
+            break
+    return " ".join(words)
+
+
+def _silence_stdout() -> None:
+    """Redirige el stdout a ``os.devnull`` tras un ``BrokenPipeError``.
+
+    Receta de la documentación de Python (``signal`` §Note on SIGPIPE): sin
+    esto, el flush final del intérprete vuelve a fallar sobre el pipe cerrado.
+    """
+    import os
+
+    with contextlib.suppress(Exception):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        return
+    with contextlib.suppress(Exception):
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
 
 
 def main() -> int:
@@ -221,3 +273,12 @@ def main() -> int:
         )
     except SystemExit as exc:
         return int(exc.code) if exc.code is not None else 0
+    except BrokenPipeError:
+        # #433: el lector cerró el stdout (``b2g … --json | head``). No se
+        # vuelve a escribir en el pipe (eso daba un segundo traceback).
+        _silence_stdout()
+        return 1
+    except Exception as exc:
+        # G3-9: un bug no puede dejar a un agente sin envelope en stdout.
+        emit_internal_error(_command_from_argv(sys.argv[1:]), exc, json_active)
+        return 1

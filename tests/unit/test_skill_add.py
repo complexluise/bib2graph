@@ -808,13 +808,13 @@ def test_skill_anti_drift_flags_en_cli() -> None:
 @pytest.mark.unit
 def test_skill_anti_drift_flags_detecta_flag_inventado() -> None:
     """El parser de flags detecta un flag inexistente (control negativo)."""
-    citados = _flags_citados("Corré `b2g seed --from-list ids.txt --preview`.")
+    citados = _flags_citados("Corré `b2g seed --from-zotero ids.txt --preview`.")
     assert [(c, f) for c, _, f, _ in citados] == [
-        ("seed", "--from-list"),
+        ("seed", "--from-zotero"),
         ("seed", "--preview"),
     ]
     seed_opts = {o for p in b2g.commands["seed"].params for o in p.opts}  # type: ignore[attr-defined]
-    assert "--from-list" not in seed_opts
+    assert "--from-zotero" not in seed_opts
 
 
 @pytest.mark.unit

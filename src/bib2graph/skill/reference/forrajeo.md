@@ -5,45 +5,35 @@
 | | `chain --direction backward` | `chain --direction forward` |
 |---|---|---|
 | Qué mira | las **referencias** de los papers-origen (lo que citan) | los **citantes** de los papers-origen (quién los cita) |
-| Qué agrega al corpus | **nada**: rankea las referencias por scent (cuántos papers del corpus las citan) y las registra como "referenciados sin materializar" (`b2g status`) | **sí**: materializa hasta `--max-citing` citantes por origen como candidatos |
+| Qué agrega al corpus | **nada** por defecto: rankea las referencias por scent (cuántos papers del corpus las citan) y las registra como "referenciados sin materializar" (`b2g status`); con `--materialize` las incorpora como candidatas | **sí**: materializa hasta `--max-citing` citantes por origen como candidatos |
 | Costo | bajo (las referencias ya vienen con la siembra; solo la pasada refs→DOI, 1 llamada por cada 100 referencias) | alto (al menos una llamada por paper-origen) |
 | Para qué sirve | ver qué clásicos comparte el corpus; resolver referencias a DOI | ampliar hacia lo reciente; poblar `cited_by_id` para la co-citación |
 | Riesgo | esperar que crezca el corpus y ver `new_candidates: 0` | **deriva** hacia otros campos (abajo) |
 
-El `chain` por defecto es `both`. Que el backward no crezca el corpus **es por
-diseño**, no un error: explicáselo al usuario antes de que lo vea.
+El `chain` por defecto es `both`. Que el backward sin `--materialize` no crezca
+el corpus **es por diseño**, no un error: explicáselo al usuario antes de que lo vea.
 
-### Ver y traer las referencias más citadas (sin abrir la base)
+La salida del backward dice cuántas referencias quedaron registradas
+(`registered_refs_total`) y trae en `next_commands` cómo verlas e incorporarlas.
 
-- `b2g chain --direction backward --json` → `data.ranking_preview` trae las 10
-  referencias con más scent (ids `W…`), y `data.candidates_found` el total.
-- Para el ranking completo sobre todo el corpus, exportá y contá sobre el
-  archivo exportado (no sobre `library.duckdb`):
+### Ver y traer las referencias más citadas
 
-```
-b2g export --format arrow --no-network
-```
-
-```python
-# scripts/refs_top.py — referencias más citadas por el corpus activo
-import collections, sys
-import pyarrow.feather as feather
-sys.stdout.reconfigure(encoding="utf-8")
-t = feather.read_table("exports/corpus.arrow").to_pylist()
-c = collections.Counter(r for row in t if row["curation_status"] != "rejected"
-                        for r in (row["references_id"] or []))
-for ref, n in c.most_common(int(sys.argv[1]) if len(sys.argv) > 1 else 30):
-    print(n, ref)
-```
-
-(Corrélo con `uv run --with pyarrow python scripts/refs_top.py 30` para no
-depender del Python del sistema.)
-
-- Para **traerlas al corpus** con título, abstract y referencias propias, sembralas
-  por id en lotes de ≤ 50:
-  `b2g seed --native --equation 'openalex:W…|W…|W…'`. Entran como **semillas**
-  (no como candidatos del backward): anotá en la bitácora el umbral usado
-  (p. ej. "citadas por ≥ 4 aceptados") para no perder la procedencia.
+- **Verlas:** `b2g read refs --top 30` lista las referencias que el corpus cita
+  y todavía no incorporó, ordenadas por cuántos papers del scope las citan, con
+  título, año y DOI (un request por cada 100 listadas; `--budget N` lo topa,
+  `--no-network` muestra solo ids y DOIs conocidos). `--scope accepted` cuenta
+  solo semillas + aceptados; `--min-count N` corta las poco citadas. Los ids del
+  motor con el mismo DOI y las versiones de la misma obra (preprint y publicada)
+  salen como una sola entrada (`aliases`).
+- **Traerlas:** `b2g chain --direction backward --materialize --min-scent N`
+  (o `--max-candidates N` para las N más citadas) las incorpora como
+  **candidatas** con procedencia `chaining:backward` (no como semillas).
+  Probá antes con `--preview` (`materialize_estimate`, `materialize_calls`) y
+  usá el mismo `--scope` que en `read refs`; `read refs` da el comando exacto en
+  `fix_command`. Anotá en la bitácora el umbral usado.
+- **Como semillas** (cuando el usuario decide que son parte del núcleo, no
+  candidatas): escribí los `W…` en un `.txt` y `b2g seed --from-list refs.txt
+  --label base-intelectual`.
 
 ## Qué red necesita qué pasada
 

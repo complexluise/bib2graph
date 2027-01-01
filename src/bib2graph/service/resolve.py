@@ -63,6 +63,10 @@ def _open_writable(path: Path, provider: Provider | str = DEFAULT_PROVIDER) -> A
         ) from exc
 
 
+#: Tope de DOIs no resueltos que se listan en el resultado (el total va aparte).
+UNRESOLVED_DOIS_CAP = 50
+
+
 def _resolve_dois_on_store(
     store: Any,
     *,
@@ -91,6 +95,9 @@ def _resolve_dois_on_store(
           - ``total_with_doi``: cantidad de papers con doi en el corpus.
           - ``already_resolved``: papers con doi que ya tenían source_id.
           - ``total_papers``: total de papers en el corpus.
+          - ``unresolved``: DOIs pendientes que OpenAlex no reconoció.
+          - ``unresolved_dois``: esos DOIs (canónicos), hasta
+            ``UNRESOLVED_DOIS_CAP`` (#433).
 
     Raises:
         NetworkError: Si falla la conexión a OpenAlex.
@@ -117,6 +124,8 @@ def _resolve_dois_on_store(
             "total_with_doi": total_with_doi,
             "already_resolved": already_resolved,
             "total_papers": total_papers,
+            "unresolved": 0,
+            "unresolved_dois": [],
         }
 
     dois_to_resolve: list[str] = []
@@ -131,6 +140,8 @@ def _resolve_dois_on_store(
             "total_with_doi": total_with_doi,
             "already_resolved": already_resolved,
             "total_papers": total_papers,
+            "unresolved": 0,
+            "unresolved_dois": [],
         }
 
     source = OpenAlexSource(email=email, transport=transport)
@@ -156,12 +167,19 @@ def _resolve_dois_on_store(
             "Reintentá más tarde."
         ) from exc
 
+    # #433: qué DOIs no reconoció OpenAlex (en orden, sin repetir).
+    unresolved_dois = list(
+        dict.fromkeys(d for d in dois_to_resolve if d not in doi_to_source_id)
+    )
+
     if not doi_to_source_id:
         return {
             "resolved": 0,
             "total_with_doi": total_with_doi,
             "already_resolved": already_resolved,
             "total_papers": total_papers,
+            "unresolved": len(unresolved_dois),
+            "unresolved_dois": unresolved_dois[:UNRESOLVED_DOIS_CAP],
         }
 
     resolved_count = 0
@@ -209,6 +227,8 @@ def _resolve_dois_on_store(
         "total_with_doi": total_with_doi,
         "already_resolved": already_resolved,
         "total_papers": total_papers,
+        "unresolved": len(unresolved_dois),
+        "unresolved_dois": unresolved_dois[:UNRESOLVED_DOIS_CAP],
     }
 
 

@@ -746,6 +746,20 @@ class InMemoryBackend:
         self._referenced_refs.extend(new_ids)
         return len(new_ids)
 
+    def discard_referenced_refs(self, ref_ids: list[str]) -> int:
+        """Quita IDs ya incorporados de la tabla auxiliar en memoria (ADR 0064).
+
+        Args:
+            ref_ids: IDs a quitar.
+
+        Returns:
+            Número de IDs efectivamente quitados.
+        """
+        drop = set(ref_ids)
+        before = len(self._referenced_refs)
+        self._referenced_refs = [r for r in self._referenced_refs if r not in drop]
+        return before - len(self._referenced_refs)
+
     def referenced_refs_count(self) -> int:
         """Número de IDs en la tabla auxiliar.
 

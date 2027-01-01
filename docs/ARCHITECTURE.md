@@ -358,10 +358,11 @@ Click que escapan al cuerpo del subcomando, en modo JSON). El contrato (envelope
 `B2GError`, mapeo error→código) vive en la **capa de servicios neutral** `src/bib2graph/service/`
 (agnóstica de transporte); el CLI es un adaptador delgado sobre ella.
 
-**Superficie 0.10.0 — 10 verbos del ciclo + 3 grupos noun-verb + `skill`** (ADR
+**Superficie — 11 verbos del ciclo + 3 grupos noun-verb + `skill`** (ADR
 [0037](decisiones/0037-superficie-cli-10-verbos-ciclo.md)/[0038](decisiones/0038-destino-verbos-huerfanos-0037.md)/[0039](decisiones/0039-skill-comando-meta-distribucion.md)).
 La superficie mapea 1:1 el ciclo (*más es menos*); el conteo es verificable contra `b2g --help`. Los
-**10 verbos** son `init`, `seed`, `chain`, `curate`, `build`, `read`, `export`, `snapshot`, `status`,
+**11 verbos** son `init`, `seed`, `chain`, `hydrate` (ADR
+[0068](decisiones/0068-sembrar-desde-listas-autores-institucion-e-hidratar.md)), `curate`, `build`, `read`, `export`, `snapshot`, `status`,
 `validate` (`curate`/`read`/`snapshot` son **grupos noun-verb**; un grupo sin subcomando imprime ayuda
 y sale exit 0, y el `command` del envelope usa la ruta completa). Fuera del set, **`skill add`** (ADR
 0039) instala la skill de Claude Code (vendoreada en el wheel, version-lock skill==cli).

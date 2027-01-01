@@ -551,6 +551,32 @@ Hallazgos G2-18, G3-10 y G4-14 del inventario de investigaciones (#437). Diseño
 | 0066.3 | **Duplicado probable = clave de título exacta (sin acentos, solo letras y dígitos) de ≥20 caracteres** | Encuentra las versiones con el mismo título a costo lineal en SQL; el largo mínimo evita "Introduction"/"Editorial" | Alta: cambiar la clave es cambiar una consulta | Pendiente |
 | 0066.4 | **Sin avisos por umbral**: el panel da números, no juicios | El nivel aceptable depende del campo y del análisis | Alta | Pendiente |
 
+## 2026-12-31 — `curate dedup`: versiones del mismo trabajo (ADR 0070)
+
+Hallazgos G4-6 / G2-8 (#441). Diseño concreto propuesto por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0070.1 | **Umbral 0.90 con `token_sort_ratio`** y bloqueo por apellido del primer autor | Es el umbral que usó `salario_minimo/consolidar.py` (`difflib` > 0.9); el bloqueo evita fundir títulos genéricos de autores distintos y baja el costo | Alta: `--threshold` | Pendiente |
+| 0070.2 | **Grupo con dos DOIs publicados distintos → descartado** | Artículo vs capítulo o partes de una serie: no se adivina cuál es el trabajo (mismo criterio que 0055.3 con dos `doi:`) | Alta | Pendiente |
+| 0070.3 | **La nota `duplicado_de` va en el `source` del evento de rechazo** | Campo existente de provenance: sin cambio de schema ni migración | Alta | Pendiente |
+| 0070.4 | **Servicio en `service/dedup.py`**, no en `service/curate.py` | Aislar el cambio del trabajo paralelo de tags (#440) sobre `curate` | Alta | Pendiente |
+
+## 2026-12-31 — Comunidad y metadatos por nodo en exports y lecturas (ADR 0065)
+
+Hallazgos G2-5, G4-10, G3-11, G3-16, G3-17 y G4-14 del inventario de investigaciones (#436). Diseño concreto propuesto por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0065.1 | **Completar los metadatos al exportar**, no en `decorate` | No agranda `networks/` con abstracts; el build queda igual | Alta | Pendiente |
+| 0065.2 | **`abstract` opt-in** (solo con `--fields`) | Es el campo más pesado y estorba en Gephi/Excel si va siempre | Alta | Pendiente |
+| 0065.3 | **`--fields` con catálogo cerrado** y error de uso ante campos desconocidos | Un typo no debe dar una columna vacía en silencio | Alta | Pendiente |
+| 0065.4 | **`--by-community` usa la partición del build si está al día** (mismo carril, no stale, mismo scope); si no, recomputa | La comunidad de `read top` tiene que coincidir con la del export (G2-14) | Media | Pendiente |
+| 0065.5 | **Comunidades de un nodo fuera de `by_community`** (solo se cuentan) | Son aislados: un "top" de uno no informa y llena la salida | Alta | Pendiente |
+| 0065.6 | **Autor/institución por id**, nombre como `label`; un paper cuenta una vez por valor | El nombre parte variantes y junta homónimos | Media | Pendiente |
+| 0065.7 | **Dimensiones nuevas ordenadas por conteo desc**, `null` al final | Son de alta cardinalidad: lo útil es el ranking | Alta | Pendiente |
+| 0065.8 | **`--group-by type` diferido** | No hay columna de tipo en el schema; agregarla es migración de store | Alta | Pendiente |
+
 ## 2026-12-31 — Curación rica: etiquetas, tópicos, apply en lote y snapshot sin pisar (ADR 0069)
 
 Hallazgos G4-5, G1-7, G2-17, G4-11, G4-9 y G4-3 del inventario de uso real (#440). Forma concreta propuesta por la IA, pendiente de validación del PO.

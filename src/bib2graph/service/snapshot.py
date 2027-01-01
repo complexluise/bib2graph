@@ -172,9 +172,15 @@ def _load_lanes(
         # ADR 0059 D2: el lazo es del workspace (no del carril); se sella para
         # que restore en un workspace nuevo lo recupere.
         state = stores[0].backend.loop_state()
+        backward_seen = any(s.backend.referenced_refs_count() > 0 for s in stores)
         sealed = {
             "loop_state": str(state) if state is not None else None,
             "loop_round": stores[0].backend.loop_round() if state is not None else None,
+            # G2-12/G3-7: el chaining no se persiste como tal en el store; se
+            # deriva de la procedencia para que el manifest no diga ``null``.
+            "chaining": _derive_chaining(
+                [c.to_arrow() for c in corpora], backward_seen=backward_seen
+            ),
         }
         corpora = [
             c.with_manifest(c.manifest.model_copy(update=sealed)) for c in corpora
@@ -265,6 +271,56 @@ def _tags_snapshot_table(store_path: Path, legacy: Provider) -> pa.Table:
         return table
     finally:
         store.close()
+
+
+def _derive_chaining(tables: list[Any], *, backward_seen: bool) -> Any:
+    """Deriva ``Manifest.chaining`` de la procedencia del corpus (G2-12/G3-7).
+
+    ``chain`` no persiste sus parámetros en el store vivo (el ``Manifest`` del
+    lote de candidatos se descarta al fusionar), así que el snapshot sellaba
+    ``chaining: null`` aunque la investigación hubiera encadenado.  Se
+    reconstruye lo que sí queda: la dirección (eventos ``chaining_forward`` /
+    ``chaining_backward`` de la procedencia, más las referencias backward
+    observadas sin materializar) y la profundidad máxima (``chaining_hop``).
+    ``max_candidates`` no es recuperable y queda ``None``.
+
+    Args:
+        tables: Tablas Arrow de los carriles fotografiados.
+        backward_seen: ``True`` si algún carril registró referencias backward
+            observadas (tabla ``referenced_but_not_fetched``).
+
+    Returns:
+        ``ChainingParams`` o ``None`` si nunca se encadenó.
+    """
+    from bib2graph.constants import Col
+    from bib2graph.corpus import ChainingParams
+    from bib2graph.schemas import parse_provenance_migrated
+
+    forward = False
+    backward = backward_seen
+    depth = 0
+    for table in tables:
+        for raw in table.column(Col.PROVENANCE).to_pylist():
+            if not raw:
+                continue
+            try:
+                events = parse_provenance_migrated(raw)
+            except ValueError:
+                continue
+            for event in events:
+                kind = event.get("source_kind")
+                if kind == "chaining_forward":
+                    forward = True
+                elif kind == "chaining_backward":
+                    backward = True
+                else:
+                    continue
+                hop = event.get("chaining_hop")
+                depth = max(depth, int(str(hop)) if hop is not None else 1)
+    if not forward and not backward:
+        return None
+    direction = "both" if forward and backward else "forward" if forward else "backward"
+    return ChainingParams(depth=max(depth, 1), direction=direction)
 
 
 def run_snapshot(

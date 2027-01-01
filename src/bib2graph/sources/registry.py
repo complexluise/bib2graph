@@ -24,12 +24,19 @@ class Capability(StrEnum):
     """Capacidades que un proveedor puede (o no) declarar."""
 
     SEED = "seed"
-    SEED_FILTERS = "seed_filters"  # --native/--exclude/--min-year/--max-year
+    # --native/--exclude/--min-year/--max-year/--type/--language (ADR 0067 D2)
+    SEED_FILTERS = "seed_filters"
+    # seed --preview mide el universo, el histograma por año y el top (ADR 0067 D1)
+    PREVIEW_COUNT = "preview_count"
     BACKWARD = "backward"
     FORWARD = "forward"
     ENRICH_CITED_BY = "enrich_cited_by"
     ENRICH_REFS_DOI = "enrich_refs_doi"
     RESOLVE_DOI = "resolve_doi"
+    # seed --from-list / --authors: resolver DOIs, arXiv, citas y autores (ADR 0068)
+    SEED_LIST = "seed_list"
+    # b2g hydrate: completar campos faltantes con el registro completo (ADR 0068)
+    HYDRATE = "hydrate"
 
 
 @dataclass(frozen=True)

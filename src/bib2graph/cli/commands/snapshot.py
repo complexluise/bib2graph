@@ -139,7 +139,8 @@ def create_cmd(
 
     data = run_snapshot(
         ws.library_path,
-        out_dir=Path(out_dir) if out_dir is not None else None,
+        # #433: ruta absoluta en el envelope, como el resto de los comandos.
+        out_dir=Path(out_dir).resolve() if out_dir is not None else None,
         snapshots_dir=ws.snapshots_dir,
         label=label,
         # R2/ADR 0017: el reloj se inyecta en la frontera CLI.

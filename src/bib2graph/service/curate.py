@@ -39,11 +39,13 @@ son shims delgados que inyectan el reloj e invocan estas funciones.
 from __future__ import annotations
 
 import csv
+import io
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from bib2graph._text import read_text_lenient
 from bib2graph.constants import DEFAULT_PROVIDER, Col, CurationStatus, Provider
 from bib2graph.service._identity import resolve_idents
 from bib2graph.service.errors import DataError, StoreError
@@ -424,7 +426,9 @@ def run_curate_from_csv(
         )
 
     rows: list[dict[str, str]] = []
-    with open(csv_path, newline="", encoding="utf-8-sig") as f:
+    # G3-18: un CSV guardado por Excel en Windows llega en cp1252.
+    csv_text, encoding_warning = read_text_lenient(csv_path)
+    with io.StringIO(csv_text, newline="") as f:
         reader = csv.DictReader(f)
         fieldnames = set(reader.fieldnames or [])
 
@@ -459,6 +463,7 @@ def run_curate_from_csv(
             except ValueError as exc:
                 raise DataError(f"Línea {i}: columna 'tags' inválida: {exc}") from exc
 
+    csv_warnings = [encoding_warning] if encoding_warning else []
     if not rows:
         return {
             "accepted_count": 0,
@@ -467,6 +472,7 @@ def run_curate_from_csv(
             "not_found_count": 0,
             "total_rows": 0,
             "tags_updated_count": 0,
+            "warnings": csv_warnings,
         }
 
     def _report(msg: str) -> None:
@@ -488,12 +494,17 @@ def run_curate_from_csv(
     try:
         corpus = store.load()
 
-        existing_ids: set[str] = {
-            str(r.get(Col.ID, "")) for r in corpus.to_arrow().to_pylist()
-        }
-        to_accept_found = [id_ for id_ in to_accept if id_ in existing_ids]
-        to_reject_found = [id_ for id_ in to_reject if id_ in existing_ids]
-        not_found = [id_ for id_ in (to_accept + to_reject) if id_ not in existing_ids]
+        # G1-3: la columna ``id`` acepta id interno, DOI en cualquier forma
+        # (``https://doi.org/…``, ``DOI: …``, mayúsculas) o source_id, igual
+        # que ``curate accept/reject`` y ``read show``.
+        table_rows = corpus.to_arrow().to_pylist()
+        to_accept_found, missing_accept = resolve_idents(
+            table_rows, [i.strip() for i in to_accept]
+        )
+        to_reject_found, missing_reject = resolve_idents(
+            table_rows, [i.strip() for i in to_reject]
+        )
+        not_found = missing_accept + missing_reject
 
         if to_accept_found:
             _report(f"Aplicando {len(to_accept_found)} aceptados en lote…")
@@ -508,8 +519,16 @@ def run_curate_from_csv(
 
         if has_tags:
             _report("Actualizando etiquetas…")
+            from bib2graph.service._identity import resolve_ident_to_id
+
+            # Mismas formas de id que las decisiones (G1-3); huérfanos se ignoran.
+            resolved_tags: dict[str, list[str]] = {}
+            for raw_id, wanted in wanted_tags.items():
+                internal = resolve_ident_to_id(table_rows, raw_id.strip())
+                if internal is not None:
+                    resolved_tags[internal] = wanted
             tags_updated = store.backend.set_tags(
-                {k: v for k, v in wanted_tags.items() if k in existing_ids},
+                resolved_tags,
                 by=by,
                 tagged_at=decided_at.isoformat() if decided_at is not None else None,
             )
@@ -525,6 +544,7 @@ def run_curate_from_csv(
         "not_found_count": len(not_found),
         "total_rows": len(rows),
         "tags_updated_count": tags_updated,
+        "warnings": csv_warnings,
     }
 
 

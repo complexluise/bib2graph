@@ -101,9 +101,9 @@ __all__ = [
 @click.group("curate", invoke_without_command=True)
 @click.pass_context
 def curate_grp(ctx: click.Context) -> None:
-    """Curación del corpus: dump, apply, accept, reject, tag, filter.
+    """Curación del corpus: dump, apply, accept, reject, tag, filter, dedup.
 
-    Subcomandos: dump, apply, accept, reject, tag, filter.
+    Subcomandos: dump, apply, accept, reject, tag, filter, dedup.
 
     Ejemplos:
         b2g curate dump
@@ -261,6 +261,8 @@ def apply_cmd(
     # ADR 0045 (#259): eco de workspace + warning accionable en walk-up.
     data["workspace"] = workspace_echo(ws)
     data["provider"] = provider_echo(provider, origin)
+    # G3-18: aviso de lectura en cp1252 (CSV guardado por Excel en Windows).
+    apply_warnings: list[str] = list(data.pop("warnings", None) or [])
 
     if json_out:
         envelope = build_envelope(
@@ -268,10 +270,12 @@ def apply_cmd(
             ok=True,
             data=data,
             exit_code=0,
-            warnings=workspace_walkup_warning(ws) or None,
+            warnings=(apply_warnings + workspace_walkup_warning(ws)) or None,
         )
         emit(envelope)
     else:
+        for w in apply_warnings:
+            emit_human(f"Advertencia: {w}")
         emit_human(
             f"Importados: {data['accepted_count']} aceptados, "
             f"{data['rejected_count']} rechazados, "
@@ -285,7 +289,7 @@ def apply_cmd(
             emit_human(
                 f"Advertencia: {data['not_found_count']} IDs del CSV no se "
                 "encontraron en el corpus (posibles typos). "
-                "Verificá con ``b2g read list`` o ``b2g status``."
+                "Verificá con 'b2g read list' o 'b2g status'."
             )
 
 
@@ -770,6 +774,107 @@ def curate_filter_cmd(
                 f"(-{step['excluded']})"
             )
         emit_human(f"Total en corpus: {data['total_papers']}")
+
+
+# curate dedup (#441, ADR 0070)
+@curate_grp.command("dedup")
+@click.option(
+    "--apply/--preview",
+    "apply_",
+    default=False,
+    show_default=True,
+    help=(
+        "--preview (default) solo lista los grupos; --apply rechaza las versiones "
+        "no canónicas con la nota duplicado_de:<id>."
+    ),
+)
+@click.option(
+    "--threshold",
+    type=float,
+    default=0.90,
+    show_default=True,
+    help="Similitud mínima de títulos (0-1, rapidfuzz token_sort_ratio).",
+)
+@click.option(
+    "--year-window",
+    type=int,
+    default=1,
+    show_default=True,
+    help="Diferencia máxima de años entre versiones del mismo trabajo.",
+)
+@click.option(
+    "--by",
+    default="cli",
+    show_default=True,
+    help="Identificador de quien decide (solo con --apply).",
+)
+@source_option
+@json_option
+@click.pass_context
+@handle_errors("curate dedup")
+def curate_dedup_cmd(
+    ctx: click.Context,
+    apply_: bool,
+    threshold: float,
+    year_window: int,
+    by: str,
+    source: str | None,
+    json_output: bool,
+) -> None:
+    """Detecta versiones del mismo trabajo (preprint vs publicado, arXiv v1/v2).
+
+    Agrupa los papers no rechazados por título difuso + apellido del primer
+    autor + año ±--year-window.  En cada grupo conserva la versión publicada
+    con DOI y abstract.  Por defecto es un preview (no escribe); con
+    ``--apply`` rechaza el resto con la nota ``duplicado_de:<id>``.
+
+    Curación TRANSVERSAL: no transiciona el CycleState.
+    """
+    from bib2graph.service.dedup import dedup_versions
+
+    ws = resolve_workspace(ctx.obj)
+    provider, origin = resolve_provider(source, ws)
+    now = datetime.now(UTC)
+    data = dedup_versions(
+        ws.library_path,
+        provider=provider,
+        legacy_provider=ws.provider,
+        threshold=threshold,
+        year_window=year_window,
+        apply=apply_,
+        by=by,
+        decided_at=now,
+    )
+
+    data["workspace"] = workspace_echo(ws)
+    data["provider"] = provider_echo(provider, origin)
+
+    if json_mode(json_output):
+        envelope = build_envelope(
+            command="curate dedup",
+            ok=True,
+            data=data,
+            exit_code=0,
+            warnings=workspace_walkup_warning(ws) or None,
+        )
+        emit(envelope)
+        return
+
+    for g in data["groups"]:
+        c = g["canonical"]
+        emit_human(f"[conserva] {c['id']} ({c['year']}) {c['title']}")
+        for d in g["duplicates"]:
+            emit_human(f"    duplicado {d['id']} ({d['year']}) {d['title']}")
+    if data["mode"] == "apply":
+        emit_human(
+            f"{data['groups_count']} grupos; rechazados {data['rejected_count']} "
+            "duplicados (nota duplicado_de)."
+        )
+    else:
+        emit_human(
+            f"{data['groups_count']} grupos, {data['duplicates_count']} duplicados. "
+            "Preview: nada cambió. Usá --apply para rechazarlos."
+        )
 
 
 # Alias curate_cmd → curate_grp (compat con registros existentes)

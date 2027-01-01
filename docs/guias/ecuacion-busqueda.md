@@ -22,7 +22,7 @@ Esta guía es una receta para llegar a una ecuación acotada, testeada, sin ruid
 
 !!! note "Esta guía asume OpenAlex (el proveedor por defecto)"
     Si tu investigación usa Semantic Scholar (`b2g init <nombre> --source s2`), la ecuación se manda
-    **tal cual, sin traducción**, con la sintaxis de búsqueda de S2. Ahí no aplican `--exclude`,
+    **tal cual, sin traducción**, con la sintaxis de búsqueda de S2. Ahí no aplican `--exclude`, `--type`/`--language`,
     `--min-year`/`--max-year` ni `--native`: si los pasás, el comando falla con un error que lo
     explica, no los ignora. `b2g seed --preview --source s2 --equation "…"` muestra la query exacta
     sin gastar red. Para sembrar en S2 necesitás `S2_API_KEY` en el entorno. También podés sembrar
@@ -35,7 +35,7 @@ Esta guía es una receta para llegar a una ecuación acotada, testeada, sin ruid
     No pide key. Su búsqueda usa sintaxis **Elasticsearch/Lucene**, no la de WoS que enseña esta
     guía: los campos se nombran (`bibjson.title:"pensamiento complejo"`) y los operadores van en
     mayúscula (`AND`, `OR`, `NOT`). bib2graph manda la ecuación **tal cual,
-    sin traducir**. Por eso no aplican `--exclude`, `--min-year`/`--max-year` ni `--native`
+    sin traducir**. Por eso no aplican `--exclude`, `--type`/`--language`, `--min-year`/`--max-year` ni `--native`
     (fallan con un error que lo explica). Las exclusiones se escriben dentro de la query con `NOT`.
     Si la sintaxis es inválida, DOAJ la rechaza y `b2g seed` termina con exit 2. `--preview` muestra
     la query pero no la valida.
@@ -185,7 +185,34 @@ AND (method OR approach OR framework)
 
 ## Paso 4 — TESTEA (esto es crítico)
 
-**Nunca** lances una ecuación sin testear. Trae 50 papers y revisa los títulos.
+**Nunca** lances una ecuación sin testear. Primero medí el universo sin sembrar, después trae 50
+papers y revisá los títulos.
+
+### Medir antes de sembrar
+
+`--preview` no escribe nada: da el universo (`meta.count`), los conteos desde cada año de corte y
+el top 10 por citas. Con `--batch` comparás varias variantes de una vez.
+
+```bash
+b2g seed --equation '"policy mix" AND innovation' --preview --windows 2016,2022
+b2g seed --equation '"policy mix"' --preview --type article,preprint --language es,pt
+b2g seed --preview --batch ecuaciones.tsv
+```
+
+`ecuaciones.tsv` lleva encabezado con columnas de `equation.yaml` (`query` obligatoria; `label`,
+`types`, `languages`, `min_year`… opcionales; listas con `|`; `-` = vacío):
+
+```text
+label	query	languages
+A1	"policy mix" OR "instrument mix"	-
+ES1	"instrumentos de política"	es|pt
+```
+
+Si el universo supera `--max-results`, la siembra es una muestra y `seed` lo avisa. Para ver qué
+bloque trajo cada paper, sembrá cada ecuación con `--label <bloque>` y leé
+`b2g read stats --group-by label`. Con `--native` escribís el filtro completo de OpenAlex; los
+años, `--type` y `--language` se agregan igual, y `--exclude` no se combina (escribí el `AND NOT`
+dentro de tu `.search`).
 
 ### Con bib2graph CLI
 

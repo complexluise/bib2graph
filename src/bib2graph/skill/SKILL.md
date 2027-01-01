@@ -115,9 +115,10 @@ Preguntá SIEMPRE antes de proponer nada:
 
 1. **¿Qué querés lograr?** tarea/ensayo rápido · mapear un campo · revisión
    sistemática defendible · monitorear un tema en el tiempo.
-2. **¿De qué partís?** solo un tema (→ ecuación) · papers clave o un `.bib`
-   (→ `seed --from-bib --resolve`) · una lista de autores o una institución
-   (→ modo anclado, `reference/ecuaciones.md`).
+2. **¿De qué partís?** solo un tema (→ ecuación) · un `.bib` (→ `seed
+   --from-bib --resolve`) · una lista de papers clave, aunque sea en texto libre
+   (→ `seed --from-list`) · una lista de autores o una institución (→ `seed
+   --authors` / `--institution`, `reference/ecuaciones.md`).
 3. **¿Precisión vs. esfuerzo?** "algo bueno, ya" · "lo más exhaustivo posible".
 4. **¿Qué tipo de fuentes pesan en tu campo?** artículos de revista · libros,
    normas, jurisprudencia, informes, literatura gris. Si predominan las
@@ -181,8 +182,17 @@ síntesis **leída**, no generada por reglas (`reference/lectura.md`).
 **Partiendo de un `.bib`:** `seed --from-bib` necesita el extra `[bibtex]` (el
 error exit 3 trae el comando de instalación) y, **sin `--resolve`**, deja un
 corpus de solo metadata: `chain` trae 0 y `build` da redes vacías. Usá
-`--resolve` (requiere red y el campo `doi`). Si resuelve 0, pedile los DOIs al
-usuario o pasá a `seed --equation`.
+`--resolve` (requiere red y el campo `doi`; trae también abstract y
+referencias). Si resuelve 0, pedile los DOIs al usuario, pasá las citas por
+`seed --from-list` o sembrá con `seed --equation`. Para completar abstracts o
+referencias que falten en un corpus ya sembrado: `b2g hydrate --preview` y
+después `b2g hydrate --missing abstract,references`.
+
+**Partiendo de una lista** (DOIs, arXiv, ids `W…` o citas en texto libre, una
+por línea, o un CSV): `b2g seed --from-list refs.txt --preview` muestra qué se
+resolvió, por qué vía y con qué confianza; lo no resuelto trae su mejor
+candidato. Mostráselo al usuario antes de sembrar y no bajes
+`--min-confidence` sin que confirme el candidato.
 
 Al terminar, mostrá el **mapa "estás acá"** y ofrecé la retroalimentación.
 
