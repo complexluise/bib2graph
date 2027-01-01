@@ -89,7 +89,7 @@ class ArrowExporter:
 
         resolved = Path(out_path)
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        feather.write_feather(table, str(resolved))  # type: ignore[no-untyped-call]
+        feather.write_feather(table, str(resolved))
         return resolved
 
 
