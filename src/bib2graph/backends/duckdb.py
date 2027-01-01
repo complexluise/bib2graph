@@ -559,6 +559,42 @@ def _arrow_table_from_con(con: duckdb.DuckDBPyConnection) -> pa.Table:
     return result.cast(CORPUS_SCHEMA)
 
 
+#: Schema de las filas que maneja la ingesta incremental: canónico + ``_seq``.
+_SEQ_SCHEMA = CORPUS_SCHEMA.append(pa.field("_seq", pa.int64(), nullable=True))
+
+#: Columnas que la ingesta (``normalize_and_dedup`` + normalización de DOI) puede
+#: reescribir; la huella de ``ingest_fingerprint`` las cubre junto al ``id``.
+_INGEST_FINGERPRINT_COLS: tuple[str, ...] = (
+    Col.ID,
+    Col.DOI,
+    Col.TITLE,
+    Col.ABSTRACT,
+    Col.SOURCE,
+    Col.LANGUAGE,
+    Col.PUBLISHER,
+    Col.AUTHORS_RAW,
+    Col.AUTHORS_ID,
+    Col.AUTHORS_AFFILIATIONS,
+    Col.KEYWORDS_RAW,
+    Col.KEYWORDS_ID,
+    Col.INSTITUTIONS_RAW,
+)
+
+
+def _dedup_col(col: str) -> str:
+    """Valida que ``col`` sea una columna del dedup de ingesta (se interpola en SQL)."""
+    if col not in (Col.AUTHORS_ID, Col.KEYWORDS_ID):
+        raise ValueError(f"columna de dedup inválida: {col!r}")
+    return str(col)
+
+
+def _with_seq_schema(table: pa.Table) -> pa.Table:
+    """Castea un resultado ``SELECT *`` del carril a ``CORPUS_SCHEMA`` + ``_seq``."""
+    if len(table) == 0:
+        return _SEQ_SCHEMA.empty_table()
+    return table.select([f.name for f in _SEQ_SCHEMA]).cast(_SEQ_SCHEMA)
+
+
 def _dedup_merge_table(table: pa.Table) -> pa.Table:
     """Deduplica las filas de ``table`` por ``id``, mergeando duplicados con semántica D3.
 
@@ -1551,14 +1587,29 @@ class DuckDBBackend:
 
     @contextlib.contextmanager
     def _transaction(self) -> Iterator[None]:
-        """Transacción DuckDB (BEGIN/COMMIT, ROLLBACK ante cualquier excepción)."""
+        """Transacción DuckDB (BEGIN/COMMIT, ROLLBACK ante cualquier excepción).
+
+        Reentrante (ADR 0071): dentro de otra ``_transaction`` no abre una nueva
+        (DuckDB no anida); la externa hace el COMMIT o el ROLLBACK de todo.
+        """
+        depth = getattr(self, "_tx_depth", 0)
+        if depth:
+            self._tx_depth = depth + 1
+            try:
+                yield
+            finally:
+                self._tx_depth = depth
+            return
         self._con.execute("BEGIN TRANSACTION")
+        self._tx_depth = 1
         try:
             yield
         except BaseException:
+            self._tx_depth = 0
             self._con.execute("ROLLBACK")
             raise
         else:
+            self._tx_depth = 0
             self._con.execute("COMMIT")
 
     def _after_write(self, ids: pa.Array | list[str]) -> None:
@@ -1629,6 +1680,22 @@ class DuckDBBackend:
         """
         if len(table) == 0:
             return
+        # N1: UPDATE + INSERT + sync en UNA transacción: un fallo a mitad no
+        # deja filas actualizadas/sueltas en el archivo.
+        with self._transaction():
+            ids = self._merge_batch(table)
+            self._after_write(ids)
+
+    def _merge_batch(self, table: pa.Table) -> pa.Array:
+        """UPDATE de las filas existentes + INSERT de las nuevas (merge D3), sin sync.
+
+        Núcleo de ``_upsert_table`` (ADR 0071): no abre transacción ni llama a
+        ``_after_write``; el llamador decide ambas cosas.  Valida el carril y
+        deduplica el lote (``_dedup_merge_table``) antes de escribir.
+
+        Returns:
+            Los ids del lote ya deduplicado, en orden de primera aparición.
+        """
         self._assert_lane(table)
         table = _dedup_merge_table(table)
         # ADR 0024: base para el _seq monótono de las filas nuevas en este lote
@@ -1641,14 +1708,192 @@ class DuckDBBackend:
         )
         self._con.register("_incoming_upsert", table_with_idx)
         try:
-            # N1: UPDATE + INSERT + sync en UNA transacción: un fallo a mitad no
-            # deja filas actualizadas/sueltas en el archivo.
-            with self._transaction():
-                self._con.execute(_BULK_UPDATE_EXISTING_SQL)
-                self._con.execute(_BULK_INSERT_NEW_SQL, [start])
-                self._after_write(table.column(Col.ID).combine_chunks())
+            self._con.execute(_BULK_UPDATE_EXISTING_SQL)
+            self._con.execute(_BULK_INSERT_NEW_SQL, [start])
         finally:
             self._con.unregister("_incoming_upsert")
+        return table.column(Col.ID).combine_chunks()
+
+    # Ingesta incremental (ADR 0071): lecturas y escrituras acotadas del carril
+
+    def lane_ids(self, ids: list[str] | None = None) -> list[str]:
+        """Ids del carril (todos, o los de ``ids`` que están), en orden ``_seq``."""
+        if ids is None:
+            rows = self._con.execute(
+                "SELECT id FROM corpus_lane ORDER BY _seq"
+            ).fetchall()
+            return [str(r[0]) for r in rows]
+        with self._registered_ids(ids):
+            rows = self._con.execute(
+                "SELECT id FROM corpus_lane "
+                "WHERE id IN (SELECT id FROM _ingest_ids) ORDER BY _seq"
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
+    @contextlib.contextmanager
+    def _registered_ids(self, ids: list[str]) -> Iterator[None]:
+        """Registra ``ids`` como la vista ``_ingest_ids`` (columna ``id``)."""
+        self._con.register("_ingest_ids", pa.table({"id": pa.array(ids, pa.string())}))
+        try:
+            yield
+        finally:
+            self._con.unregister("_ingest_ids")
+
+    def lane_rows(self, ids: list[str]) -> pa.Table:
+        """Filas del carril con id en ``ids`` (``CORPUS_SCHEMA`` + ``_seq``), por ``_seq``."""
+        with self._registered_ids(ids):
+            table = _fetch_arrow(
+                self._con,
+                "SELECT * FROM corpus_lane "
+                "WHERE id IN (SELECT id FROM _ingest_ids) ORDER BY _seq",
+            )
+        return _with_seq_schema(table)
+
+    def lane_variant_freq(self, col: str, exclude: list[str]) -> dict[str, int]:
+        """Nº de filas del carril (fuera de ``exclude``) en que aparece cada variante.
+
+        Misma cuenta que ``preprocessors.dedup._compute_freq`` (cada variante
+        cuenta una vez por fila; los nulos no cuentan), hecha en SQL.
+        """
+        col = _dedup_col(col)
+        with self._registered_ids(exclude):
+            rows = self._con.execute(
+                "SELECT v, COUNT(*) FROM ("
+                "  SELECT DISTINCT id, v FROM ("
+                f"    SELECT id, UNNEST({col}) AS v FROM corpus_lane"
+                "    WHERE id NOT IN (SELECT id FROM _ingest_ids)"
+                "  )"
+                ") WHERE v IS NOT NULL GROUP BY v"
+            ).fetchall()
+        return {str(v): int(n) for v, n in rows}
+
+    def lane_rows_to_remap(
+        self, col: str, variants: list[str], exclude: list[str], *, unclean: bool
+    ) -> pa.Table:
+        """Filas del carril (fuera de ``exclude``) que el remapeo de ``col`` cambiaría.
+
+        Son las que contienen alguna de ``variants`` y, si ``unclean``, también
+        las que ``_remap_rows`` normalizaría sin remapear nada: lista vacía,
+        con nulos o con repetidos.  Devuelve ``CORPUS_SCHEMA`` + ``_seq``.
+        """
+        col = _dedup_col(col)
+        conds = []
+        if variants:
+            conds.append(f"list_has_any({col}, $1::VARCHAR[])")
+        if unclean:
+            conds.append(
+                f"({col} IS NOT NULL AND (len({col}) = 0 "
+                f"OR len(list_distinct({col})) <> len({col})))"
+            )
+        if not conds:
+            return _with_seq_schema(pa.table({}))
+        params: list[object] | None = [variants] if variants else None
+        with self._registered_ids(exclude):
+            table = _fetch_arrow(
+                self._con,
+                "SELECT * FROM corpus_lane "
+                "WHERE id NOT IN (SELECT id FROM _ingest_ids) "
+                f"AND ({' OR '.join(conds)}) ORDER BY _seq",
+                params,
+            )
+        return _with_seq_schema(table)
+
+    def rewrite_lane_rows(self, table: pa.Table) -> None:
+        """Reescribe filas YA presentes en el carril conservando su ``_seq``.
+
+        ``table`` trae ``CORPUS_SCHEMA`` + ``_seq``.  DELETE + INSERT de esas
+        filas (mismo patrón que ``overwrite_corpus``), sin tocar el resto del
+        carril ni llamar a ``_after_write``.
+        """
+        if len(table) == 0:
+            return
+        self._assert_lane(table)
+        schema_cols = ", ".join(f.name for f in CORPUS_SCHEMA)
+        self._con.register("_rewrite_rows", table)
+        try:
+            with self._transaction():
+                self._con.execute(
+                    "DELETE FROM corpus WHERE provider = ? "
+                    "AND id IN (SELECT id FROM _rewrite_rows)",
+                    [self._provider.value],
+                )
+                self._con.execute(
+                    f"INSERT INTO corpus ({schema_cols}, _seq) "
+                    f"SELECT {schema_cols}, _seq FROM _rewrite_rows"
+                )
+        finally:
+            self._con.unregister("_rewrite_rows")
+
+    def ingest_fingerprint(self, ids: list[str] | None = None) -> tuple[int, int, int]:
+        """Huella aditiva de las columnas que reescribe la ingesta (ADR 0071).
+
+        Por fila, el MD5 (128 bits, en dos mitades) del JSON de ``id`` + las
+        columnas que tocan ``normalize_and_dedup`` y la normalización de DOI;
+        la huella es ``(nº de filas, Σ mitad baja, Σ mitad alta)`` sobre el
+        carril (o sobre sus filas con id en ``ids``).  Aditiva: la de un carril
+        tras reescribir unas filas es la anterior menos la de esas filas antes
+        más la de esas filas después, sin volver a recorrerlo.  Sirve para saber
+        si el carril sigue siendo lo que escribió la última ingesta.
+
+        Las listas entran ordenadas (``list_sort``): la pipeline trabaja
+        elemento a elemento y cuenta por fila, así que permutar una lista no
+        cambia si la fila es un punto fijo, y el merge D3 de la curación
+        (``apply_curation``) reordena las listas sin cambiar su contenido.
+        """
+        cols = ", ".join(
+            f"{c} := list_sort({c})" if c in LIST_COLUMNS else f"{c} := {c}"
+            for c in _INGEST_FINGERPRINT_COLS
+        )
+        sql = (
+            "SELECT COUNT(*), "
+            "COALESCE(SUM(CAST(md5_number_lower(j) AS HUGEINT)), 0), "
+            "COALESCE(SUM(CAST(md5_number_upper(j) AS HUGEINT)), 0) FROM ("
+            f"SELECT CAST(to_json(struct_pack({cols})) AS VARCHAR) AS j "
+            "FROM corpus_lane{where})"
+        )
+        if ids is None:
+            row = _fetchone(self._con, sql.format(where=""))
+        else:
+            with self._registered_ids(ids):
+                row = _fetchone(
+                    self._con,
+                    sql.format(where=" WHERE id IN (SELECT id FROM _ingest_ids)"),
+                )
+        n, lo, hi = row if row else (0, 0, 0)
+        return int(n), int(lo), int(hi)
+
+    def meta_get(self, key: str) -> str | None:
+        """Valor de ``store_meta[key]`` o ``None``."""
+        row = _fetchone(self._con, "SELECT value FROM store_meta WHERE key = ?", [key])
+        return None if row is None or row[0] is None else str(row[0])
+
+    def meta_set(self, key: str, value: str) -> None:
+        """Escribe ``store_meta[key] = value`` (idempotente)."""
+        self._con.execute(
+            "INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)", [key, value]
+        )
+
+    def sync_lane_external_ids(self) -> None:
+        """``external_ids`` del carril = ``(id, carril, source_id)`` de cada fila (SQL).
+
+        Mismo estado final que ``DuckDBStore.register_external_ids`` sobre el
+        carril completo, pero escribe solo las entradas que faltan o cambiaron
+        y borra las huérfanas del carril (ADR 0071).
+        """
+        lane = self._provider.value
+        self._con.execute(
+            "INSERT OR REPLACE INTO external_ids (paper_id, engine, id) "
+            "SELECT c.id, ?, c.source_id FROM corpus_lane c "
+            "LEFT JOIN external_ids e ON e.paper_id = c.id AND e.engine = ? "
+            "WHERE c.source_id IS NOT NULL "
+            "AND (e.id IS NULL OR e.id <> c.source_id)",
+            [lane, lane],
+        )
+        self._con.execute(
+            "DELETE FROM external_ids WHERE engine = ? "
+            "AND paper_id NOT IN (SELECT id FROM corpus_lane)",
+            [lane],
+        )
 
     def _clone(self) -> DuckDBBackend:
         """Crea una nueva instancia apuntando al mismo archivo (path compartido).
