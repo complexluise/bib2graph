@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -169,7 +169,7 @@ docs = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bibtexparser", marker = "extra == 'bibtex'", specifier = ">=1.4.4,<2" },
+    { name = "bibtexparser", marker = "extra == 'bibtex'", specifier = ">=1.4.4,<3" },
     { name = "click", specifier = ">=8.1" },
     { name = "duckdb", specifier = ">=0.10,<2" },
     { name = "httpx", specifier = ">=0.27" },
@@ -207,12 +207,15 @@ docs = [
 
 [[package]]
 name = "bibtexparser"
-version = "1.4.4"
+version = "2.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pyparsing" },
+    { name = "pylatexenc" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/44/1c/577d3ce406e88f370e80a6ebf76ae52a2866521e0b585e8ec612759894f1/bibtexparser-1.4.4.tar.gz", hash = "sha256:093b6c824f7a71d3a748867c4057b71f77c55b8dbc07efc993b781771520d8fb", size = 55594, upload-time = "2026-01-29T18:58:01.366Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3c/53/92eac3117ed3aa277b9f6b6b940188c31de09ad2c984a2f9245f1cae88d2/bibtexparser-2.1.1.tar.gz", hash = "sha256:efc4b968be2a964b67fc18e752bde858aebf968aa49d62d4ded033cf7e0c0aaa", size = 95497, upload-time = "2026-12-26T22:13:11.826Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3e/f4/8904666811bd4c91fd226003f5fc8145323b254063893c9a6ba6a170e6eb/bibtexparser-2.1.1-py3-none-any.whl", hash = "sha256:0290265ee0039b669d8a68f2694505fdb8a863eb4b74a43093079f4cfefb8cbe", size = 53252, upload-time = "2026-12-26T22:13:10.827Z" },
+]
 
 [[package]]
 name = "bracex"
@@ -1432,6 +1435,15 @@ wheels = [
 ]
 
 [[package]]
+name = "pylatexenc"
+version = "2.12"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/96/67/a1332b78e16585f1447fe146081bb429e6c7c743d75c183ea5e45fd8ad77/pylatexenc-2.12.tar.gz", hash = "sha256:f322fd17ae5d24c05be670fd11fa843f94c0e5ee66f71f49aa3446e76cf5989a", size = 172581, upload-time = "2026-12-28T10:18:23.109Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/67/ce/d13b74a6c7750fa162914d8ffe779ea8895c08a1af321cb40feb7ecf016c/pylatexenc-2.12-py2.py3-none-any.whl", hash = "sha256:d2d02ea0104795d2db76fa73188f53bcb9bbdb637e7ab6f76653727e9467104b", size = 140393, upload-time = "2026-12-28T10:18:21.943Z" },
+]
+
+[[package]]
 name = "pymdown-extensions"
 version = "12.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1463,15 +1475,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/94/bb/038ee0be2b985c5d7e81145d0c5212cd3ef3a3a17ba3e1c3c4618d9bf2d5/pymdown_extensions-14.1.tar.gz", hash = "sha256:631014f666999ef18724be596a808ed0e88a3b3d44c7fb160048ba031ce8dcbe", size = 960561, upload-time = "2026-12-28T15:30:05.925Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/11/d5/db45efb6591e5a8c88c17b465df5de845c20341cfc3a706b2c00f7080324/pymdown_extensions-14.1-py3-none-any.whl", hash = "sha256:b2807d66b11fe7d0f870c0e1a599146c7aeec48799506b871968fcba508ce665", size = 302334, upload-time = "2026-12-28T15:30:04.225Z" },
-]
-
-[[package]]
-name = "pyparsing"
-version = "3.3.2"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/f3/91/9c6ee907786a473bf81c5f53cf703ba0957b23ab84c264080fb5a450416f/pyparsing-3.3.2.tar.gz", hash = "sha256:c777f4d763f140633dcb6d8a3eda953bf7a214dc4eff598413c070bcdc117cbc", size = 6851574, upload-time = "2026-01-21T03:57:59.36Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/10/bd/c038d7cc38edc1aa5bf91ab8068b63d4308c66c4c8bb3cbba7dfbc049f9c/pyparsing-3.3.2-py3-none-any.whl", hash = "sha256:850ba148bd908d7e2411587e247a1e4f0327839c40e2e5e6d05a007ecc69911d", size = 122781, upload-time = "2026-01-21T03:57:55.912Z" },
 ]
 
 [[package]]

@@ -78,7 +78,7 @@ s2 = []
 neo4j = []
 viz = []
 bibtex = [
-    "bibtexparser>=1.4.4,<2",  # bibtexparser 2 reescribió la API (sin bparser); migración pendiente
+    "bibtexparser>=1.4.4,<3",  # bibtexparser 2 reescribió la API (sin bparser); migración pendiente
 ]
 
 [project.urls]
