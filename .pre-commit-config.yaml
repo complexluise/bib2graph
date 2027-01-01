@@ -1,22 +1,29 @@
 # pre-commit hooks para bib2graph.
 # Instalá con: uv run pre-commit install
 # Corrérselo a todo el repo: uv run pre-commit run --all-files
-# (los hooks corren en entornos aislados que pre-commit gestiona; no dependen del venv de uv)
+# (ruff y mypy usan el venv de uv; el resto corre en entornos aislados de pre-commit)
 
 repos:
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.3.5
+  # ruff y mypy corren con las versiones del lock (uv run), igual que el gate y el CI;
+  # los mirrors aislados quedaban desfasados (ruff viejo, mypy sin los stubs del proyecto).
+  - repo: local
     hooks:
       - id: ruff
-        args: ["check", "--fix"]
+        name: ruff check
+        entry: uv run ruff check --fix
+        language: system
+        types_or: [python, pyi]
       - id: ruff-format
-
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.8.0
-    hooks:
+        name: ruff format
+        entry: uv run ruff format
+        language: system
+        types_or: [python, pyi]
       - id: mypy
-        files: ^src/
-        additional_dependencies: [pydantic]
+        name: mypy (strict, src)
+        entry: uv run mypy src
+        language: system
+        pass_filenames: false
+        files: ^src/.*\.py$
 
   - repo: https://github.com/commitizen-tools/commitizen
     rev: v3.13.0
@@ -28,8 +35,13 @@ repos:
     rev: v4.5.0
     hooks:
       - id: trailing-whitespace
+        args: ["--markdown-linebreak-ext=md"]
+        exclude: ^tests/fixtures/
       - id: end-of-file-fixer
+        exclude: ^tests/fixtures/
       - id: check-yaml
+        args: ["--unsafe"]  # mkdocs.yml usa tags de Python
+        exclude: ^src/bib2graph/skills/.*/assets/  # esquemas ilustrativos, no YAML real
       - id: check-toml
       - id: check-added-large-files
         args: ["--maxkb=500"]

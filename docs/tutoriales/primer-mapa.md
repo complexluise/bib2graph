@@ -53,12 +53,12 @@ Ya en la misma conversación (bib2graph ya está instalado), cuéntale tu tema:
 !!! example
     ```text
     Quiero explorar el estado del arte sobre [TU TEMA].
-    
+
     Usa bib2graph para:
     1. Buscar papers en OpenAlex
     2. Construir una red de referencias compartidas
     3. Mostrar qué comunidades de investigación existen
-    
+
     Mi tema: [ejemplo: métodos de recuperación de información en contextos multilingües]
     ```
 
@@ -74,13 +74,13 @@ Cuando la ecuación te cierre, pide al asistente:
 !!! example
     ```text
     Bien. Ahora ejecuta estos comandos:
-    
+
     1. b2g init mi-sota
     2. cd mi-sota
     3. b2g seed --equation "[TU ECUACION]" --min-year 2015
     4. b2g build
     5. b2g export --format graphml
-    
+
     Muestra la red visualizada y un resumen de las comunidades.
     ```
 
@@ -102,7 +102,7 @@ Pide al asistente:
     - Nombre (síntesis del enfoque)
     - Keywords principales
     - Top 3 papers más centrales (autor, año)
-    
+
     Muestra una tabla.
     ```
 

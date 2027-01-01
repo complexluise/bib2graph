@@ -274,4 +274,3 @@ Si responde **sí**: armá un resumen **sin datos personales** (sin nombre,
 email, institución; si el tema es sensible, generalizalo), con la bitácora como
 insumo, en el bloque de `reference/entrega.md` §Feedback, y dale el link:
 https://github.com/complexluise/bib2graph/issues/new
-
