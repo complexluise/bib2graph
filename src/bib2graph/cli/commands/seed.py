@@ -29,16 +29,15 @@ from pathlib import Path
 from typing import Any, cast
 
 import click
+from pydantic import ValidationError
 
 from bib2graph.cli._envelope import build_envelope, emit, emit_human
 from bib2graph.cli._errors import (
     DataError,
     DependencyError,
-    NetworkError,
     UsageError,
     handle_errors,
 )
-from bib2graph.cli._ingest import normalize_and_dedup
 from bib2graph.cli._options import (
     json_mode,
     json_option,
@@ -53,8 +52,32 @@ from bib2graph.cli._store import (
     workspace_echo,
     workspace_walkup_warning,
 )
+from bib2graph.cli.commands._seed_lists import (
+    anchored_query,
+    authors_warnings,
+    list_warnings,
+    render_authors_human,
+    render_list_human,
+)
+from bib2graph.cli.commands._seed_preview import (
+    measure_seed_query,
+    parse_windows,
+    preview_seed_query,
+    render_batch_human,
+    render_preview_human,
+)
 from bib2graph.constants import DEFAULT_PROVIDER, Provider
+from bib2graph.sources.equation import EquationSpec
+from bib2graph.sources.reflist import DEFAULT_MIN_CONFIDENCE
 from bib2graph.sources.registry import Capability, has, make_source, require
+
+__all__ = [
+    "preview_seed_query",
+    "run_seed",
+    "run_seed_from_bib",
+    "run_seed_from_list",
+    "seed_cmd",
+]
 
 # #266: comando exacto por instalador (el ``uv sync --extra`` solo sirve en un
 # checkout del repo; un agente que instaló el CLI necesita la forma de su instalador).
@@ -142,13 +165,32 @@ def _bib_network_warnings(
             "`b2g seed --equation '<ecuación>'`."
         ]
     pending = total_with_doi - int(r.get("already_resolved", 0))
+    listed = _unresolved_listing(r)
     if pending > 0 and int(r.get("resolved", 0)) == 0:
         return [
-            f"OpenAlex no reconoció ninguno de los {pending} DOI(s) pendientes: "
-            "revisá que estén bien escritos (p. ej. `10.1234/abcd`, sin URL rota) o "
-            "sembrá desde OpenAlex con `b2g seed --equation '<ecuación>'`."
+            f"OpenAlex no reconoció ninguno de los {pending} DOI(s) pendientes"
+            f"{listed}: revisá que estén bien escritos (p. ej. `10.1234/abcd`, sin "
+            "URL rota) o sembrá desde OpenAlex con `b2g seed --equation '<ecuación>'`."
+        ]
+    unresolved = int(r.get("unresolved", 0))
+    if unresolved > 0:
+        return [
+            f"OpenAlex no reconoció {unresolved} de los {pending} DOI(s) pendientes"
+            f"{listed}: esos papers quedan sin source_id (chain no los expande). "
+            "Revisá que estén bien escritos; la lista (hasta 50) está en "
+            "data.resolve.unresolved_dois."
         ]
     return []
+
+
+def _unresolved_listing(r: dict[str, Any], shown: int = 5) -> str:
+    """Sufijo ``" (a, b, … y N más)"`` con los DOIs no resueltos (#433)."""
+    dois = [str(d) for d in r.get("unresolved_dois") or []]
+    if not dois:
+        return ""
+    total = int(r.get("unresolved", len(dois)))
+    more = f" y {total - shown} más" if total > shown else ""
+    return f" ({', '.join(dois[:shown])}{more})"
 
 
 def _seed_warnings(data: dict[str, Any]) -> list[str]:
@@ -167,7 +209,33 @@ def _seed_warnings(data: dict[str, Any]) -> list[str]:
             "(no cuentan en papers_fetched); completá el campo `title` y re-sembrá."
         )
     out.extend(str(w) for w in data.get("load_warnings", []))
+    if data.get("truncated"):
+        universe = data.get("universe")
+        of = (
+            f"un universo de {universe}"
+            if universe is not None
+            else "un universo desconocido"
+        )
+        out.append(
+            f"La siembra llegó al tope --max-results={data['max_results']}: se "
+            f"trajeron {data['papers_fetched']} de {of}. El corpus es una muestra; "
+            "subí --max-results, acotá la ecuación (--min-year, --type, --language, "
+            "--exclude) o medí antes con `b2g seed --preview`."
+        )
     return out
+
+
+def _truncation(fetched: int, max_results: int | None, universe: int | None) -> bool:
+    """``True`` si la siembra se cortó por ``--max-results`` (ADR 0067 D4).
+
+    Con universo conocido: el universo supera el tope. Sin universo: lo traído
+    llegó al tope (puede haber más).
+    """
+    if max_results is None:
+        return False
+    if universe is not None:
+        return universe > max_results
+    return fetched >= max_results
 
 
 def _human_counts(data: dict[str, Any], suffix: str = "") -> None:
@@ -186,6 +254,58 @@ def _human_counts(data: dict[str, Any], suffix: str = "") -> None:
         emit_human(f"Advertencia: {w}")
 
 
+def _ingest_seed(store: Any, corpus: Any) -> dict[str, Any]:
+    """Merge + dedup + persistencia de una siembra sobre un store abierto.
+
+    Transiciona la FSM (``seed``, o ``reseed`` → ronda++ si ya había estado,
+    R3), registra ``external_ids`` y cierra el backend clonado por el merge
+    (fix #93: sin ese close, dos llamadas seguidas al mismo archivo segfaultean
+    en Linux).
+
+    Returns:
+        Conteos comunes de toda forma de ``seed`` (#359): ``papers_added``,
+        ``papers_fetched``, ``papers_existing``, ``papers_duplicated_in_batch``,
+        ``untitled``, ``total_papers``, ``round`` y ``reseeded``.
+    """
+    from bib2graph.cycle import apply_transition
+
+    backend = store.backend
+    batch_ids = cast("list[str]", corpus.to_arrow().column("id").to_pylist())
+    # ADR 0071 (#451): merge + dedup cross-biblioteca + persistencia en UNA
+    # transacción y sin reescribir el carril (``store.ingest``); la transición
+    # del lazo y ``external_ids`` entran en la misma (un fallo no deja nada).
+    with store.transaction():
+        total_before = len(backend)
+        existing_ids = set(backend.lane_ids(batch_ids))
+        current_state = backend.loop_state()
+        current_round = backend.loop_round()
+        if current_state is not None:
+            new_state, new_round = apply_transition(
+                current_state, "reseed", current_round
+            )
+        else:
+            new_state, new_round = apply_transition(None, "seed", current_round)
+        store.ingest(corpus)
+        total_papers = len(backend)
+        backend.set_loop_state(new_state, cycle_round=new_round)
+        # ADR 0053 Corte 2: source_id → external_ids[engine]; las filas sin
+        # source_id (--from-bib sin --resolve) no se registran.
+        backend.sync_lane_external_ids()
+    papers_added, papers_existing, papers_dup = _split_counts(
+        existing_ids, batch_ids, total_before, total_papers
+    )
+    return {
+        "papers_added": papers_added,
+        "papers_fetched": len(corpus),
+        "papers_existing": papers_existing,
+        "papers_duplicated_in_batch": papers_dup,
+        "untitled": _count_untitled(corpus),
+        "total_papers": total_papers,
+        "round": new_round,
+        "reseeded": current_state is not None,
+    }
+
+
 # Función núcleo: siembra desde OpenAlex (testeable, sin Click)
 
 
@@ -202,11 +322,18 @@ def run_seed(
     max_year: int | None = None,
     provider: Provider = DEFAULT_PROVIDER,
     workspace_provider: Provider | None = None,
+    types: list[str] | None = None,
+    languages: list[str] | None = None,
+    label: str | None = None,
 ) -> dict[str, Any]:
     """Siembra el corpus desde el proveedor elegido y persiste en el store.
 
     Lee el estado actual del store, siembra los papers de la ecuación,
     hace merge con el corpus existente, persiste y transiciona a SEEDED.
+
+    ``types``/``languages`` se traducen a ``type:``/``language:`` de OpenAlex
+    (capacidad ``seed_filters``); ``label`` se guarda en ``equations.label``
+    (ADR 0067 D2/D5).
 
     Args:
         store_path: Ruta al archivo ``.duckdb``.
@@ -229,128 +356,101 @@ def run_seed(
 
     Returns:
         Dict con ``executed_query``, ``translation_report``, ``papers_added``,
-        ``total_papers``, ``round``, ``reseeded``.
+        ``total_papers``, ``round``, ``reseeded``, ``label``, ``universe``,
+        ``max_results`` y ``truncated`` (ADR 0067 D4).
 
     Raises:
         DataError: Si la ecuación está vacía.
+        UsageError: Si un tipo o idioma no tiene forma válida.
         DependencyError: Si el proveedor no declara una capacidad requerida
-            (``seed_filters`` con ``--native/--exclude/--min-year/--max-year``);
-            falla antes de tocar la red.
+            (``seed_filters`` con ``--native/--exclude/--min-year/--max-year/
+            --type/--language``); falla antes de tocar la red.
         NetworkError: Si falla la conexión al proveedor.
         StoreError: Si el store está bloqueado.
     """
-    from bib2graph.cycle import apply_transition
+    from bib2graph.sources.equation import normalize_languages, normalize_types
 
     if not equation or not equation.strip():
         raise DataError("La ecuación de búsqueda no puede estar vacía.")
+    try:
+        types = normalize_types(types or [])
+        languages = normalize_languages(languages or [])
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
+    label = (label or "").strip() or None
+    if native and any(t and t.strip() for t in exclude or []):
+        # ADR 0067 D2: no se ignora en silencio (misma regla que ``_translate``).
+        raise UsageError(
+            "--exclude no se combina con --native: las exclusiones van dentro del "
+            "title_and_abstract.search, que en modo nativo escribís vos. Agregá "
+            'AND NOT "<término>" dentro de tu .search:(…).'
+        )
 
     # ADR 0053 D1.4: capacidades verificadas ANTES de abrir el store o la red;
     # nunca se ignora un flag en silencio.
     require(provider, Capability.SEED)
-    if native or exclude or min_year is not None or max_year is not None:
+    if (
+        native
+        or exclude
+        or types
+        or languages
+        or min_year is not None
+        or max_year is not None
+    ):
         require(provider, Capability.SEED_FILTERS)
 
-    merged_backend_close = None
+    try:
+        source = make_source(
+            provider, email=email, transport=transport, max_results=max_results
+        )
+    except ValueError as exc:  # p. ej. max_results fuera de rango en S2
+        raise UsageError(str(exc)) from exc
+    # httpx.HTTPError y subclases se dejan propagar: @handle_errors las mapea
+    # a exit 4. La red va ANTES de abrir el store: si falla, el store no se toca.
+    if has(provider, Capability.SEED_FILTERS):
+        result = source.seed(
+            equation,
+            native=native,
+            exclude=exclude,
+            min_year=min_year,
+            max_year=max_year,
+            types=types,
+            languages=languages,
+        )
+    else:
+        # Proveedor sin filtros de ecuación (S2): query nativa tal cual
+        # (los flags de filtro ya fallaron en require() arriba).
+        result = source.seed(equation)
+
     store = open_store(store_path, provider, workspace_provider or provider)
     try:
-        existing = store.load()
-        total_before = len(existing)
-        existing_ids = set(existing.to_arrow().column("id").to_pylist())
-
-        # R3 — reseed: si ya había un estado previo, es un re-sembrado.
-        current_state = store.backend.loop_state()
-        current_round = store.backend.loop_round()
-        if current_state is not None:
-            # Re-sembrado (la idea muta): reseed → SEEDED, ronda++
-            new_state, new_round = apply_transition(
-                current_state, "reseed", current_round
-            )
-        else:
-            new_state, new_round = apply_transition(None, "seed", current_round)
-
-        try:
-            try:
-                source = make_source(
-                    provider,
-                    email=email,
-                    transport=transport,
-                    max_results=max_results,
-                )
-            except ValueError as exc:  # p. ej. max_results fuera de rango en S2
-                raise UsageError(str(exc)) from exc
-            if has(provider, Capability.SEED_FILTERS):
-                result = source.seed(
-                    equation,
-                    native=native,
-                    exclude=exclude,
-                    min_year=min_year,
-                    max_year=max_year,
-                )
-            else:
-                # Proveedor sin filtros de ecuación (S2): query nativa tal cual
-                # (los flags de filtro ya fallaron en require() arriba).
-                result = source.seed(equation)
-        except ImportError as exc:
-            raise NetworkError(
-                f"Error importando httpx: {exc}. Verificá la instalación del núcleo."
-            ) from exc
-        # httpx.HTTPError y subclases (ConnectError, TimeoutException,
-        # RemoteProtocolError, TransportError, etc.) se dejan propagar: el
-        # decorador @handle_errors las captura por tipo y emite exit 4.
-
-        # Merge primero, dedup después sobre el corpus COMPLETO (fix bug cross-biblioteca).
-        # El reloj se fija UNA vez por invocación (R2).
-        ingest_at = datetime.now(UTC)
-        merged = existing.merge(result.corpus)
-        merged_deduped = normalize_and_dedup(merged, applied_at=ingest_at)
-        total_papers = len(merged_deduped)
-        papers_fetched = len(result.corpus)
-        papers_added, papers_existing, papers_dup = _split_counts(
-            existing_ids,
-            result.corpus.to_arrow().column("id").to_pylist(),
-            total_before,
-            total_papers,
-        )
-        untitled = _count_untitled(result.corpus)
-        # Capturá close() del backend CLONADO (merged._backend, no merged_deduped)
-        # normalize_and_dedup devuelve un corpus con InMemoryBackend;
-        # el clone DuckDB está en merged._backend (fix #93).
-        merged_backend_close = getattr(merged._backend, "close", None)
-        store.persist_replace(merged_deduped)
-        store.backend.set_loop_state(new_state, cycle_round=new_round)
-
-        # ADR 0050 (D1): persistir la ecuación en la tabla lateral ``equations``
-        # de la biblioteca viva (antes solo se sellaba en el manifest del
-        # snapshot; ver `Corpus.snapshot`). Idempotente por `equation_id` (PK).
+        counts = _ingest_seed(store, result.corpus)
+        # ADR 0050 (D1): la ecuación va a la tabla lateral ``equations``;
+        # idempotente por `equation_id` (PK).
         for eq_ref in result.corpus.manifest.equations:
             store.backend.persist_equation(
                 eq_ref.equation_id,
                 engine=eq_ref.engine or provider.value,
                 raw_query=str(eq_ref.params.get("raw_query", equation)),
                 params_json=json.dumps(eq_ref.params, ensure_ascii=False),
+                label=label,
                 created_at=eq_ref.created_at,
             )
-        # ADR 0053 Corte 2 (D4 de 0042): source_id → external_ids[engine].
-        # Idempotente y al final: si algo falla antes, la próxima ingesta lo rellena.
-        store.register_external_ids(merged_deduped)
     finally:
-        # Ver run_seed_from_bib: cierra explícitamente las conexiones DuckDB
-        # para evitar segfault en Linux ante llamadas consecutivas al mismo archivo.
-        if merged_backend_close is not None:
-            merged_backend_close()
         store.close()
 
+    # ADR 0067 D4 (#437): avisar cuando la siembra es una muestra del universo.
+    effective_max = getattr(source, "max_results", max_results)
+    universe = getattr(result, "universe", None)
+    papers_fetched = counts["papers_fetched"]
     return {
         "executed_query": result.executed_query,
         "translation_report": result.translation_report,
-        "papers_added": papers_added,
-        "papers_fetched": papers_fetched,
-        "papers_existing": papers_existing,
-        "papers_duplicated_in_batch": papers_dup,
-        "untitled": untitled,
-        "total_papers": total_papers,
-        "round": new_round,
-        "reseeded": current_state is not None,
+        **counts,
+        "label": label,
+        "universe": universe,
+        "max_results": effective_max,
+        "truncated": _truncation(papers_fetched, effective_max, universe),
     }
 
 
@@ -403,8 +503,8 @@ def run_seed_from_bib(
 
     Returns:
         Dict con ``papers_added``, ``total_papers``, ``round``, ``reseeded``.
-        Si ``resolve=True``, suma ``resolve`` con las métricas de resolución.
-        No incluye ``executed_query`` ni ``translation_report`` (no aplican
+        Si ``resolve=True``, suma ``resolve`` con las métricas de resolución
+        y ``hydrate`` con lo que se completó del registro (ADR 0068). No incluye ``executed_query`` ni ``translation_report`` (no aplican
         a BibTeX).
 
     Raises:
@@ -413,7 +513,6 @@ def run_seed_from_bib(
         NetworkError: Si ``resolve=True`` y falla la conexión a OpenAlex.
         StoreError: Si el store está bloqueado.
     """
-    from bib2graph.cycle import apply_transition
     from bib2graph.sources.bibtex import BibtexSource
 
     if resolve:
@@ -427,172 +526,242 @@ def run_seed_from_bib(
             "Verificá la ruta al archivo .bib."
         )
 
-    merged_backend_close = None
+    try:
+        source = BibtexSource(provider=provider)
+        # H5: los avisos del parser (entradas descartadas, archivo vacío) se
+        # capturan y viajan al envelope; no salen crudos por stderr.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            corpus = source.load(str(resolved_bib))
+        load_warnings = [
+            str(w.message)
+            for w in caught
+            if issubclass(w.category, UserWarning)
+            and "no tener título" not in str(w.message)  # ya va en skipped_entries
+        ]
+    except ImportError as exc:
+        raise DependencyError(_MSG_BIBTEX_EXTRA) from exc
+    except ValueError as exc:
+        raise DataError(str(exc)) from exc
+
     store = open_store(store_path, provider, workspace_provider or provider)
     resolve_data: dict[str, Any] | None = None
+    hydrate_data: dict[str, Any] | None = None
     try:
-        existing = store.load()
-        total_before = len(existing)
-        existing_ids = set(existing.to_arrow().column("id").to_pylist())
-
-        # R3 — reseed: misma lógica que run_seed.
-        current_state = store.backend.loop_state()
-        current_round = store.backend.loop_round()
-        if current_state is not None:
-            new_state, new_round = apply_transition(
-                current_state, "reseed", current_round
-            )
-        else:
-            new_state, new_round = apply_transition(None, "seed", current_round)
-
-        try:
-            source = BibtexSource(provider=provider)
-            # H5: los avisos del parser (entradas descartadas, archivo vacío) se
-            # capturan y viajan al envelope; no salen crudos por stderr.
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
-                corpus = source.load(str(resolved_bib))
-            load_warnings = [
-                str(w.message)
-                for w in caught
-                if issubclass(w.category, UserWarning)
-                and "no tener título" not in str(w.message)  # ya va en skipped_entries
-            ]
-        except ImportError as exc:
-            raise DependencyError(_MSG_BIBTEX_EXTRA) from exc
-        except ValueError as exc:
-            raise DataError(str(exc)) from exc
-
-        # Merge primero, dedup después sobre el corpus COMPLETO (fix bug cross-biblioteca).
-        # El reloj se fija UNA vez por invocación (R2).
-        ingest_at = datetime.now(UTC)
-        merged = existing.merge(corpus)
-        merged_deduped = normalize_and_dedup(merged, applied_at=ingest_at)
-        total_papers = len(merged_deduped)
-        papers_fetched = len(corpus)
-        papers_added, papers_existing, papers_dup = _split_counts(
-            existing_ids,
-            cast("list[str]", corpus.to_arrow().column("id").to_pylist()),
-            total_before,
-            total_papers,
-        )
-        untitled = _count_untitled(corpus)
-        # Capturá close() del backend CLONADO (merged._backend, no merged_deduped)
-        # antes de persistir.  normalize_and_dedup devuelve un corpus con
-        # InMemoryBackend; el clone DuckDB está en merged._backend (fix #93).
-        merged_backend_close = getattr(merged._backend, "close", None)
-        store.persist_replace(merged_deduped)
-        store.backend.set_loop_state(new_state, cycle_round=new_round)
-        # Filas sin source_id (--from-bib sin --resolve) no se registran; las
-        # resueltas por --resolve las registra ``_resolve_dois_on_store``.
-        # Idempotente y al final: si algo falla antes, la próxima ingesta lo rellena.
-        store.register_external_ids(merged_deduped)
-
-        # Encadenar resolución DOI→source_id DENTRO del mismo try, con el store
-        # ya abierto.  Llamar a resolve_dois(store_path) tras store.close() reabre
-        # el mismo .duckdb en el mismo proceso y corrompe las UDFs de DuckDB →
-        # segfault (exit 139, #110, #93).  _resolve_dois_on_store opera sobre el
-        # store abierto sin ciclo de vida propio.
+        counts = _ingest_seed(store, corpus)
+        # Resolución e hidratación DENTRO del mismo try, con el store ya abierto:
+        # reabrir el mismo .duckdb en el mismo proceso corrompe las UDFs de
+        # DuckDB → segfault (exit 139, #110, #93).
         if resolve:
+            from bib2graph.service.hydrate import HYDRATE_FIELDS, hydrate_on_store
             from bib2graph.service.resolve import _resolve_dois_on_store
 
             resolve_data = _resolve_dois_on_store(
                 store, email=email, transport=transport
             )
+            # ADR 0068: --resolve trae el registro completo (abstract, refs,
+            # autores…) de las filas del .bib, no solo el source_id.
+            hydrate_data = hydrate_on_store(
+                store,
+                fields=list(HYDRATE_FIELDS),
+                scope="all",
+                only_ids=set(corpus.to_arrow().column("id").to_pylist()),
+                email=email,
+                transport=transport,
+            )
     finally:
-        # Cierra explícitamente TODAS las conexiones DuckDB de esta
-        # invocación.  En Linux DuckDB retiene el lock de archivo hasta
-        # close() explícito; depender del GC entre llamadas consecutivas
-        # sobre el mismo archivo causa segfault (exit 139).
-        #
-        # merged._backend es una conexión DuckDB CLONADA abierta por
-        # Corpus.merge() → DuckDBBackend._clone(); debe cerrarse antes de
-        # que la siguiente llamada abra el mismo archivo en disco.
-        if merged_backend_close is not None:
-            merged_backend_close()
         store.close()
 
     seed_result: dict[str, Any] = {
-        "papers_added": papers_added,
-        "papers_fetched": papers_fetched,
-        "papers_existing": papers_existing,
-        "papers_duplicated_in_batch": papers_dup,
-        "untitled": untitled,
+        **counts,
         "skipped_entries": source.skipped_entries,
         "load_warnings": load_warnings,
-        "total_papers": total_papers,
-        "round": new_round,
-        "reseeded": current_state is not None,
     }
 
     if resolve_data is not None:
         seed_result["resolve"] = resolve_data
+    if hydrate_data is not None:
+        seed_result["hydrate"] = hydrate_data
 
     return seed_result
 
 
-def preview_seed_query(
-    equation: str,
+# Función núcleo: siembra desde una lista de referencias (ADR 0068)
+
+
+def run_seed_from_list(
+    store_path: str | Path,
+    list_path: str | Path,
     *,
-    native: bool = False,
-    exclude: list[str] | None = None,
-    min_year: int | None = None,
-    max_year: int | None = None,
+    min_confidence: float = DEFAULT_MIN_CONFIDENCE,
+    label: str | None = None,
+    email: str | None = None,
+    transport: Any = None,
     provider: Provider = DEFAULT_PROVIDER,
+    workspace_provider: Provider | None = None,
 ) -> dict[str, Any]:
-    """Traduce la ecuación a la query del proveedor SIN fetchear ni tocar el corpus.
+    """Siembra las obras de una lista (DOI, arXiv, id de OpenAlex o cita libre).
 
-    #287 fricción #2: la semántica AND de ``--equation`` era opaca hasta gastar
-    la llamada (el eco ``Query ejecutada:`` llegaba después). Este preview
-    (dry-run) devuelve la query ejecutada y el reporte de traducción para que un
-    agente razone la ecuación antes de consumir cuota del rate limit.
-
-    Función pura: solo traduce (``_translate``); no abre store ni hace red.
-
-    Con un proveedor sin ``seed_filters`` (S2, ADR 0042 D3) la query se devuelve
-    nativa y el ``translation_report`` declara "sin traducción"; los flags de
-    filtro fallan antes (``DependencyError``).
+    Resuelve cada entrada (``_seed_lists.resolve_reference_list``), trae el
+    registro completo de lo resuelto como semillas y guarda la lista como una
+    ecuación (``raw_query = "list:<archivo>"``, ``params`` con cada resolución y
+    su confianza) para que ``--label`` y la procedencia funcionen igual que con
+    ``--equation``. Lo no resuelto no se siembra: se reporta.
 
     Returns:
-        Dict con ``preview=True``, ``executed_query`` y ``translation_report``.
+        Los conteos de ``seed`` (``papers_added``… ``reseeded``) más ``list``
+        (resumen), ``resolved``, ``unresolved``, ``label``, ``equation_id`` y
+        ``seeded`` (``False`` si nada se resolvió: el store no se toca).
 
     Raises:
-        DataError: Si la ecuación está vacía.
-        DependencyError: Si el proveedor no soporta los flags pedidos.
+        DataError: Lista inexistente, vacía o con encabezado no reconocido.
+        DependencyError: El proveedor no declara ``seed_list``.
+        NetworkError: Falla la red contra OpenAlex.
     """
-    if not equation or not equation.strip():
-        raise DataError("La ecuación de búsqueda no puede estar vacía.")
+    from bib2graph.cli.commands._seed_lists import (
+        load_list_or_fail,
+        resolve_reference_list,
+    )
+    from bib2graph.sources.base import new_equation_id
 
-    require(provider, Capability.SEED)
-    if not has(provider, Capability.SEED_FILTERS):
-        if native or exclude or min_year is not None or max_year is not None:
-            require(provider, Capability.SEED_FILTERS)
-        # Reporte honesto por proveedor (query nativa, sin traducción WoS).
-        if provider is Provider.DOAJ:
-            from bib2graph.sources.doaj import TRANSLATION_REPORT_LINE
-        else:
-            from bib2graph.sources.semanticscholar import TRANSLATION_REPORT_LINE
+    require(provider, Capability.SEED_LIST)
+    entries = load_list_or_fail(str(list_path))
+    label = (label or "").strip() or None
+    source = make_source(provider, email=email, transport=transport)
+    resolution = resolve_reference_list(entries, source, min_confidence=min_confidence)
+    resolved = resolution["resolved"]
+    unresolved = resolution["unresolved"]
 
+    equation_id = new_equation_id()
+    created_at = datetime.now(UTC).isoformat()
+    ids = list(dict.fromkeys(r["openalex_id"] for r in resolved))
+    corpus = (
+        source.fetch_works_by_ids(
+            ids, source_kind="seed_equation", equation_id=equation_id
+        )
+        if ids
+        else None
+    )
+    if corpus is not None:
+        found = set(corpus.to_arrow().column("source_id").to_pylist())
+        missing = [r for r in resolved if r["openalex_id"] not in found]
+        for r in missing:
+            unresolved.append(
+                {
+                    "line": r["line"],
+                    "input": r["input"],
+                    "kind": r["kind"],
+                    "reason": f"{r['openalex_id']} no está en OpenAlex",
+                    "best_candidate": None,
+                }
+            )
+        resolved = [r for r in resolved if r["openalex_id"] in found]
+        unresolved.sort(key=lambda u: int(u["line"]))
+    distinct = len({r["openalex_id"] for r in resolved})
+
+    by_method: dict[str, int] = {}
+    for r in resolved:
+        by_method[r["method"]] = by_method.get(r["method"], 0) + 1
+    data: dict[str, Any] = {
+        "list": {
+            "path": str(list_path),
+            "entries": len(entries),
+            "resolved": len(resolved),
+            "distinct": distinct,
+            "unresolved": len(unresolved),
+            "by_method": by_method,
+            "min_confidence": min_confidence,
+        },
+        "resolved": resolved,
+        "unresolved": unresolved,
+        "label": label,
+        "equation_id": None,
+        "seeded": False,
+    }
+    if corpus is None or not resolved:
+        data.update(
+            {
+                "papers_added": 0,
+                "papers_fetched": 0,
+                "papers_existing": 0,
+                "papers_duplicated_in_batch": 0,
+                "untitled": 0,
+            }
+        )
+        return data
+
+    params = {
+        "kind": "list",
+        "path": str(list_path),
+        "min_confidence": min_confidence,
+        "resolved": [
+            {k: r[k] for k in ("line", "method", "openalex_id", "confidence")}
+            for r in resolved
+        ],
+        "unresolved_lines": [u["line"] for u in unresolved],
+    }
+    store = open_store(store_path, provider, workspace_provider or provider)
+    try:
+        counts = _ingest_seed(store, corpus)
+        store.backend.persist_equation(
+            equation_id,
+            engine=provider.value,
+            raw_query=f"list:{Path(list_path).name}",
+            params_json=json.dumps(params, ensure_ascii=False),
+            label=label,
+            created_at=created_at,
+        )
+    finally:
+        store.close()
+    data.update(counts)
+    data["equation_id"] = equation_id
+    data["seeded"] = True
+    return data
+
+
+def _preview_from_list(
+    list_path: str,
+    *,
+    provider: Provider,
+    offline: bool,
+    min_confidence: float,
+    email: str | None,
+) -> dict[str, Any]:
+    """``--from-list --preview``: resuelve sin sembrar; ``--offline`` solo parsea."""
+    from bib2graph.cli.commands._seed_lists import (
+        load_list_or_fail,
+        parsed_only,
+        resolve_reference_list,
+    )
+
+    entries = load_list_or_fail(list_path)
+    summary: dict[str, Any] = {
+        "path": list_path,
+        "entries": len(entries),
+        "min_confidence": min_confidence,
+    }
+    if offline:
         return {
             "preview": True,
-            "executed_query": equation,
-            "translation_report": [TRANSLATION_REPORT_LINE],
+            "resolved_online": False,
+            "list": summary,
+            "entries": parsed_only(entries),
         }
-
-    from bib2graph.sources.openalex import _translate
-
-    executed_query, translation_report = _translate(
-        equation,
-        native=native,
-        exclude=exclude,
-        min_year=min_year,
-        max_year=max_year,
+    require(provider, Capability.SEED_LIST)
+    source = make_source(provider, email=email)
+    resolution = resolve_reference_list(entries, source, min_confidence=min_confidence)
+    by_method: dict[str, int] = {}
+    for r in resolution["resolved"]:
+        by_method[r["method"]] = by_method.get(r["method"], 0) + 1
+    summary.update(
+        {
+            "resolved": len(resolution["resolved"]),
+            "distinct": len({r["openalex_id"] for r in resolution["resolved"]}),
+            "unresolved": len(resolution["unresolved"]),
+            "by_method": by_method,
+        }
     )
-    return {
-        "preview": True,
-        "executed_query": executed_query,
-        "translation_report": translation_report,
-    }
+    return {"preview": True, "resolved_online": True, "list": summary, **resolution}
 
 
 def _preview_provider(ctx: click.Context, flag: str | None) -> tuple[Provider, Any]:
@@ -616,6 +785,302 @@ def _preview_provider(ctx: click.Context, flag: str | None) -> tuple[Provider, A
     except WorkspaceManifestError as exc:
         raise UsageError(str(exc)) from exc
     return resolve_provider(None, ws)
+
+
+# Ecuación desde flags / spec / lote (ADR 0067): todo pasa por ``EquationSpec``
+
+
+def _flag_fields(
+    *,
+    native: bool,
+    max_results: int | None,
+    exclude: tuple[str, ...],
+    min_year: int | None,
+    max_year: int | None,
+    types: tuple[str, ...],
+    languages: tuple[str, ...],
+    label: str | None,
+) -> dict[str, Any]:
+    """Campos de ``EquationSpec`` dados explícitamente por flag (los demás se omiten)."""
+    given: dict[str, Any] = {
+        "native": native or None,
+        "max_results": max_results,
+        "exclude": list(exclude) or None,
+        "min_year": min_year,
+        "max_year": max_year,
+        "types": list(types) or None,
+        "languages": list(languages) or None,
+        "label": label,
+    }
+    return {k: v for k, v in given.items() if v is not None}
+
+
+def _validation_message(exc: ValidationError) -> str:
+    first = exc.errors()[0]
+    field = ".".join(str(loc) for loc in first["loc"]) or "<root>"
+    return f"campo '{field}': {first['msg']}"
+
+
+def _equation_spec(
+    equation: str | None, spec_path: str | None, flags: dict[str, Any]
+) -> EquationSpec:
+    """``EquationSpec`` de ``--equation`` + flags, o de ``--spec`` con los flags encima.
+
+    Un flag dado explícitamente gana sobre el campo del YAML (nunca se ignora
+    en silencio). Tipos/idiomas inválidos → ``UsageError``; YAML inválido →
+    ``DataError``.
+    """
+    base: dict[str, Any]
+    if spec_path is not None:
+        from bib2graph.sources.equation import load_equation_spec
+
+        try:
+            base = load_equation_spec(spec_path).model_dump()
+        except (ValueError, FileNotFoundError) as exc:
+            raise DataError(str(exc)) from exc
+    else:
+        base = {"query": equation or ""}
+    try:
+        return EquationSpec(**{**base, **flags})
+    except ValidationError as exc:
+        raise UsageError(_validation_message(exc)) from exc
+
+
+def _load_batch(path: str, flags: dict[str, Any]) -> list[EquationSpec]:
+    """Lote de ``--batch``: los flags son defaults de las celdas vacías."""
+    from bib2graph.sources.equation import load_equation_batch
+
+    try:
+        return load_equation_batch(path, defaults=flags)
+    except (ValueError, FileNotFoundError) as exc:
+        raise DataError(str(exc)) from exc
+
+
+def _emit_batch_preview(
+    specs: list[EquationSpec],
+    *,
+    provider: Provider,
+    origin: Any,
+    windows: list[int],
+    offline: bool,
+    email: str | None,
+    json_output: bool,
+) -> None:
+    """Preview de cada ecuación del lote; un solo envelope con ``data.batch``."""
+    items = [
+        measure_seed_query(
+            spec, provider=provider, windows=windows, offline=offline, email=email
+        )
+        for spec in specs
+    ]
+    # Los avisos por ecuación quedan en cada ítem; al envelope suben con su etiqueta.
+    envelope_warnings = [
+        f"[{item['label']}] {w}"
+        for item in items
+        for w in (*item.get("translation_report", []), *item.get("warnings", []))
+    ]
+    data = {
+        "preview": True,
+        "count": len(items),
+        "windows": windows,
+        "batch": items,
+        "provider": provider_echo(provider, origin),
+    }
+    if json_mode(json_output):
+        emit(
+            build_envelope(
+                command="seed",
+                ok=True,
+                data=data,
+                exit_code=0,
+                warnings=envelope_warnings or None,
+            )
+        )
+    else:
+        render_batch_human(items)
+
+
+def _anchor(
+    authors_path: str | None,
+    institutions: tuple[str, ...],
+    *,
+    provider: Provider,
+    offline: bool,
+    email: str | None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Filtro nativo de ``--authors``/``--institution`` (ADR 0068).
+
+    Ambos exigen ``seed_filters`` (el filtro va nativo); ``--authors`` además
+    ``seed_list`` (ORCID y nombres se buscan en OpenAlex). Con ``offline`` no
+    se consulta nada: solo cuentan los ids ``A…`` explícitos.
+    """
+    require(provider, Capability.SEED_FILTERS)
+    if authors_path is not None:
+        require(provider, Capability.SEED_LIST)
+    source = None if offline else make_source(provider, email=email)
+    return anchored_query(authors_path, institutions, source)
+
+
+def _emit_anchor_pending(
+    block: dict[str, Any] | None, provider: Provider, origin: Any, json_output: bool
+) -> None:
+    """Roster sin ningún id confirmado: no hay qué sembrar; se muestran candidatos."""
+    data = {
+        "seeded": False,
+        "authors": block,
+        "provider": provider_echo(provider, origin),
+    }
+    warnings_ = [
+        *authors_warnings(block),
+        "Ningún autor del roster tiene id de OpenAlex confirmado: no se sembró nada.",
+    ]
+    if json_mode(json_output):
+        emit(
+            build_envelope(
+                command="seed", ok=True, data=data, exit_code=0, warnings=warnings_
+            )
+        )
+    else:
+        render_authors_human(block)
+        for w in warnings_:
+            emit_human(f"Advertencia: {w}")
+
+
+def _emit_list(data: dict[str, Any], extra: list[str], json_output: bool) -> None:
+    """Envelope / salida humana de ``--from-list`` (con o sin ``--preview``)."""
+    warnings_ = list_warnings(data) + (
+        _seed_warnings(data) if data.get("seeded") else []
+    )
+    if not data.get("preview") and not data.get("seeded"):
+        warnings_.append(
+            "Ninguna referencia de la lista se resolvió: no se sembró nada "
+            "(el corpus no cambió)."
+        )
+    warnings_ += extra
+    if json_mode(json_output):
+        emit(
+            build_envelope(
+                command="seed",
+                ok=True,
+                data=data,
+                exit_code=0,
+                warnings=warnings_ or None,
+            )
+        )
+        return
+    if data.get("preview") and not data.get("resolved_online"):
+        emit_human(f"Lista: {data['list']['entries']} referencias (sin red).")
+        for e in data["entries"]:
+            ident = e["doi"] or e["openalex_id"] or e["arxiv"] or "-"
+            emit_human(
+                f"  L{e['line']:<4} {e['kind']:<11} {ident:<28} {e['year'] or '':<5}"
+                f" {str(e['title'] or '')[:60]}"
+            )
+        return
+    render_list_human(data)
+    if data.get("seeded"):
+        _human_counts(data, " desde la lista")
+        emit_human(f"Total en corpus: {data['total_papers']}")
+    else:
+        for w in warnings_:
+            emit_human(f"Advertencia: {w}")
+
+
+def _seed_preview_cmd(
+    ctx: click.Context,
+    *,
+    source: str | None,
+    email: str | None,
+    bib_path: str | None,
+    list_path: str | None,
+    batch_path: str | None,
+    equation: str | None,
+    spec_path: str | None,
+    authors_path: str | None,
+    institutions: tuple[str, ...],
+    offline: bool,
+    windows_raw: str | None,
+    confidence: float,
+    flag_fields: dict[str, Any],
+    json_output: bool,
+) -> None:
+    """Rama ``--preview`` de ``seed``: calibra sin sembrar (no abre el store)."""
+    if bib_path is not None:
+        raise UsageError(
+            "--preview no aplica a --from-bib (no hay query que traducir). "
+            "Usalo con --equation, --spec, --from-list, --authors o --institution."
+        )
+    preview_provider, preview_origin = _preview_provider(ctx, source)
+    reject_email_for(preview_provider, email)
+    if list_path is not None:
+        data = _preview_from_list(
+            list_path,
+            provider=preview_provider,
+            offline=offline,
+            min_confidence=confidence,
+            email=email,
+        )
+        data["provider"] = provider_echo(preview_provider, preview_origin)
+        _emit_list(data, [], json_output)
+        return
+    windows = parse_windows(windows_raw)
+    if batch_path is not None:
+        _emit_batch_preview(
+            _load_batch(batch_path, flag_fields),
+            provider=preview_provider,
+            origin=preview_origin,
+            windows=windows,
+            offline=offline,
+            email=email,
+            json_output=json_output,
+        )
+        return
+    authors_block: dict[str, Any] | None = None
+    if authors_path is not None or institutions:
+        anchor, authors_block = _anchor(
+            authors_path,
+            institutions,
+            provider=preview_provider,
+            offline=offline,
+            email=email,
+        )
+        if anchor is None:
+            _emit_anchor_pending(
+                authors_block, preview_provider, preview_origin, json_output
+            )
+            return
+        spec = _equation_spec(anchor, None, {**flag_fields, "native": True})
+    else:
+        spec = _equation_spec(equation, spec_path, flag_fields)
+    data = measure_seed_query(
+        spec,
+        provider=preview_provider,
+        windows=windows,
+        offline=offline,
+        email=email,
+    )
+    data["provider"] = provider_echo(preview_provider, preview_origin)
+    if authors_block is not None:
+        data["authors"] = authors_block
+    if json_mode(json_output):
+        preview_warnings = data.pop("warnings")
+        emit(
+            build_envelope(
+                command="seed",
+                ok=True,
+                data=data,
+                exit_code=0,
+                warnings=(
+                    list(data.get("translation_report", []))
+                    + preview_warnings
+                    + authors_warnings(authors_block)
+                )
+                or None,
+            )
+        )
+    else:
+        render_authors_human(authors_block)
+        render_preview_human(data, equation=authors_path is None and not institutions)
 
 
 # Comando Click
@@ -721,9 +1186,107 @@ def _preview_provider(ctx: click.Context, flag: str | None) -> tuple[Provider, A
     is_flag=True,
     default=False,
     help=(
-        "Muestra la query que se ejecutaría en OpenAlex SIN fetchear ni tocar el "
-        "corpus (dry-run; solo con --equation/--spec). Sirve para razonar la "
-        "ecuación —los términos van en AND— antes de gastar la llamada."
+        "Calibra SIN sembrar ni tocar el corpus (solo con --equation/--spec/--batch): "
+        "muestra la query traducida, el universo (meta.count), conteos por ventana "
+        "de años y el top 10 por citas. Con --offline solo traduce (sin red)."
+    ),
+)
+@click.option(
+    "--batch",
+    "batch_path",
+    default=None,
+    type=click.Path(),
+    help=(
+        "TSV con varias ecuaciones para comparar con --preview (encabezado con "
+        "columnas de equation.yaml: query obligatoria; label, types, languages, "
+        "min_year, max_year, exclude, native, max_results opcionales; listas con |)."
+    ),
+)
+@click.option(
+    "--windows",
+    "windows_raw",
+    default=None,
+    help=(
+        "Años de corte para los conteos 'desde AÑO' del --preview, separados por "
+        "coma (default: hace 10 y hace 5 años)."
+    ),
+)
+@click.option(
+    "--offline",
+    is_flag=True,
+    default=False,
+    help="Con --preview: solo traduce la ecuación, sin consultar el universo.",
+)
+@click.option(
+    "--type",
+    "types",
+    multiple=True,
+    help=(
+        "Tipo de obra de OpenAlex (repetible o separado por coma: article,preprint). "
+        "Genera type:a|b en el filtro. Solo OpenAlex (S2/DOAJ → exit 3)."
+    ),
+)
+@click.option(
+    "--language",
+    "languages",
+    multiple=True,
+    help=(
+        "Idioma ISO 639-1 (repetible o separado por coma: es,pt). Genera "
+        "language:es|pt en el filtro. Solo OpenAlex (S2/DOAJ → exit 3)."
+    ),
+)
+@click.option(
+    "--label",
+    "label",
+    default=None,
+    help=(
+        "Etiqueta de la ecuación (p. ej. un pilar o bloque). Se guarda con la "
+        "ecuación y agrupa `b2g read stats --group-by label`."
+    ),
+)
+@click.option(
+    "--from-list",
+    "list_path",
+    default=None,
+    type=click.Path(),
+    help=(
+        "Lista de referencias a sembrar: .txt (una por línea) o .csv/.tsv con "
+        "columnas doi, arxiv, openalex_id, title, year, author o citation. Cada "
+        "entrada se resuelve por DOI, arXiv, id de OpenAlex o, si es una cita "
+        "libre, por título+año con confianza; lo no resuelto se reporta y no se "
+        "siembra. Solo OpenAlex."
+    ),
+)
+@click.option(
+    "--min-confidence",
+    "min_confidence",
+    type=click.FloatRange(0.0, 1.0),
+    default=None,
+    help=(
+        "Con --from-list: confianza mínima (0-1) para aceptar una cita libre "
+        f"resuelta por título (default {DEFAULT_MIN_CONFIDENCE})."
+    ),
+)
+@click.option(
+    "--authors",
+    "authors_path",
+    default=None,
+    type=click.Path(),
+    help=(
+        "Roster de autores (.csv/.tsv con columnas openalex_id, orcid, name; o "
+        ".txt con uno por línea) → siembra sus obras (authorships.author.id). Los "
+        "ORCID se resuelven a id; los nombres sin id NO se siembran: se listan "
+        "con candidatos (ORCID, afiliación, obras) para que confirmes el id."
+    ),
+)
+@click.option(
+    "--institution",
+    "institutions",
+    multiple=True,
+    help=(
+        "ROR (0abcdef12 o https://ror.org/0abcdef12) o id I… de OpenAlex → siembra "
+        "las obras con autores de esa institución (repetible; combinable con "
+        "--authors, que la intersecta)."
     ),
 )
 @source_option
@@ -743,16 +1306,35 @@ def seed_cmd(
     max_year: int | None,
     do_resolve: bool,
     preview: bool,
+    batch_path: str | None,
+    windows_raw: str | None,
+    offline: bool,
+    types: tuple[str, ...],
+    languages: tuple[str, ...],
+    label: str | None,
+    list_path: str | None,
+    min_confidence: float | None,
+    authors_path: str | None,
+    institutions: tuple[str, ...],
     source: str | None,
     json_output: bool,
 ) -> None:
-    """Siembra el corpus. Exactamente uno de los tres modos es requerido.
+    """Siembra el corpus. Exactamente uno de los modos es requerido.
 
     \b
     Modos mutuamente excluyentes:
       --equation '<texto>'    siembra desde OpenAlex con la ecuación dada.
       --spec equation.yaml    siembra desde OpenAlex con parámetros del YAML.
       --from-bib archivo.bib  siembra desde un archivo BibTeX local (sin red).
+      --from-list refs.txt    siembra una lista de DOI/arXiv/ids/citas libres.
+      --authors roster.csv    siembra las obras de un roster de autores.
+      --institution <ROR>     siembra las obras de una institución.
+      --batch ecuaciones.tsv  compara varias ecuaciones (solo con --preview).
+
+    \b
+    Calibrar antes de sembrar (no escribe nada):
+      b2g seed --equation '"policy mix"' --preview
+      b2g seed --preview --batch ecuaciones.tsv --windows 2016,2022
 
     \b
     --from-bib sin --resolve NO toca la red, pero deja un corpus de solo
@@ -772,43 +1354,77 @@ def seed_cmd(
       b2g seed --equation "unequal exchange"
       b2g seed --spec equation.yaml
       b2g seed --from-bib semillas.bib
+      b2g seed --from-list semillas.txt --preview
+      b2g seed --authors roster.csv --min-year 2010
+      b2g seed --institution 0abcdef12 --type article
       b2g seed --equation "ecological debt" --source s2
       b2g seed --equation 'bibjson.title:"pensamiento complejo"' --source doaj
     """
-    modes_given = sum(
-        [equation is not None, spec_path is not None, bib_path is not None]
-    )
-    if modes_given == 0:
+    anchored = authors_path is not None or bool(institutions)
+    modes = {
+        "--equation": equation is not None,
+        "--spec": spec_path is not None,
+        "--from-bib": bib_path is not None,
+        "--from-list": list_path is not None,
+        "--authors/--institution": anchored,
+        "--batch": batch_path is not None,
+    }
+    active = [name for name, given in modes.items() if given]
+    if not active:
         raise UsageError(
-            "Debés especificar un modo: --equation '<texto>', --spec <equation.yaml> "
-            "o --from-bib <archivo.bib>."
+            "Debés especificar un modo: --equation '<texto>', --spec <equation.yaml>, "
+            "--from-bib <archivo.bib>, --from-list <refs.txt>, --authors <roster.csv> "
+            "o --institution <ROR> (o --batch <ecuaciones.tsv> con --preview)."
         )
-    if modes_given > 1:
-        active = []
-        if equation is not None:
-            active.append("--equation")
-        if spec_path is not None:
-            active.append("--spec")
-        if bib_path is not None:
-            active.append("--from-bib")
+    if anchored and (equation is not None or spec_path is not None):
+        raise UsageError(
+            "--authors/--institution siembran por un filtro nativo y no se "
+            "combinan con --equation/--spec. Para acotar una ecuación a una "
+            "institución, escribí el filtro nativo completo: b2g seed --native "
+            "--equation 'title_and_abstract.search:(…),"
+            "authorships.institutions.ror:https://ror.org/<ROR>'."
+        )
+    if len(active) > 1:
         raise UsageError(
             f"Los modos {' y '.join(active)} son mutuamente excluyentes. "
             "Usá exactamente uno por invocación."
         )
+    if min_confidence is not None and list_path is None:
+        raise UsageError("--min-confidence solo aplica con --from-list.")
+    if not preview:
+        preview_only = [
+            flag
+            for flag, given in (
+                ("--batch", batch_path is not None),
+                ("--windows", windows_raw is not None),
+                ("--offline", offline),
+            )
+            if given
+        ]
+        if preview_only:
+            raise UsageError(
+                f"{', '.join(preview_only)} solo aplica(n) con --preview "
+                "(calibrar sin sembrar)."
+            )
 
-    # --email se permite con --from-bib cuando se usa junto a --resolve (cierra GAP-2 / #112).
+    filter_flags = [
+        flag
+        for flag, given in (
+            ("--native", native),
+            ("--max-results", max_results is not None),
+            ("--exclude", bool(exclude)),
+            ("--min-year", min_year is not None),
+            ("--max-year", max_year is not None),
+            ("--type", bool(types)),
+            ("--language", bool(languages)),
+        )
+        if given
+    ]
+    # --email se permite con --from-bib cuando se usa junto a --resolve (GAP-2 / #112).
     if bib_path is not None:
-        openalex_flags_usados: list[str] = []
-        if native:
-            openalex_flags_usados.append("--native")
-        if max_results is not None:
-            openalex_flags_usados.append("--max-results")
-        if exclude:
-            openalex_flags_usados.append("--exclude")
-        if min_year is not None:
-            openalex_flags_usados.append("--min-year")
-        if max_year is not None:
-            openalex_flags_usados.append("--max-year")
+        openalex_flags_usados = filter_flags + (
+            ["--label"] if label is not None else []
+        )
         if openalex_flags_usados:
             raise UsageError(
                 f"Los flags {', '.join(openalex_flags_usados)} son exclusivos del modo "
@@ -820,68 +1436,50 @@ def seed_cmd(
                 "resolución DOI→source_id). "
                 "Usá: b2g seed --from-bib <archivo> --resolve --email <tu@email.com>"
             )
-    else:
-        if do_resolve:
-            raise UsageError(
-                "--resolve solo es válido con --from-bib. "
-                "Para un corpus existente, corré b2g seed --from-bib <archivo> --resolve "
-                "de nuevo (idempotente: solo resuelve los DOIs pendientes)."
-            )
+    elif do_resolve:
+        raise UsageError(
+            "--resolve solo es válido con --from-bib. "
+            "Para completar abstract/referencias de un corpus existente, usá "
+            "`b2g hydrate`."
+        )
+    if list_path is not None and filter_flags:
+        raise UsageError(
+            f"{', '.join(filter_flags)} no aplica(n) con --from-list: la lista fija "
+            "qué obras se siembran. Filtrá después con `b2g curate filter`."
+        )
+    confidence = (
+        min_confidence if min_confidence is not None else DEFAULT_MIN_CONFIDENCE
+    )
 
-    # #287 fricción #2: --preview traduce y muestra la query sin fetchear ni
-    # tocar el corpus (dry-run). Corta antes de resolver workspace: es puro.
+    # #287 fricción #2: --preview calibra sin sembrar ni tocar el corpus (dry-run).
+    # Corta antes de resolver workspace: es puro.
     if preview:
-        if bib_path is not None:
-            raise UsageError(
-                "--preview no aplica a --from-bib (no hay query que traducir). "
-                "Usalo con --equation o --spec."
-            )
-        preview_provider, preview_origin = _preview_provider(ctx, source)
-        reject_email_for(preview_provider, email)
-        if spec_path is not None:
-            from bib2graph.sources.equation import load_equation_spec
-
-            try:
-                spec = load_equation_spec(spec_path)
-            except (ValueError, FileNotFoundError) as exc:
-                raise DataError(str(exc)) from exc
-            data = preview_seed_query(
-                spec.query,
-                native=spec.native,
-                exclude=spec.exclude if spec.exclude else None,
-                min_year=spec.min_year,
-                max_year=spec.max_year,
-                provider=preview_provider,
-            )
-        else:
-            data = preview_seed_query(
-                equation,  # type: ignore[arg-type]  # equation is not None here
+        _seed_preview_cmd(
+            ctx,
+            source=source,
+            email=email,
+            bib_path=bib_path,
+            list_path=list_path,
+            batch_path=batch_path,
+            equation=equation,
+            spec_path=spec_path,
+            authors_path=authors_path,
+            institutions=institutions,
+            offline=offline,
+            windows_raw=windows_raw,
+            confidence=confidence,
+            flag_fields=_flag_fields(
                 native=native,
-                exclude=list(exclude) if exclude else None,
+                max_results=max_results,
+                exclude=exclude,
                 min_year=min_year,
                 max_year=max_year,
-                provider=preview_provider,
-            )
-        data["provider"] = provider_echo(preview_provider, preview_origin)
-        if json_mode(json_output):
-            envelope = build_envelope(
-                command="seed",
-                ok=True,
-                data=data,
-                exit_code=0,
-                warnings=list(data.get("translation_report", [])) or None,
-            )
-            emit(envelope)
-        else:
-            emit_human(f"[preview] Query que se ejecutaría: {data['executed_query']}")
-            emit_human(
-                "[preview] Los términos van en AND: agregar términos reduce los "
-                "resultados. No se fetcheó nada ni se tocó el corpus."
-            )
-            if data.get("translation_report"):
-                emit_human("Advertencias de traducción:")
-                for w in data["translation_report"]:
-                    emit_human(f"  - {w}")
+                types=types,
+                languages=languages,
+                label=label,
+            ),
+            json_output=json_output,
+        )
         return
 
     ws = resolve_workspace(ctx.obj)
@@ -923,67 +1521,75 @@ def seed_cmd(
                     f"Resolución DOI→source_id: "
                     f"{r['resolved']} resueltos de {r['total_with_doi']} con DOI."
                 )
+            if do_resolve and "hydrate" in data:
+                h = data["hydrate"]
+                emit_human(
+                    f"Registro completo: {h['hydrated']} papers completados "
+                    f"(abstract: {h['filled'].get('abstract', 0)}, referencias: "
+                    f"{h['filled'].get('references', 0)})."
+                )
             for w in bib_warnings:
                 emit_human(f"Advertencia: {w}")
         return
 
-    if spec_path is not None:
-        from bib2graph.sources.equation import load_equation_spec
-
-        try:
-            spec = load_equation_spec(spec_path)
-        except (ValueError, FileNotFoundError) as exc:
-            raise DataError(str(exc)) from exc
-
-        data = run_seed(
+    if list_path is not None:
+        data = run_seed_from_list(
             store_path,
-            spec.query,
-            native=spec.native,
+            list_path,
+            min_confidence=confidence,
+            label=label,
             email=email,
-            max_results=spec.max_results,
-            exclude=spec.exclude if spec.exclude else None,
-            min_year=spec.min_year,
-            max_year=spec.max_year,
             provider=provider,
             workspace_provider=ws_provider,
         )
         data["workspace"] = workspace_echo(ws)
         data["provider"] = provider_echo(provider, origin)
-        if json_mode(json_output):
-            envelope = build_envelope(
-                command="seed",
-                ok=True,
-                data=data,
-                exit_code=0,
-                warnings=list(data.get("translation_report", []))
-                + _seed_warnings(data)
-                + ws_warnings,
-            )
-            emit(envelope)
-        else:
-            _human_counts(data)
-            emit_human(f"Query ejecutada: {data['executed_query']}")
-            if data.get("translation_report"):
-                emit_human("Advertencias de traducción:")
-                for w in data["translation_report"]:
-                    emit_human(f"  - {w}")
-            emit_human(f"Total en corpus: {data['total_papers']}")
+        _emit_list(data, ws_warnings, json_output)
         return
 
+    authors_block: dict[str, Any] | None = None
+    if anchored:
+        anchor, authors_block = _anchor(
+            authors_path, institutions, provider=provider, offline=False, email=email
+        )
+        if anchor is None:
+            _emit_anchor_pending(authors_block, provider, origin, json_output)
+            return
+        equation, spec_path, native = anchor, None, True
+
+    spec = _equation_spec(
+        equation,
+        spec_path,
+        _flag_fields(
+            native=native,
+            max_results=max_results,
+            exclude=exclude,
+            min_year=min_year,
+            max_year=max_year,
+            types=types,
+            languages=languages,
+            label=label,
+        ),
+    )
     data = run_seed(
         store_path,
-        equation,  # type: ignore[arg-type]  # equation is not None here
-        native=native,
+        spec.query,
+        native=spec.native,
         email=email,
-        max_results=max_results,
-        exclude=list(exclude) if exclude else None,
-        min_year=min_year,
-        max_year=max_year,
+        max_results=spec.max_results,
+        exclude=spec.exclude or None,
+        min_year=spec.min_year,
+        max_year=spec.max_year,
+        types=spec.types or None,
+        languages=spec.languages or None,
+        label=spec.label,
         provider=provider,
         workspace_provider=ws_provider,
     )
     data["workspace"] = workspace_echo(ws)
     data["provider"] = provider_echo(provider, origin)
+    if authors_block is not None:
+        data["authors"] = authors_block
 
     if json_mode(json_output):
         envelope = build_envelope(
@@ -993,10 +1599,12 @@ def seed_cmd(
             exit_code=0,
             warnings=list(data.get("translation_report", []))
             + _seed_warnings(data)
+            + authors_warnings(authors_block)
             + ws_warnings,
         )
         emit(envelope)
     else:
+        render_authors_human(authors_block)
         _human_counts(data)
         emit_human(f"Query ejecutada: {data['executed_query']}")
         if data.get("translation_report"):
@@ -1004,3 +1612,5 @@ def seed_cmd(
             for w in data["translation_report"]:
                 emit_human(f"  - {w}")
         emit_human(f"Total en corpus: {data['total_papers']}")
+        for w in authors_warnings(authors_block):
+            emit_human(f"Advertencia: {w}")

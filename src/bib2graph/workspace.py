@@ -379,6 +379,16 @@ class Workspace:
             return "all"
         return seal.read_text(encoding="utf-8").strip() or "all"
 
+    def read_networks_tags(self) -> list[str]:
+        """Etiquetas con las que ``build --tag`` recortó ``networks/`` (ADR 0069 D6).
+
+        Lee ``networks/.tags`` (una por línea); sin sello → ``[]`` (sin recorte).
+        """
+        seal = self.networks_dir / ".tags"
+        if not seal.exists():
+            return []
+        return [t for t in seal.read_text(encoding="utf-8").splitlines() if t.strip()]
+
     def is_networks_cache_stale(self, live_corpus_hash: str) -> bool:
         """Verifica si la cache de redes está desactualizada respecto al corpus vivo.
 

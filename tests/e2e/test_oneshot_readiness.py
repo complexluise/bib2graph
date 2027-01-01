@@ -298,8 +298,9 @@ def test_oneshot_readiness_cycle(
     assert readiness["reason"] is not None, (
         "readiness.reason no debe ser None cuando ready=False"
     )
-    assert "--resolve" in readiness["reason"], (
-        f"readiness.reason debe mencionar '--resolve'; got: {readiness['reason']!r}"
+    # ADR 0076: el arreglo accionable es `b2g hydrate` (busca por DOI).
+    assert "b2g hydrate" in readiness["reason"], (
+        f"readiness.reason debe mencionar 'b2g hydrate'; got: {readiness['reason']!r}"
     )
 
     # --- Paso 2: seed --from-bib --resolve (DOI→source_id con mock) -------

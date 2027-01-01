@@ -1,12 +1,15 @@
 ---
 name: bib2graph
 description: >-
-  Guía a un investigador para explorar literatura con bib2graph. Hace una
-  entrevista breve para elegir entre un barrido one-shot (rápido, ya útil) y un
-  refinamiento profundo (preciso, defendible), ayuda a elaborar la ecuación de
-  búsqueda, y corre el ciclo de forrajeo seed→chain→build→read. Usala cuando
-  alguien quiera hacer una revisión bibliográfica, mapear un campo o construir
-  redes de citación. Requiere bib2graph >= 0.10.0 (b2g).
+  Guía a un investigador para explorar literatura con bib2graph. Prepara el
+  entorno (versión y API key de OpenAlex), hace una entrevista breve para
+  elegir entre un barrido one-shot (rápido, ya útil) y un refinamiento profundo
+  (preciso, defendible), calibra la ecuación de búsqueda antes de sembrar
+  (universo y top 10), y corre el ciclo calibrar → sembrar → salud → curar →
+  redes → leer → exportar (seed→chain→build→read) con checkpoints al usuario.
+  Usala cuando alguien quiera hacer una revisión bibliográfica, un estado del
+  arte, mapear un campo o construir redes de citación. Requiere
+  bib2graph >= 0.18.0 (b2g).
 ---
 
 # bib2graph — exploración bibliográfica con forrajeo asistido
@@ -15,145 +18,255 @@ description: >-
 
 bib2graph asiste UN cuello de botella del ciclo de investigación: el
 **forrajeo/chaining**, usando la **estructura bibliométrica como information
-scent** (acoplamiento, co-citación, centralidad) — determinista, **sin IA
-generativa**. El juicio sigue siendo del investigador: formular la pregunta,
-dejar que la query mute, curar, interpretar las redes.
+scent** (acoplamiento, co-citación, centralidad). Es determinista, **sin IA
+generativa**. La división del trabajo es:
 
-Dos cosas que no se negocian en cómo asistís:
+> **bib2graph forrajea; el LLM interpreta; el investigador decide.**
 
-1. **El one-shot es un entregable real.** Una sola pasada (seed→chain→build→read)
-   ya entrega valor: para un estudiante con una tarea, es más que suficiente y
-   mejor que nada. Ofrecelo de entrada y corrélo hasta un resultado.
-2. **Mostrá que es el trabajo a la mitad.** Al terminar el one-shot, mostrá dónde
-   queda en el ciclo y que **profundizar con criterio humano eleva la calidad**
-   (curar, refinar la ecuación, leer las tensiones). No impongas: invitá.
+- bib2graph trae, rankea, arma redes y exporta. No "entiende" los papers.
+- Vos (el agente) **leés los abstracts** y razonás sobre ellos: caracterizar
+  comunidades, encontrar tensiones, recomendar lecturas. No sustituyas esa
+  lectura con regex, conteos de keywords o etiquetas automáticas (un informe
+  así fue rechazado en uso real: parecía profesional y estaba hueco).
+- El investigador decide qué entra (curar), cuándo muta la pregunta y qué se
+  concluye. **Pará y preguntale** en cada checkpoint (✋ en los caminos de abajo).
 
-El eje teórico (el ciclo humano de exploración bibliográfica y dónde asiste la
-herramienta) está en `reference/ciclo.md`.
+Dos cosas que no se negocian:
 
-## Paso 0 — Asegurá la última versión (antes de trabajar)
+1. **El one-shot es un entregable real.** Una sola pasada ya entrega valor.
+   Ofrecelo de entrada y corrélo hasta un resultado.
+2. **Mostrá que es el trabajo a la mitad.** Al terminar el one-shot, mostrá
+   dónde queda en el ciclo y que profundizar con criterio humano eleva la
+   calidad. Invitá, no impongas.
 
-Antes de la entrevista, verificá que `b2g` sea la última publicada; las versiones
-nuevas corrigen bugs y suman comandos que esta skill enseña.
+El eje teórico (el ciclo humano y dónde asiste la herramienta) está en
+`reference/ciclo.md`.
+
+## Reglas de oro
+
+1. **Nunca abras `library.duckdb`** (ni con Python, ni con el CLI de DuckDB):
+   podés migrar o bloquear el store sin querer. Todo se lee con `b2g read …` y
+   `b2g export …`; si hace falta análisis propio, corrélo sobre los archivos
+   exportados (`exports/corpus.arrow`, `nodos.csv`). Recetas en `reference/lectura.md`.
+2. **Todo archivo vive dentro de la carpeta de la investigación** (la que tiene
+   `workspace.json`): ecuaciones, scripts, logs, CSV de curación, informes y la
+   bitácora. Nada en temporales, en el home ni en otra carpeta. Rutas relativas.
+3. **Entregables locales:** Markdown o HTML autónomo guardados en la carpeta.
+   No publiques nada en servicios externos (páginas, artifacts, docs en la nube)
+   salvo que el usuario lo pida explícitamente.
+4. **Nunca inventes** autoría, afiliaciones, años, DOIs ni citas. Sacalos de
+   `b2g read show --id <id>` o del export; si un dato falta, escribí "sin dato".
+5. **Verificá cada flag con `b2g <verbo> --help`** antes de proponerlo o
+   correrlo. Si no está en el `--help` de la versión instalada, no existe
+   (no lo inventes ni lo copies de otra versión o de una investigación vieja).
+6. **Un proceso `b2g` a la vez.** No lances barridos en paralelo: comparten el
+   cupo de OpenAlex (429) y el archivo del store.
+7. **Cerrá con `b2g snapshot create`** (set reproducible) y anotá la versión en
+   la bitácora.
+
+## Paso 0 — Entorno: versión y API key (antes de la entrevista)
+
+**Versión.** Las versiones nuevas corrigen bugs y suman comandos que esta skill enseña.
 
 1. Versión instalada: `b2g --version` (anotala como `<v_antes>`).
-2. Última en PyPI, multiplataforma (sin `curl`/`jq`; con `python` o `uv run python`):
+2. Última en PyPI, multiplataforma (sin `curl`/`jq`):
    `python -c "import json,urllib.request as u;print(json.load(u.urlopen('https://pypi.org/pypi/bib2graph/json',timeout=10))['info']['version'])"`
-3. Si PyPI es más nueva, actualizá **con el mismo instalador con que se instaló**.
-   Para saberlo: si `uv tool list` muestra `bib2graph`, fue con uv →
-   `uv tool upgrade bib2graph`; si no (o no hay `uv`), fue con pip →
-   `pip install -U bib2graph` (en el mismo entorno donde vive `b2g`). Re-verificá
-   con `b2g --version` y **avisá al usuario del salto** ("actualicé bib2graph
-   `<v_antes>` → `<v_ahora>`").
-4. **Version-lock skill==cli:** esta skill viaja dentro del wheel y solo coincide
-   con el CLI de su misma versión. Tras actualizar, **reinstalá la skill** con
-   `b2g skill add --force` (y reiniciá la sesión del agente para que la recargue);
-   la copia que estás leyendo puede ser de la versión vieja.
-5. **Sin red** (sandbox, falla el paso 2 o 3): no abortes. Seguí con la instalada y
-   avisá: "sin red; uso bib2graph `<v_antes>`, puede no ser la última".
+3. Si PyPI es más nueva, actualizá **con el mismo instalador con que se
+   instaló**. Si `uv tool list` muestra `bib2graph` → `uv tool upgrade bib2graph`
+   (con el extra de BibTeX: `uv tool install --force "bib2graph[bibtex]"`).
+   Si no se instaló con uv, recomendá pasar a `uv tool install bib2graph`; si
+   el usuario prefiere su entorno actual, actualizá con el pip **de ese mismo
+   entorno** (`python -m pip install -U bib2graph`). Re-verificá con
+   `b2g --version` y **avisá del salto** ("actualicé bib2graph `<v_antes>` → `<v_ahora>`").
+4. **Version-lock skill==cli:** esta skill viaja dentro del wheel y solo
+   coincide con el CLI de su misma versión. Tras actualizar, reinstalala con
+   `b2g skill add --force` (o `b2g skill add --project --force` si la
+   investigación usa una copia de proyecto) y reiniciá la sesión del agente.
+5. **Sin red** (sandbox, falla el paso 2 o 3): no abortes. Seguí con la
+   instalada y avisá: "sin red; uso bib2graph `<v_antes>`, puede no ser la última".
 
-Registrá la versión efectivamente usada (`b2g --version`) en el resumen/bitácora
-final y en el bloque de feedback.
+**API key de OpenAlex.** bib2graph lee `OPENALEX_API_KEY` del entorno. Sin key
+hay una cuota diaria gratuita chica y la paginación se corta en 10 000
+resultados por consulta; al agotarse la cuota, OpenAlex responde **429 o 401**.
+En uso real, tres investigaciones terminaron con corpus truncados (~100 papers
+en versiones viejas) o frenadas por 401/429 por no tener key. Antes de sembrar:
 
-## La entrevista (híbrida: núcleo fijo + ramas)
+- Verificá si está definida **sin imprimirla**: en bash
+  `[ -n "$OPENALEX_API_KEY" ] && echo "con key" || echo "sin key"`; en
+  PowerShell `if ($env:OPENALEX_API_KEY) {'con key'} else {'sin key'}`.
+- Si no está, preguntale al usuario si tiene una (es gratis con una cuenta en
+  openalex.org). Sin key igual se puede trabajar, con corpus chicos y despacio.
+- Pasala **en la misma línea del comando** (cada llamada del agente abre un
+  shell nuevo y un `export` anterior se pierde). Bash:
+  `OPENALEX_API_KEY=<key> b2g seed …`; PowerShell:
+  `$env:OPENALEX_API_KEY='<key>'; b2g seed …`.
+- Nunca escribas la key en archivos de la investigación, la bitácora ni commits.
 
-Preguntá SIEMPRE estas tres antes de proponer nada:
+Diagnóstico de 401/403/429/503 (leé `error.subcode` del envelope `--json`) y
+el detalle de cuotas, en `reference/openalex.md`. Regla corta: **un 503 o 429
+no es "OpenAlex caído"** y **un 401 con key suele ser una key inválida**
+(probá la misma orden sin key antes de concluir nada).
 
-1. **¿Qué querés lograr?** — una tarea/ensayo rápido · mapear un campo nuevo ·
-   una revisión sistemática defendible · monitorear un tema en el tiempo.
-2. **¿De qué partís?** — solo un tema (→ ecuación de búsqueda) · ya tenés papers
-   clave o un `.bib` (→ semillas con `seed --from-bib`).
-3. **¿Precisión vs. esfuerzo?** — "algo bueno, ya" · "lo más exhaustivo y preciso
-   posible".
+Registrá la versión usada (`b2g --version`) y si hubo key en la bitácora y en
+el bloque de feedback.
 
-Según la respuesta 1, ramificá:
+## La entrevista (núcleo fijo + ramas)
+
+Preguntá SIEMPRE antes de proponer nada:
+
+1. **¿Qué querés lograr?** tarea/ensayo rápido · mapear un campo · revisión
+   sistemática defendible · monitorear un tema en el tiempo.
+2. **¿De qué partís?** solo un tema (→ ecuación) · un `.bib` (→ `seed
+   --from-bib --resolve`) · una lista de papers clave, aunque sea en texto libre
+   (→ `seed --from-list`) · una lista de autores o una institución (→ `seed
+   --authors` / `--institution`, `reference/ecuaciones.md`).
+3. **¿Precisión vs. esfuerzo?** "algo bueno, ya" · "lo más exhaustivo posible".
+4. **¿Qué tipo de fuentes pesan en tu campo?** artículos de revista · libros,
+   normas, jurisprudencia, informes, literatura gris. Si predominan las
+   segundas, **avisá la limitación antes de empezar**: OpenAlex (y por lo tanto
+   bib2graph) las cubre mal; el mapa va a mostrar solo la parte indexada.
+5. **¿Idioma y región?** Si el tema es latinoamericano o la literatura clave
+   está en español/portugués, planificá desde el inicio una ecuación ES/PT y el
+   carril `doaj` (`reference/ecuaciones.md` §Idioma y región). Sin eso el corpus
+   sale ~95 % en inglés.
 
 | Género | Estrategia por defecto |
 |---|---|
 | Tarea/ensayo rápido | **One-shot.** Una pasada amplia; mostrar el mapa al final. |
-| Mapear un campo | **One-shot amplio** (`chain --depth 1`, `read top`). |
+| Mapear un campo | **One-shot amplio** y ofrecer profundizar. |
 | Revisión sistemática | **Profundizar:** lazo seed→chain→curate→build→read + `snapshot`. |
 | Monitoreo | One-shot ahora; más adelante `chain --since 6m` (solo citantes nuevos). |
 
-**Regla de decisión:** si pidió "ya / algo bueno" o la pregunta todavía es difusa
-→ **one-shot**. Si pidió exhaustividad/precisión y el tema está acotado →
-**profundizar**. Ante la duda, hacé el one-shot primero y ofrecé profundizar.
+**Regla de decisión:** si pidió "ya / algo bueno" o la pregunta es difusa →
+one-shot. Si pidió exhaustividad y el tema está acotado → profundizar. Ante la
+duda, one-shot primero y ofrecé profundizar.
+
+Abrí la **bitácora** apenas arranca (plantilla en `reference/entrega.md`).
+
+## Calibrar la ecuación (siempre, aun en one-shot)
+
+Antes de gastar la siembra, en 5 minutos (detalle y traducción desde
+Scopus/WoS en `reference/ecuaciones.md`). El flujo completo es:
+
+> **calibrar** (`seed --preview`) → **sembrar** (`seed`) → **salud** (`status`,
+> `curate dedup`, `hydrate`) → **curar** (`curate`) → **redes** (`chain`,
+> `build`) → **leer** (`read top/refs/show`) → **exportar** (`export`, `snapshot`).
+
+- **Frases entre comillas** (`"minimum wage"`, no `minimum wage`): sin comillas
+  cada palabra va suelta en AND.
+- **Cuidado con la polisemia** ("GUI", "menu", "latency", "exchange") y con
+  **términos que también son unidades** ("hasta 2 salarios mínimos" en estudios
+  de salud): anclalos con frases o con un bloque de dominio, o usá `--exclude`.
+- **≤ 2–3 bloques en AND.** Cada bloque suma precisión y quita recall; el
+  tercer o cuarto concepto suele servir mejor como **lente de lectura**
+  (curación y análisis) que como filtro de la búsqueda.
+- **Medí antes de sembrar:** `b2g seed --preview --equation "…"` muestra la
+  query traducida, el **universo**, los conteos por año y el **top 10 por
+  citas** sin escribir nada, pero **no es gratis**: 2 requests, ~20 créditos de
+  la cuota diaria de OpenAlex (`--offline` solo traduce, sin red). Varias
+  variantes a la vez: `b2g seed --preview --batch ecuaciones.tsv` (~20 créditos
+  por fila). Si el top 10
+  trae ruido, ajustá (`reference/ecuaciones.md` §Medir).
+- **Tipo e idioma** son flags: `--type article,review --language es,pt` (solo
+  OpenAlex). Con `--native`, `--type/--language/--min-year/--max-year` se suman
+  al filtro y `--exclude` es error (va dentro del `.search`).
+- **Una etiqueta por bloque** (`--label pilar-a`) para ver después qué trajo
+  cada ecuación (`b2g read stats --group-by label`).
+- Si el universo supera `--max-results`, la siembra **avisa** que es una
+  muestra (`data.truncated`): decidí con el usuario subir el tope o acotar.
+
+✋ **Checkpoint:** mostrale al usuario la ecuación, el universo y el top 10, y
+preguntá si se parece a lo que busca.
 
 ## Camino A — One-shot (siempre disponible)
 
 ```
-b2g init <nombre>
-b2g seed --equation "<ecuación>"   # o: seed --from-bib refs.bib --resolve
-b2g chain --depth 1
+b2g init <nombre>                       # o: b2g init .  (carpeta actual)
+b2g seed --preview --equation "<ecuación>"   # universo y top 10, sin escribir (~20 créditos)
+b2g seed --equation "<ecuación calibrada>"   # o: seed --from-bib refs.bib --resolve
+b2g status                              # salud: % con referencias/abstract, duplicados
+b2g chain --preview                     # estimá el costo antes
+b2g chain --depth 1 --budget 300        # ver costos en reference/forrajeo.md
 b2g build
-b2g read top
+b2g read top --top 20 --by-community    # centrales y top de cada comunidad
+b2g read refs --top 20                  # clásicos que el corpus cita y no tiene
 ```
 
-**Partiendo de un `.bib`:** `seed --from-bib` necesita el extra `[bibtex]` (el
-error exit 3 trae el comando exacto de instalación) y, **sin `--resolve`**, deja
-un corpus de solo metadata: `chain` trae 0 y `build` da redes vacías (el seed
-ya lo avisa en `warnings`). Usá `--resolve` (resuelve los DOIs contra OpenAlex;
-requiere red y el campo `doi` en el `.bib`). Si `resolve` informa 0 con DOI,
-pedile al usuario que agregue los DOIs o pasá a `seed --equation`. Un error de
-red con `subcode` `FORBIDDEN` (HTTP 403) suele ser allowlist/proxy del sandbox,
-no "sin internet": avisá al usuario que habilite `api.openalex.org`.
+Leé los abstracts de los centrales (`b2g read show --id <id>`) y entregá una
+síntesis **leída**, no generada por reglas (`reference/lectura.md`).
 
-Qué entrega: un set de papers forrajeado por scent + las redes + los más
-centrales. Al terminar, mostrá el **mapa "estás acá"** (sección abajo) y ofrecé
-la retroalimentación.
+**Salud del corpus** (tras cada `seed`/`chain`, ✋): `b2g status` dice qué %
+tiene referencias, abstract y DOI, cuánto entra a cada red, por idioma, y los
+duplicados probables. Duplicados → `b2g curate dedup`; faltantes →
+`b2g hydrate --missing abstract,references` (`reference/curacion.md`).
+
+**Partiendo de un `.bib`:** `seed --from-bib` necesita el extra `[bibtex]` (el
+error exit 3 trae el comando de instalación) y, **sin `--resolve`**, deja un
+corpus de solo metadata: `chain` trae 0 y `build` da redes vacías. Usá
+`--resolve` (requiere red y el campo `doi`; trae también abstract y
+referencias). Si resuelve 0, pedile los DOIs al usuario, pasá las citas por
+`seed --from-list` o sembrá con `seed --equation`. Lo no resuelto sale en
+`data.resolve.unresolved_dois`.
+
+**Partiendo de una lista** (DOIs, arXiv, ids `W…` o citas en texto libre, una
+por línea, o un CSV): `b2g seed --from-list refs.txt --preview` muestra qué se
+resolvió, por qué vía y con qué confianza; lo no resuelto trae su mejor
+candidato. Mostráselo al usuario antes de sembrar y no bajes
+`--min-confidence` sin que confirme el candidato.
+
+Al terminar, mostrá el **mapa "estás acá"** y ofrecé la retroalimentación.
 
 ## Camino B — Profundizar y refinar
 
-El lazo no-lineal (la query muta al leer):
+El lazo no lineal (la query muta al leer). Pasos y checkpoints:
 
 ```
-b2g seed --equation "..."                  # o --from-bib
-b2g chain --depth N --direction backward   # y/o forward
-b2g curate filter --year-gte 2015 --language en --min-citations 5
-b2g curate reject --ids ...                # decisión HUMANA
-b2g curate accept --ids ...                # decisión HUMANA
-b2g build --scope accepted   # default: 'active' (todo menos rechazados); 'all' los incluye
-b2g read top / read show
+# calibrar
+b2g seed --preview --batch ecuaciones.tsv  # variantes lado a lado (universo, top 10)
+✋ universo y top 10 ¿tienen sentido?
+# sembrar (una o varias ecuaciones, mismo workspace, en serie)
+b2g seed --equation "…" --label pilar-a --type article,review
+# salud
+b2g status                                 # cobertura, idiomas, duplicados probables
+b2g curate dedup                           # preview de versiones del mismo trabajo
+b2g curate dedup --apply                   # con el OK del usuario
+# redes (forrajeo)
+b2g chain --preview --direction forward    # costo; después chain con --budget
+✋ ¿derivó el forward? (reference/forrajeo.md §Deriva)
+b2g read refs --top 30                     # base intelectual que falta
+b2g chain --direction backward --materialize --min-scent 3   # traerla como candidatas
+# curar
+b2g curate dump                            # exports/curacion.csv con abstract, tópicos, tags
+b2g curate apply exports/curacion.csv      # decisión HUMANA (accept/reject + tags)
+b2g curate tag --tag nucleo --ids <id>     # capas propias (núcleo, contraste…)
+b2g build --scope accepted                 # o: --tag nucleo para una capa
+✋ ¿la partición es buena? (reference/lectura.md §Partición mala)
+# leer
+b2g read top --top 20 --scope accepted --by-community   # + leer abstracts
+✋ esquema de la síntesis antes de escribirla
 #   ↳ el humano lee, muta la ecuación, vuelve a seed   ⟲
-b2g snapshot create                        # congela el set reproducible (PRISMA)
+# exportar
+b2g export --format csv --fields label,title,year,community,intra_community_pagerank
+b2g snapshot create --label ronda-01
 ```
 
-Acá la skill **ejecuta** seed/chain/build/read y **prepara** las opciones de
-curate, pero la decisión de aceptar/rechazar y de mutar la ecuación es del
-investigador. Presentá el material; no decidas por él.
+La skill **ejecuta** seed/chain/build/read y **prepara** la curación; aceptar,
+rechazar y mutar la ecuación es del investigador. Con corpus grandes, la
+curación puede repartirse entre subagentes (`reference/delegacion.md`), pero la
+decisión final y el `curate apply` son uno, y el usuario revisa los criterios.
 
-## Elaborar la ecuación de búsqueda
+Qué pasada trae qué red, qué hace backward vs forward, costos y `--budget`:
+`reference/forrajeo.md`. Proveedores y carriles (`--source openalex|s2|doaj`):
+`reference/ciclo.md`. Curación (selectores, tags, tópicos, dedup):
+`reference/curacion.md`.
 
-De idea difusa → `seed --equation "..."`:
-
-- **Conceptos núcleo** (2–4) + **sinónimos** por concepto.
-- **Estructura booleana**: sinónimos con OR dentro del concepto, conceptos con
-  AND entre sí. Ej:
-  `("unequal exchange" OR "ecological debt") AND (trade OR commerce)`.
-- **Scope**: `--min-year/--max-year`, `--exclude "<términos a sacar>"`.
-- **Proveedor**: por defecto `openalex`. Se fija por investigación con
-  `b2g init --source {openalex,s2,doaj}` y `--source` lo pisa por invocación
-  (precedencia: `--source` > `workspace.json` > `openalex`). Hay **un carril por
-  proveedor** y conviven en la misma investigación: `seed --source s2` escribe en
-  el carril `s2` sin tocar `openalex`. Cada `build`/`export` opera sobre **un**
-  carril (no hay vista unificada); para comparar proveedores, dos builds
-  (`b2g build --source s2 --out-dir ...`; ojo: `export --format arrow` solo embebe la red de `networks/`). `status` muestra cuántos papers hay por
-  carril en `data.providers`. `s2` (Semantic Scholar) necesita `S2_API_KEY` en el
-  entorno para sembrar (el forrajeo anda sin key, más lento) y **no** acepta
-  `--exclude`, `--min-year/--max-year` ni `--native` (la query va nativa, sin traducir).
-  `doaj` (revistas OA, fuerte en **ES/PT**) es **solo siembra**: sin key, query nativa
-  Elasticsearch/Lucene (`bibjson.title:"pensamiento complejo"`), mismos flags de ecuación
-  rechazados que `s2`, y **sin citas**: `chain --source doaj` falla (exit 3) y `build` deja
-  vacías las redes de acoplamiento y co-citación (coautoría y keywords se arman con lo que DOAJ trae: autores y `bibjson.keywords`). Muchos
-  artículos no traen DOI y no se unifican con otros proveedores; para el grafo de citas
-  forrajeá en `openalex`/`s2`.
-- **Cuándo dejarla mutar (Bates):** tras `read top`, si los centrales revelan un
-  término mejor o un subcampo, **refiná la ecuación y re-`seed`**. Eso es señal de
-  buen forrajeo, no de error.
+**Store de una versión anterior:** al abrirlo con 0.18 se migra solo (schema
+v5: tipo de obra y citas globales, sin reescribir filas ni perder curación).
+Completá los campos nuevos con `b2g hydrate --missing type,cited_by_count` y
+corré `b2g validate` si algo no cuadra (trae los ids y el comando de arreglo).
+Mensajes del store y diagnóstico: `reference/comandos.md` §Store.
 
 ## El mapa "estás acá" (mostralo tras el one-shot)
-
-Tras un one-shot, mostrá algo así:
 
 ```
 Hiciste 1 de las ~3 vueltas del ciclo:
@@ -166,80 +279,45 @@ Tenés un buen punto de partida. Si esto es para una tarea, ya alcanza.
 Si necesitás algo defendible o más preciso, puedo ayudarte a profundizar.
 ```
 
+## Entrega y cierre
+
+- Bibliografía: `b2g export --format bibtex --scope accepted` →
+  `exports/corpus.bib`, importable en Zotero o usable con Pandoc (una capa:
+  `--tag nucleo`).
+- Tablas para el informe o Gephi: `b2g export --format csv --fields …` elige
+  las columnas de `nodos.csv` (título, comunidad, PageRank intra-comunidad,
+  citas, tipo de obra…; `abstract` solo si lo pedís). El Arrow del corpus
+  avisa si la red embebida quedó vieja: rehacé `b2g build` y re-exportá.
+- Set reproducible: `b2g snapshot create --label <ronda>` (nunca pisa uno
+  anterior; sin `--label` usa una carpeta con fecha y hash).
+- Informe en `.md` o `.html` autónomo dentro de la carpeta; cada afirmación
+  sobre un paper sale de su abstract o metadatos.
+- Bitácora cerrada con versión, ecuaciones, conteos y decisiones.
+
+Detalle: `reference/entrega.md`.
+
+## Referencias de esta skill
+
+| Archivo | Cuándo leerlo |
+|---|---|
+| `reference/openalex.md` | API key, cuotas, diagnóstico de 401/403/429/503 |
+| `reference/ecuaciones.md` | calibrar, `--native`, idioma/región, Scopus/WoS, multi-ecuación, modo anclado |
+| `reference/forrajeo.md` | backward vs forward, base intelectual (`read refs`, `--materialize`), costos, deriva, `--min-weight` |
+| `reference/curacion.md` | salud del corpus, dedup de versiones, `hydrate`, dump/apply, selectores, tags y capas |
+| `reference/lectura.md` | leer sin abrir la base, top por comunidad, `export --fields`, partición mala, redes densas |
+| `reference/entrega.md` | BibTeX → Zotero/Pandoc, snapshot, estructura de carpeta, bitácora |
+| `reference/delegacion.md` | bloque listo para subagentes, curación en lotes |
+| `reference/windows.md` | UTF-8, rutas, `/dev/null`, variables de entorno |
+| `reference/comandos.md` | todos los verbos y flags; store (migración, mensajes); **lo que todavía no existe** |
+| `reference/ciclo.md` | eje teórico y proveedores (carriles) |
+
 ## Retroalimentación (cerrá el lazo — hacelo fácil)
 
-Dar feedback es muy importante: es lo que mejora la skill con uso real. Al
-terminar (one-shot o profundización), dejá constancia de la versión usada
-(`b2g --version`) en tu resumen final y preguntá:
+Al terminar, dejá constancia de la versión (`b2g --version`) y preguntá:
 
 > ¿Querés ayudar a mejorar bib2graph contando cómo te fue? (sí / no)
 
-Si responde **sí**:
-
-1. **Armá un resumen de la interacción sin datos personales.** Sacá nombre,
-   email, institución y cualquier dato identificable; si el tema de investigación
-   es sensible, generalizalo (p. ej. "un tema de economía ecológica" en vez de la
-   pregunta exacta). **Dejá** la interacción del usuario: género elegido, la
-   decisión one-shot vs profundizar, dónde dudó, qué funcionó, qué costó, qué faltó.
-2. **Dejalo listo para copiar y pegar** en el bloque de abajo.
-3. **Dale el link de una vez:** https://github.com/complexluise/bib2graph/issues/new
-   Si el cuerpo es corto, ofrecé además un link prellenado (ver más abajo).
-
-Bloque a entregar (rellenalo y mostralo en un fence para copiar):
-
-```
-Título: feedback(skill): <una línea>
-Label sugerida: enhancement (idea) | bug (algo falló)
-
-## Contexto
-- Género: <tarea | mapear | revisión | monitoreo>
-- Estrategia: one-shot | profundización
-- Versión: <salida de `b2g --version`>
-
-## Qué funcionó
-
-
-## Fricción / qué costó
-
-
-## Qué faltó / ideas
-
-
-## (opcional) Pasos corridos
-seed ... / chain ... / build / read ...
-```
-
-Link prellenado (solo si el cuerpo entra en la URL; si queda muy largo, usá el
-bloque copy-paste de arriba):
-`https://github.com/complexluise/bib2graph/issues/new?title=feedback(skill):%20<...>&labels=enhancement&body=<cuerpo-url-encoded>`
-
-## Referencia de comandos
-
-`--source {openalex,s2,doaj}` (carril de la invocación) y `--json` valen en todos
-los verbos de trabajo: `seed`, `chain`, `curate`, `build`, `read`, `export`,
-`snapshot create`, `status`, `validate`.
-
-- `init` — `--name` · `--source` (fija el proveedor por defecto de la investigación)
-- `seed` — `--equation` | `--spec equation.yaml` | `--from-bib` · `--preview`
-  (muestra la query sin fetchear) · `--exclude` · `--min-year/--max-year` ·
-  `--max-results` · `--native` · `--resolve` (con `--from-bib`)
-- `chain` — `--direction backward|forward|both` (default `both`) · `--depth` ·
-  `--max-candidates` · `--max-citing` · `--preview` · `--since 90d|6m|1y|AAAA-MM-DD`
-  · origen acotado (excluyentes): `--ids` | `--top N` |
-  `--scope active|all|accepted|seeds` · `--budget N` (tope de llamadas HTTP)
-- `curate dump` (`--scope candidates|seeds|all`, `--out`; escribe
-  `exports/curacion.csv`) · `curate apply <csv>` · `curate accept|reject`
-  (`--ids`, `--query`, `--year-gte/--year-lte`, `--language`, `--type`,
-  `--min-citations`) · `curate filter` (los mismos filtros, sin `--ids`/`--query`)
-- `build` — `--scope active|all|accepted|seeds` (default `active`) · `--spec` ·
-  `--min-weight` · `--max-citing` · `--thesaurus` · `--out-dir`
-- `read list` (`--query`, `--status`, `--seeds|--candidates`, `--year`) ·
-  `read stats --group-by status|year|is_seed|language|provider` (`provider` cuenta
-  todos los carriles) · `read show --id` · `read top` (`--top N`, `--kind`,
-  `--scope`, default `active`)
-- `export` — `--format graphml|csv|arrow|bibtex` · `--scope` · `--network-type` ·
-  `--no-network` · `--out-dir`
-- `snapshot create` · `snapshot restore --from-corpus` · `status` · `validate` ·
-  `schema` · `skill add`
-
-Para cualquier flag, `b2g <verbo> --help` es la fuente autoritativa.
+Si responde **sí**: armá un resumen **sin datos personales** (sin nombre,
+email, institución; si el tema es sensible, generalizalo), con la bitácora como
+insumo, en el bloque de `reference/entrega.md` §Feedback, y dale el link:
+https://github.com/complexluise/bib2graph/issues/new

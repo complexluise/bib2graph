@@ -23,8 +23,8 @@
   de un **workspace** (carpeta con `workspace.json`, ADR 0029; `--store` y el modo `.duckdb` suelto
   no existen, un `.duckdb` legacy se adopta con `b2g init .`).
 - **Superficie CLI (verificable con `b2g --help`):** verbos del ciclo `init`, `seed`, `chain`,
-  `build`, `export`, `status`, `validate` + grupos noun-verb `read {list,stats,show,top}`,
-  `curate {dump,apply,accept,reject,filter}`, `snapshot {create,restore}` + meta `skill add`
+  `hydrate`, `build`, `export`, `status`, `validate` + grupos noun-verb `read {list,stats,show,top,refs}`,
+  `curate {dump,apply,accept,reject,tag,filter,dedup}`, `snapshot {create,restore}` + meta `skill add`
   (ADR 0039/0046) y `schema` (contrato del envelope, ADR 0045). **No quedan aliases deprecados**:
   los verbos sueltos (`accept`/`reject`/`filter`/`inspect`/`monitor`/`networks`/`enrich`/`restore`/
   `resolve`) y `--corpus-scope` se retiraron en 0.11.0. Flags: `docs/API.md` §Convenciones CLI.
@@ -37,9 +37,10 @@
   `doaj` es solo siembra (sin citas). Proveedores y capacidades en `sources/registry.py`.
 - **Identidad y store** (ADR 0036/0053/[0054](docs/decisiones/0054-normalizador-unico-doi-migracion-v4.md)):
   precedencia `doi:` > `src:` > `tt:` (clave título+año normalizada fuerte); **un solo
-  normalizador de DOI** (`constants.normalize_doi`); **store `schema_version` 4** con migración
-  automática al abrir un store `"1"`–`"3"` (BREAKING para stores viejos); un snapshot `< "4"` se
-  normaliza al leerlo.
+  normalizador de DOI** (`constants.normalize_doi`); **store `schema_version` 5** con migración
+  automática al abrir un store `"1"`–`"4"` (BREAKING para stores viejos); un snapshot `< "4"` se
+  normaliza al leerlo. El v5 suma `work_type` y `cited_by_count` (citas globales del proveedor) al
+  schema (ADR [0072](docs/decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md)).
 - **Equivalencias sin DOI entre carriles** (ADR
   [0055](docs/decisiones/0055-equivalencias-papers-sin-doi-entre-carriles.md)): tabla lateral
   derivada `paper_equivalences` (núcleo puro `equivalence.py`, evidencia título+año+primer autor);
@@ -56,8 +57,10 @@
   forward o de la pasada `cited_by` de `build` (ADR 0048). Normalize + dedup fuzzy corren
   automáticos en la ingesta (ADR 0031); el thesaurus es `build --thesaurus`. Curación a escala por
   CSV (`curate dump` → `exports/curacion.csv` → `curate apply`) o por selector
-  (`curate accept|reject --query/--year-gte/…`). Export de redes (GraphML/CSV) y del corpus (Arrow
-  con red tipada, BibTeX; ADR 0050/0052).
+  (`curate accept|reject --query/--year-gte/…`); etiquetas/capas con `curate tag` y `--tag` en
+  `build`/`read list`/`export` (tabla lateral `paper_tags`, ADR
+  [0069](docs/decisiones/0069-curacion-rica-etiquetas-topicos-lote-snapshot.md)). Export de redes
+  (GraphML/CSV) y del corpus (Arrow con red tipada, BibTeX; ADR 0050/0052).
 - **GUI local fuera de la librería** (ADR [0040](docs/decisiones/0040-retiro-gui-local.md)): no
   existen `b2g gui`, `api/`, `frontend/` ni el extra `[gui]`; la capa `service/` se conserva (la usa
   el CLI).
@@ -97,6 +100,27 @@
 - **Sincronía tras un cambio de código:** actualizá `docs/API.md`/`ARCHITECTURE.md`/`PRD.md` al nuevo
   presente y, si se tomó una decisión, redactá el ADR. El índice (README/AGENTS) tiene que seguir
   siendo verdad.
+
+## Privacidad — el repo es PÚBLICO (no negociable)
+
+Nada de lo que se commitea, ni lo que va en issues, PRs, comentarios o releases, puede llevar datos del
+dueño ni de terceros:
+
+- **Prohibido:** rutas locales (`C:\Users\…`, `/home/…`), emails reales, API keys o tokens, nombres de
+  personas reales que no sean autores públicos citados como tales, y nombres, rutas o citas de las
+  investigaciones privadas del dueño (aunque sirvan de "evidencia de uso real").
+- **En su lugar:** datos ficticios (`investigador@example.org`, `A0000000001`, "Ana Ejemplo") y
+  descripciones genéricas ("un store real de ~16 k papers").
+- **Tres barreras lo hacen cumplir:**
+  1. el guardarraíl de Claude Code (`.claude/hooks/guard.py`) bloquea commits, PRs, issues,
+     comentarios y escrituras en el repo;
+  2. el hook `privacy-check` de pre-commit;
+  3. el paso "Privacidad" del CI, sobre los archivos versionados y la descripción del PR.
+
+  Las tres usan `scripts/privacy_check.py`; en la máquina del dueño suman su lista privada
+  (`~/.config/b2g-privacy/denylist.txt`), que **nunca** se versiona.
+- Los scripts que publican por su cuenta (p. ej. un `subprocess` que llama a `gh api`) quedan
+  fuera del guardarraíl: pasá el texto por `scripts/privacy_check.py -` antes de publicarlo.
 
 ## Flujo de trabajo (ramas dev/main) — LEER ANTES DE TOCAR GIT
 
@@ -387,6 +411,10 @@ src/bib2graph/
                        # read_networks_corpus_hash/is_networks_cache_stale —staleness #32) +
                        # WorkspaceManifest (ADR 0029): la carpeta es la unidad de persistencia;
                        # resolución ambiente; import perezoso de DuckDBStore
+  skill/               # skill `bib2graph` vendida en el wheel (solo markdown; `b2g skill add`, ADR 0039/0046)
+  skills/              # otras skills vendidas (`b2g skill add --skill …`, ADR 0073): mapeo-estado-arte =
+                       # markdown + assets + scripts A–E con deps PEP 723 (= extra [mapeo]); NO son
+                       # paquete: fuera de mypy strict, dentro de ruff; test A→E en tests/integration/
 tests/
   unit/                # tests puros, sin red ni I/O (default)
   integration/         # red / APIs externas / Neo4j; @pytest.mark.integration

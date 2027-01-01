@@ -26,6 +26,8 @@ Lecturas del grupo ``read`` (sub-issues #156, #157):
     ``status``, ``year`` o ``is_seed``.
   - ``get_top`` — nodos más centrales de la red ``kind`` + pares de co-citación
     con título resuelto (#157).
+  - ``get_refs`` — la base intelectual: referencias no incorporadas ordenadas
+    por nº de papers del corpus que las citan, con metadatos por lote (ADR 0064).
 
 Decisiones de producto (Bifurcaciones B-G2-1/B-G2-2/B-G2-3):
   - Ronda = snapshot sellado (Opción A). ``list_rounds``/``compare_rounds``
@@ -43,12 +45,14 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bib2graph._text import text_contains
 from bib2graph.constants import (
     DEFAULT_PROVIDER,
     Col,
     NetworkKind,
     Provider,
     doi_to_url,
+    normalize_doi,
 )
 from bib2graph.schemas import parse_provenance_migrated
 from bib2graph.service._identity import resolve_ident_to_row
@@ -80,7 +84,7 @@ def _open_readonly(
     Raises:
         StoreError: Si el archivo no existe o no se puede abrir.
     """
-    from bib2graph.backends.duckdb import StoreLockedError
+    from bib2graph.backends.duckdb import StoreLockedError, StoreSchemaError
     from bib2graph.stores.duckdb import DuckDBStore
 
     if not path.exists():
@@ -90,7 +94,7 @@ def _open_readonly(
         )
     try:
         return DuckDBStore(path, provider, legacy_provider or provider)
-    except StoreLockedError as exc:
+    except (StoreLockedError, StoreSchemaError) as exc:
         raise StoreError(str(exc)) from exc
     except OSError as exc:
         raise StoreError(
@@ -145,14 +149,32 @@ def networks_cache_staleness(
     queried = provider or ws.provider
     if str(sealed_lane) != str(queried):
         return False, sealed_lane
+    sealed_scope = ws.read_networks_scope()
     store = _open_lane(ws, sealed_lane)
     try:
-        live_hash = compute_corpus_hash(
-            store.load().scoped(ws.read_networks_scope()).to_arrow()
-        )
+        live = store.load().scoped(sealed_scope)
+        # ADR 0069 D6: mismo recorte por etiquetas que selló ``build --tag``.
+        sealed_tags = ws.read_networks_tags()
+        if sealed_tags:
+            from bib2graph.tags import restrict_to_ids
+
+            live = restrict_to_ids(live, store.backend.ids_with_tags(sealed_tags))
+        live_hash = compute_corpus_hash(live.to_arrow())
+        stale = ws.is_networks_cache_stale(live_hash)
+        if stale and not sealed_tags:
+            # ADR 0075 D4 (#456 C-5): la migración del store cambia el hash sin
+            # cambiar el corpus; si la cache se selló sobre el contenido previo
+            # y nada cambió después, se re-sella en vez de avisar stale.
+            reseal = getattr(store.backend, "migration_reseal_pair", None)
+            pair = reseal(str(sealed_lane), sealed_scope) if reseal else None
+            if pair == (ws.read_networks_corpus_hash(), live_hash):
+                (ws.networks_dir / ".corpus_hash").write_text(
+                    live_hash, encoding="utf-8"
+                )
+                stale = False
     finally:
         store.close()
-    return ws.is_networks_cache_stale(live_hash), sealed_lane
+    return stale, sealed_lane
 
 
 def get_workspace(
@@ -479,7 +501,6 @@ def get_network(
         DataError: Si ``kind`` es inválido o no hay red para la ronda viva.
         StoreError: Si el store no existe o está bloqueado.
     """
-    from bib2graph.networks.analyzer import network_metrics
     from bib2graph.networks.facade import Networks
     from bib2graph.networks.spec import NetworkSpec
 
@@ -523,7 +544,8 @@ def get_network(
         for u, v, data in graph.edges(data=True)
     ]
 
-    base_metrics = network_metrics(graph)
+    # #455: las métricas ya vienen del build (antes se recalculaban aquí).
+    base_metrics = artifact.metrics
 
     n_communities: int = 0
     if artifact.communities:
@@ -535,8 +557,11 @@ def get_network(
         "density": base_metrics.get("density", 0.0),
         "num_components": base_metrics.get("num_components", 0),
         "avg_clustering": base_metrics.get("avg_clustering", 0.0),
+        "avg_clustering_method": base_metrics.get("avg_clustering_method", "exact"),
         "n_communities": n_communities,
     }
+    if "avg_clustering_trials" in base_metrics:
+        metrics["avg_clustering_trials"] = base_metrics["avg_clustering_trials"]
 
     return {
         "nodes": nodes,
@@ -682,43 +707,83 @@ def list_papers(
     is_seed: bool | None = None,
     year: int | None = None,
     provider: Provider | str | None = None,
+    tags: list[str] | None = None,
+    work_types: list[str] | None = None,
+    sort: str = "order",
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """Lista papers del corpus con filtros opcionales.
 
     Devuelve un payload mínimo por paper (id, title, year, curation_status,
-    is_seed) más el conteo total.  Diseñado para listar en el CLI/SPA sin
+    is_seed, work_type, cited_by_count) más el conteo total.  Diseñado para listar en el CLI/SPA sin
     cargar campos pesados (abstract, referencias, autores).
 
     Filtros combinables (todos opcionales, se aplican con AND lógico):
-    - ``query``: substring case-insensitive sobre el título.
+    - ``query``: substring sobre el título, insensible a mayúsculas y acentos.
     - ``status``: valor exacto de ``curation_status``
       (``"candidate"``, ``"accepted"``, ``"rejected"``).
     - ``is_seed``: ``True`` → solo semillas; ``False`` → solo no-semillas.
     - ``year``: año exacto de publicación.
+    - ``tags``: papers con AL MENOS UNA de esas etiquetas (ADR 0069).
+    - ``work_types``: papers cuyo ``work_type`` es uno de esos (ADR 0072).
+
+    Cada paper lleva además ``tags`` (sus etiquetas de curación, ordenadas).
+
+    Orden (ADR 0072): ``sort="order"`` (default) = orden de primera aparición;
+    ``"cited_by_count"`` = citas globales del proveedor desc (sin dato al
+    final); ``"year"`` = año desc (sin año al final).  Empates: orden de
+    aparición.  ``limit`` recorta tras ordenar; ``count`` = total filtrado.
 
     Args:
         ws: Workspace resuelto.
-        query: Texto a buscar en el título (substring, case-insensitive).
+        query: Texto a buscar en el título (substring, insensible a mayúsculas y acentos).
         status: Valor exacto de ``curation_status``.
         is_seed: Filtro por campo is_seed.
         year: Año exacto de publicación.
+        work_types: Tipos de obra aceptados (``None`` = todos).
+        sort: ``"order"``, ``"cited_by_count"`` o ``"year"``.
+        limit: Máximo de papers devueltos (tras ordenar); ``None`` = todos.
 
     Returns:
-        Dict con ``papers`` (lista de dicts mínimos) y ``count`` (int).
+        Dict con ``papers`` (lista de dicts mínimos), ``count`` (int, total
+        filtrado, antes de ``limit``) y ``sort``.
 
     Raises:
+        DataError: Si ``sort`` no es válido o ``limit <= 0``.
         StoreError: Si el store no existe o está bloqueado.
     """
+    if sort not in LIST_SORTS:
+        raise DataError(
+            f"sort '{sort}' no válido. Valores admitidos: {', '.join(LIST_SORTS)}."
+        )
+    if limit is not None and limit <= 0:
+        raise DataError(f"limit debe ser un entero positivo; se recibió {limit}.")
+    wanted_types = {t.strip().lower() for t in work_types or [] if t.strip()}
+    wanted: set[str] = set()
+    if tags:
+        from bib2graph.tags import normalize_tags
+
+        try:
+            wanted = set(normalize_tags(tags))
+        except ValueError as exc:
+            raise DataError(f"--tag inválido: {exc}") from exc
+
     store = _open_lane(ws, provider)
-    corpus = store.load()
-    table = corpus.to_arrow()
-    rows = table.to_pylist()
+    try:
+        rows = store.load().to_arrow().to_pylist()
+        tags_by_id = store.backend.load_tags()
+    finally:
+        store.close()
 
     result: list[dict[str, Any]] = []
     for row in rows:
+        paper_tags = tags_by_id.get(str(row.get(Col.ID)), [])
+        if wanted and not wanted.intersection(paper_tags):
+            continue
+
         if query is not None:
             title_val = str(row.get(Col.TITLE) or "")
-            if query.lower() not in title_val.lower():
+            if not text_contains(title_val, query):
                 continue
 
         if status is not None and str(row.get(Col.CURATION_STATUS)) != status:
@@ -732,6 +797,9 @@ def list_papers(
             if row_year is None or int(row_year) != year:
                 continue
 
+        if wanted_types and str(row.get(Col.WORK_TYPE) or "") not in wanted_types:
+            continue
+
         result.append(
             {
                 "id": row.get(Col.ID),
@@ -739,10 +807,24 @@ def list_papers(
                 "year": row.get(Col.YEAR),
                 "curation_status": row.get(Col.CURATION_STATUS),
                 "is_seed": row.get(Col.IS_SEED),
+                "work_type": row.get(Col.WORK_TYPE),
+                "cited_by_count": row.get(Col.CITED_BY_COUNT),
+                "tags": paper_tags,
             }
         )
 
-    return {"papers": result, "count": len(result)}
+    if sort != "order":
+        key = "cited_by_count" if sort == "cited_by_count" else "year"
+        # sorted() es estable: los empates conservan el orden de aparición.
+        result = sorted(result, key=lambda p: (p[key] is None, -(p[key] or 0)))
+    count = len(result)
+    if limit is not None:
+        result = result[:limit]
+    return {"papers": result, "count": count, "sort": sort}
+
+
+#: Órdenes válidos de ``read list --sort`` (ADR 0072).
+LIST_SORTS: tuple[str, ...] = ("order", "cited_by_count", "year")
 
 
 _GROUP_BY_COL: dict[str, str] = {
@@ -751,12 +833,74 @@ _GROUP_BY_COL: dict[str, str] = {
     "is_seed": Col.IS_SEED.value,
     "language": Col.LANGUAGE.value,
     "provider": Col.PROVIDER.value,
+    # ADR 0065 (#436): dimensión categórica de alta cardinalidad.
+    "venue": Col.SOURCE.value,
+    # ADR 0072 (#453): tipo de obra (article, preprint, book…; key null = sin dato).
+    "type": Col.WORK_TYPE.value,
 }
 
-#: Dimensiones válidas de ``read stats --group-by`` (ADR 0057).
-GROUP_BY_DIMENSIONS: tuple[str, ...] = tuple(_GROUP_BY_COL)
+#: Dimensiones multivaluadas (ADR 0065): columna de id + columna de nombre
+#: (``None`` = la clave ya es legible).  Un paper cuenta una vez por valor.
+_MULTI_GROUP_BY_COLS: dict[str, tuple[str, str | None]] = {
+    "author": (Col.AUTHORS_ID.value, Col.AUTHORS_RAW.value),
+    "institution": (Col.INSTITUTIONS_ID.value, Col.INSTITUTIONS_RAW.value),
+    "keyword": (Col.KEYWORDS_ID.value, None),
+}
+
+#: Dimensiones ordenadas por conteo desc (no por clave): las de alta cardinalidad.
+_BY_COUNT_GROUP_BY: frozenset[str] = frozenset(
+    {"language", "venue", "type", *_MULTI_GROUP_BY_COLS}
+)
+
+#: Dimensiones válidas de ``read stats --group-by`` (ADR 0057 + ADR 0065;
+#: ``label`` = etiqueta de la ecuación, ADR 0067 D5, también multivaluada).
+GROUP_BY_DIMENSIONS: tuple[str, ...] = (
+    *_GROUP_BY_COL,
+    *_MULTI_GROUP_BY_COLS,
+    "label",
+)
 
 _VALID_GROUP_BY: frozenset[str] = frozenset(GROUP_BY_DIMENSIONS)
+
+
+def _multi_valued_groups(
+    rows: list[dict[str, Any]], id_col: str, name_col: str | None
+) -> tuple[list[dict[str, Any]], int]:
+    """Cuenta papers por valor de una columna-lista (ADR 0065).
+
+    La clave es el id (``authors_id[i]``) y, si falta, el nombre alineado
+    (``authors_raw[i]``); ``label`` = el nombre.  Un paper cuenta una sola vez
+    por clave.  Devuelve ``(grupos, papers_sin_valor)``.
+    """
+    counts: dict[str, int] = {}
+    labels: dict[str, str] = {}
+    without = 0
+    for row in rows:
+        ids = row.get(id_col) or []
+        names = (row.get(name_col) or []) if name_col is not None else []
+        seen: set[str] = set()
+        for i in range(max(len(ids), len(names))):
+            ident = ids[i] if i < len(ids) else None
+            name = names[i] if i < len(names) else None
+            key = ident or name
+            if not key:
+                continue
+            key = str(key)
+            if key in seen:
+                continue
+            seen.add(key)
+            counts[key] = counts.get(key, 0) + 1
+            if name and key not in labels:
+                labels[key] = str(name)
+        if not seen:
+            without += 1
+    groups: list[dict[str, Any]] = []
+    for key, cnt in counts.items():
+        entry: dict[str, Any] = {"key": key, "count": cnt}
+        if name_col is not None:
+            entry["label"] = labels.get(key, key)
+        groups.append(entry)
+    return groups, without
 
 
 def corpus_stats(
@@ -764,6 +908,7 @@ def corpus_stats(
     *,
     group_by: str = "status",
     provider: Provider | str | None = None,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """Estadísticas del corpus agrupadas por una dimensión.
 
@@ -771,52 +916,307 @@ def corpus_stats(
     Excepción (ADR 0057): ``provider`` cuenta **todos los carriles** del store
     (dentro de un carril la columna es constante); sirve para auditarlos.
 
+    ADR 0065 (#436) suma ``venue`` (``Col.SOURCE``) y tres dimensiones
+    **multivaluadas** — ``author``, ``institution``, ``keyword`` — donde un
+    paper cuenta una vez por cada valor (la suma de ``count`` puede superar a
+    ``total``).  Esas cuatro, ``type`` y ``language`` se ordenan por ``count``
+    desc (y clave asc); el grupo ``key=None`` (papers sin valor) va al final.
+
     Args:
         ws: Workspace resuelto.
         group_by: Dimensión de agrupación.  Valores válidos:
             ``"status"`` (default), ``"year"``, ``"is_seed"``, ``"language"``
-            (``key=None`` = sin idioma) y ``"provider"``.
+            (``key=None`` = sin idioma), ``"provider"``, ``"venue"``,
+            ``"author"``, ``"institution"``, ``"keyword"`` y ``"type"``
+            (``work_type``, ADR 0072; ``key=None`` = sin tipo).
         provider: Carril consultado (``None`` = el de la investigación).
             Ignorado con ``group_by="provider"``.
+        limit: Máximo de grupos devueltos (tras ordenar); ``None`` = todos.
+            ``n_groups`` dice cuántos había.
 
     Returns:
         Dict con:
         - ``group_by``: dimensión usada.
-        - ``total``: total de papers en el corpus.
-        - ``groups``: lista de ``{key, count}`` ordenada por clave.
+        - ``total``: total de papers del carril (del store con ``provider``).
+        - ``groups``: lista de ``{key, count}`` (``label`` = nombre legible en
+          ``author``/``institution``).
+        - ``n_groups``: nº de grupos antes de ``limit``.
+        - ``multi_valued``: ``True`` en ``author``/``institution``/``keyword``.
 
     Raises:
-        DataError: Si ``group_by`` no es un valor válido.
+        DataError: Si ``group_by`` no es un valor válido o ``limit <= 0``.
         StoreError: Si el store no existe o está bloqueado.
     """
     if group_by not in _VALID_GROUP_BY:
         valid = ", ".join(sorted(_VALID_GROUP_BY))
         raise DataError(f"group_by '{group_by}' no válido. Valores admitidos: {valid}.")
+    if limit is not None and limit <= 0:
+        raise DataError(f"limit debe ser un entero positivo; se recibió {limit}.")
 
     store = _open_lane(ws, provider)
-    col = _GROUP_BY_COL[group_by]
-    # ADR 0057: ``provider`` es la única lectura deliberada de todos los
-    # carriles (``main.corpus``); el resto lee el carril (``corpus_lane``).
-    source = "main.corpus" if group_by == "provider" else "corpus_lane"
+    extra: dict[str, Any] = {}
+    try:
+        groups: list[dict[str, Any]] = []
+        total = 0
+        multi = group_by in _MULTI_GROUP_BY_COLS or group_by == "label"
+        if group_by == "label":
+            groups, total, in_multiple = _label_groups(store)
+            extra["papers_in_multiple_labels"] = in_multiple
+        elif multi:
+            id_col, name_col = _MULTI_GROUP_BY_COLS[group_by]
+            cols = ", ".join(c for c in (id_col, name_col) if c is not None)
+            rows = store.backend.query(f"SELECT {cols} FROM corpus_lane").to_pylist()
+            total = len(rows)
+            groups, without = _multi_valued_groups(rows, id_col, name_col)
+            groups.sort(key=lambda g: (-g["count"], g["key"]))
+            if without:
+                groups.append({"key": None, "count": without})
+        else:
+            col = _GROUP_BY_COL[group_by]
+            # ADR 0057: ``provider`` es la única lectura deliberada de todos los
+            # carriles (``main.corpus``); el resto lee el carril (``corpus_lane``).
+            source = "main.corpus" if group_by == "provider" else "corpus_lane"
+            order = (
+                f"{col} IS NULL, cnt DESC, {col}"
+                if group_by in _BY_COUNT_GROUP_BY
+                else "1 NULLS LAST"
+            )
+            counts_table = store.backend.query(
+                f"SELECT {col}, COUNT(*) AS cnt FROM {source} GROUP BY 1 ORDER BY {order}"
+            )
+            for row in counts_table.to_pylist():
+                cnt = int(row["cnt"])
+                groups.append({"key": row.get(col), "count": cnt})
+                total += cnt
+    finally:
+        store.close()
 
-    counts_table = store.backend.query(
-        f"SELECT {col}, COUNT(*) AS cnt FROM {source} GROUP BY 1 ORDER BY 1 NULLS LAST"
-    )
-
-    groups: list[dict[str, Any]] = []
-    total = 0
-    if len(counts_table) > 0:
-        for row in counts_table.to_pylist():
-            key = row.get(col)
-            cnt = int(row["cnt"])
-            groups.append({"key": key, "count": cnt})
-            total += cnt
+    n_groups = len(groups)
+    if limit is not None:
+        groups = groups[:limit]
 
     return {
         "group_by": group_by,
         "total": total,
         "groups": groups,
+        "n_groups": n_groups,
+        "multi_valued": multi,
+        **extra,
     }
+
+
+def _community_artifact(
+    ws: Workspace,
+    kind: str,
+    provider: Provider | str | None,
+    scope: str,
+    recomputed: Any = None,
+) -> tuple[Any, str]:
+    """Artefacto con partición para ``read top --by-community`` (ADR 0065).
+
+    Prefiere la partición del último ``b2g build`` (la misma que viaja en los
+    exports) si la cache es del carril consultado, no está stale y se selló
+    con el mismo scope; si no, recomputa (Louvain seeded, mismo camino que
+    ``get_network``).  Devuelve ``(artifact, "build"|"recomputed")``.
+    ``recomputed``: artefacto de la ronda viva ya construido por el llamador
+    (``read top`` lo reusa en vez de proyectar dos veces, #455).
+    """
+    from bib2graph.service.export_network import load_artifact_from_disk
+
+    stale, sealed = networks_cache_staleness(ws, provider)
+    queried = Provider(provider or ws.provider)
+    if (
+        sealed is not None
+        and Provider(sealed) is queried
+        and not stale
+        and ws.read_networks_scope() == scope
+    ):
+        if recomputed is not None and _matches_build(ws, kind, recomputed):
+            # #455: la red viva es la del build (mismo corpus sellado, misma
+            # spec, mismos conteos y mismas comunidades): se evita releer el
+            # GraphML (~150 s para 3 M aristas con nx.read_graphml).
+            return recomputed, "build"
+        cached = load_artifact_from_disk(ws, kind)
+        if cached is not None and cached.communities:
+            return cached, "build"
+
+    if recomputed is None:
+        recomputed = _live_artifact(ws, kind, provider, scope)
+    return recomputed, "recomputed"
+
+
+def _matches_build(ws: Workspace, kind: str, artifact: Any) -> bool:
+    """¿El artefacto recomputado es el que selló el último build? (#455).
+
+    Se llama solo con la cache al día (mismo carril, scope y ``corpus_hash``).
+    Compara lo que el build dejó en disco sin leer el GraphML:
+    ``metrics.json`` (nodos, aristas, ``clustering``, ``resolution``,
+    ``scope``) y ``clusters.csv`` (tamaño de cada comunidad).  Mismo corpus +
+    misma spec → mismo grafo y misma partición (Louvain sembrado por el
+    ``corpus_hash``, ADR 0017); los conteos cubren un ``--min-weight`` o un
+    ``keyword_filter`` distinto del build.  Sin ``clusters.csv`` (redes que
+    no son de paper) devuelve ``False`` y se usa el GraphML.
+    """
+    import csv
+    from collections import Counter
+
+    kind_dir = ws.networks_dir / kind
+    try:
+        raw = json.loads((kind_dir / "metrics.json").read_text(encoding="utf-8"))
+        with open(kind_dir / "clusters.csv", newline="", encoding="utf-8") as fh:
+            sizes = {int(r["cluster"]): int(r["size"]) for r in csv.DictReader(fh)}
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    spec = artifact.spec
+    graph = artifact.graph
+    if not artifact.communities or not isinstance(raw, dict):
+        return False
+    live_sizes = Counter(int(c) for c in artifact.communities.values())
+    return bool(
+        raw.get("nodes") == graph.number_of_nodes()
+        and raw.get("edges") == graph.number_of_edges()
+        and raw.get("clustering") == spec.clustering
+        and raw.get("resolution") == spec.resolution
+        and raw.get("scope") == spec.scope
+        and sizes == dict(live_sizes)
+    )
+
+
+def _live_artifact(
+    ws: Workspace,
+    kind: str,
+    provider: Provider | str | None,
+    scope: str,
+    *,
+    clustering: bool = True,
+) -> Any:
+    """Recomputa la red ``kind`` de la ronda viva sin métricas (#455).
+
+    Mismo camino que ``get_network`` (``Networks.build``, Louvain seeded) pero
+    sin ``network_metrics``, que ``read top`` no muestra.  ``clustering=False``
+    omite Louvain cuando solo se leen las aristas (bloque ``cocitation``).
+    """
+    from bib2graph.networks.facade import Networks
+    from bib2graph.networks.spec import NetworkSpec
+
+    nk = NetworkKind(kind)
+    spec = NetworkSpec(kind=nk) if clustering else NetworkSpec(kind=nk, clustering=None)
+    store = _open_lane(ws, provider)
+    try:
+        corpus = store.load().scoped(scope)
+        try:
+            return Networks.build(corpus, spec, metrics=False)
+        except Exception as exc:
+            raise DataError(
+                f"No se pudo construir la red '{kind}': {exc}. "
+                "Verificá que el corpus tenga datos suficientes para esta proyección."
+            ) from exc
+    finally:
+        store.close()
+
+
+def _top_by_community(
+    ws: Workspace,
+    kind: str,
+    provider: Provider | str | None,
+    scope: str,
+    k: int,
+    id_to_title: dict[str, str | None],
+    recomputed: Any = None,
+) -> dict[str, Any]:
+    """Bloque ``by_community`` de ``read top`` (ADR 0065, #436).
+
+    Top ``k`` nodos de cada comunidad por ``intra_community_pagerank``
+    (ADR 0052 D3: comparable entre comunidades de distinto tamaño).  Las
+    comunidades de un solo nodo (aislados) no se listan: se cuentan en
+    ``singletons``.
+    """
+    from bib2graph.networks.intra_community_pagerank import intra_community_pagerank
+
+    artifact, source = _community_artifact(ws, kind, provider, scope, recomputed)
+    graph = artifact.graph
+    communities: dict[Any, int] = {
+        node: int(cid)
+        for node, cid in (artifact.communities or {}).items()
+        if graph.has_node(node)
+    }
+    pagerank = intra_community_pagerank(graph, communities)
+
+    members: dict[int, list[Any]] = {}
+    for node, cid in communities.items():
+        members.setdefault(cid, []).append(node)
+
+    blocks: list[dict[str, Any]] = []
+    singletons = 0
+    for cid, nodes in members.items():
+        if len(nodes) < 2:
+            singletons += 1
+            continue
+        ranked = sorted(nodes, key=lambda nd: (-pagerank.get(nd, 0.0), str(nd)))[:k]
+        top: list[dict[str, Any]] = []
+        for node in ranked:
+            attrs = graph.nodes[node]
+            entry: dict[str, Any] = {
+                "id": str(node),
+                "title": id_to_title.get(str(node)) or attrs.get("label"),
+            }
+            if attrs.get("year") is not None:
+                entry["year"] = int(attrs["year"])
+            entry["intra_community_pagerank"] = float(pagerank.get(node, 0.0))
+            entry["degree_centrality"] = float(attrs.get("degree_centrality", 0.0))
+            top.append(entry)
+        blocks.append({"community": cid, "size": len(nodes), "top": top})
+    blocks.sort(key=lambda b: (-b["size"], b["community"]))
+
+    spec = artifact.spec
+    return {
+        "by_community": blocks,
+        "singletons": singletons,
+        "partition": {
+            "source": source,
+            "algo": str(spec.clustering) if spec.clustering is not None else None,
+            "resolution": float(spec.resolution),
+            "n_communities": len(members),
+        },
+    }
+
+
+def _label_groups(store: Any) -> tuple[list[dict[str, Any]], int, int]:
+    """Conteos por etiqueta de ecuación (ADR 0067 D5).
+
+    Cada paper cuenta en cada etiqueta de las ecuaciones que lo trajeron
+    (``provenance.equation_id`` → ``equations.label`` del carril): un paper
+    traído por dos bloques suma en ambos, así que la suma de ``groups`` puede
+    superar ``total``. ``key = null`` = ninguna ecuación etiquetada lo trajo
+    (chain, ``--from-bib``, ecuación sin ``--label``).
+
+    Returns:
+        ``(groups, total, papers_in_multiple_labels)``; ``groups`` ordenado por
+        clave con ``None`` al final.
+    """
+    label_of = {
+        str(eq["equation_id"]): str(eq["label"])
+        for eq in store.backend.load_equations()
+        if eq.get("label")
+    }
+    table = store.backend.query(f"SELECT {Col.PROVENANCE.value} FROM corpus_lane")
+    counts: dict[str | None, int] = {}
+    multi = 0
+    for row in table.to_pylist():
+        labels: set[str | None] = {
+            label_of[str(ev.get("equation_id"))]
+            for ev in parse_provenance_migrated(row.get(Col.PROVENANCE.value))
+            if str(ev.get("equation_id")) in label_of
+        }
+        if len(labels) > 1:
+            multi += 1
+        for key in labels or {None}:
+            counts[key] = counts.get(key, 0) + 1
+    groups = [
+        {"key": key, "count": counts[key]}
+        for key in sorted(counts, key=lambda k: (k is None, k or ""))
+    ]
+    return groups, len(table), multi
 
 
 def get_top(
@@ -826,6 +1226,8 @@ def get_top(
     kind: str = "bibliographic_coupling",
     provider: Provider | str | None = None,
     scope: str = "active",
+    by_community: bool = False,
+    k: int = 5,
 ) -> dict[str, Any]:
     """Devuelve los nodos más centrales de la red ``kind`` y los pares de co-citación.
 
@@ -854,6 +1256,10 @@ def get_top(
             ``None`` = carril por defecto de la investigación.
         scope: Scope interno del corpus (``active`` default, ADR 0056 D4);
             ``maturity.scope`` refleja este valor.
+        by_community: ADR 0065 (#436). Si ``True``, agrega ``by_community``
+            (top ``k`` por ``intra_community_pagerank`` en cada comunidad de
+            ≥2 nodos), ``singletons`` y ``partition``.
+        k: Nodos por comunidad con ``by_community`` (> 0).
 
     Returns:
         Dict con:
@@ -868,11 +1274,17 @@ def get_top(
           por ``weight`` descendente.
         - ``reason`` / ``fix_command``: presentes solo cuando
           ``cocitation`` está vacío (honest-empty; NOT un error).
+        - Con ``by_community`` (ADR 0065): ``by_community`` = lista de
+          ``{community, size, top: [{id, title, year?,
+          intra_community_pagerank, degree_centrality}]}`` ordenada por
+          ``size`` desc; ``singletons`` = nº de comunidades de 1 nodo
+          (omitidas); ``partition`` = ``{source: "build"|"recomputed",
+          algo, resolution, n_communities}``.
 
     Raises:
         DataError: Si ``kind`` no es un ``NetworkKind`` válido, si
-            ``n <= 0``, o si la construcción de alguna red falla
-            (error genuino, no vaciedad).
+            ``n <= 0`` o ``k <= 0``, o si la construcción de alguna red
+            falla (error genuino, no vaciedad).
         StoreError: Si el store no existe o está bloqueado.
     """
     if kind not in _VALID_KINDS:
@@ -882,6 +1294,8 @@ def get_top(
         )
     if n <= 0:
         raise DataError(f"top N debe ser un entero positivo; se recibió {n}.")
+    if by_community and k <= 0:
+        raise DataError(f"k debe ser un entero positivo; se recibió {k}.")
 
     store = _open_lane(ws, provider)
     corpus = store.load()
@@ -892,53 +1306,59 @@ def get_top(
         if r.get(Col.ID)
     }
 
-    # Bloque "central": top N nodos por degree_centrality en --kind
-    central_net = get_network(ws, kind, provider, scope)
+    # Bloque "central": top N nodos por degree_centrality en --kind.
+    # #455: se lee del artefacto (sin ``get_network``): sin métricas de red
+    # (avg_clustering no terminaba en redes densas) ni listas de 3 M aristas.
+    central_art = _live_artifact(ws, kind, provider, scope)
+    central_graph = central_art.graph
     sorted_nodes = sorted(
-        central_net["nodes"],
-        key=lambda node: node["degree_centrality"],
+        central_graph.nodes(data=True),
+        key=lambda item: item[1].get("degree_centrality", 0.0),
         reverse=True,
     )[:n]
 
     central: list[dict[str, Any]] = []
-    for node in sorted_nodes:
-        node_id = node["id"]
+    for node, attrs in sorted_nodes:
+        node_id = str(node)
         # Redes de paper → id es un Col.ID → resolvible al título del corpus.
         # Otras redes → id es un id de entidad → usar label decorado.
-        title = id_to_title.get(node_id) or node.get("label")
+        title = id_to_title.get(node_id) or attrs.get("label", node_id)
         entry: dict[str, Any] = {
             "id": node_id,
             "title": title,
-            "degree_centrality": node["degree_centrality"],
+            "degree_centrality": attrs.get("degree_centrality", 0.0),
         }
-        if "community" in node:
-            entry["community"] = node["community"]
+        if "community" in attrs:
+            entry["community"] = attrs["community"]
         central.append(entry)
 
-    # Bloque "cocitation": top N pares por peso (SIEMPRE red cocitation)
-    coc_net = (
-        central_net
+    # Bloque "cocitation": top N pares por peso (SIEMPRE red cocitation).
+    # Solo se leen aristas: sin Louvain si no es la red central.
+    coc_graph = (
+        central_graph
         if kind == NetworkKind.COCITATION
-        else get_network(ws, NetworkKind.COCITATION, provider, scope)
+        else _live_artifact(
+            ws, NetworkKind.COCITATION, provider, scope, clustering=False
+        ).graph
     )
 
     sorted_edges = sorted(
-        coc_net["edges"],
-        key=lambda e: e["weight"],
+        coc_graph.edges(data=True),
+        key=lambda e: e[2].get("weight", 1),
         reverse=True,
     )[:n]
 
     cocitation: list[dict[str, Any]] = []
-    for edge in sorted_edges:
-        src_id = str(edge["source"])
-        tgt_id = str(edge["target"])
+    for u, v, data in sorted_edges:
+        src_id = str(u)
+        tgt_id = str(v)
         cocitation.append(
             {
                 "source": src_id,
                 "source_title": id_to_title.get(src_id),
                 "target": tgt_id,
                 "target_title": id_to_title.get(tgt_id),
-                "weight": edge["weight"],
+                "weight": data.get("weight", 1),
             }
         )
 
@@ -949,9 +1369,14 @@ def get_top(
         "cocitation": cocitation,
     }
 
+    if by_community:
+        result.update(
+            _top_by_community(ws, kind, provider, scope, k, id_to_title, central_art)
+        )
+
     # Honest-empty: si co-citación vacía, agregar reason/fix_command.
     # Igual que "build" con red vacía → exit 0, NO DataError.
-    coc_is_empty = not coc_net["edges"]
+    coc_is_empty = coc_graph.number_of_edges() == 0
     if coc_is_empty:
         from bib2graph.constants import Provider
         from bib2graph.networks.facade import predict_build_preview
@@ -1052,3 +1477,559 @@ def resolve_url(
         StoreError: Si el store no existe o está bloqueado.
     """
     return doi_to_url(resolve_doi(ws, paper_id, provider))
+
+
+# ---------------------------------------------------------------------------
+# 11. get_refs — la base intelectual (ADR 0064, #435)
+# ---------------------------------------------------------------------------
+
+#: IDs por request al resolver metadatos de referencias (filtro OR de OpenAlex).
+_REFS_RESOLVE_BATCH = 100
+
+
+def _lane_identity(lane_rows: list[dict[str, Any]]) -> tuple[set[str], set[str]]:
+    """``(ids + source_ids, DOIs)`` del carril completo."""
+    lane_ids: set[str] = set()
+    lane_dois: set[str] = set()
+    for row in lane_rows:
+        for col in (Col.ID, Col.SOURCE_ID):
+            if row.get(col):
+                lane_ids.add(str(row[col]))
+        doi = normalize_doi(row.get(Col.DOI))
+        if doi:
+            lane_dois.add(doi)
+    return lane_ids, lane_dois
+
+
+def _unincorporated_refs(
+    citing_rows: list[dict[str, Any]],
+    lane_ids: set[str],
+    lane_dois: set[str],
+    ref_dois: dict[str, str],
+) -> dict[str, set[str]]:
+    """``{ref_id: {papers que la citan}}`` para referencias que NO están en el carril.
+
+    Cuentan como citantes solo ``citing_rows`` (el scope pedido); la exclusión
+    se hace contra el carril completo: por ``id``, por ``source_id`` y por DOI
+    (una referencia cuyo DOI ya está en el corpus está incorporada aunque el
+    corpus la tenga bajo otro id de motor).
+    """
+    citers: dict[str, set[str]] = {}
+    for row in citing_rows:
+        paper_id = str(row.get(Col.ID) or "")
+        for ref in row.get(Col.REFERENCES_ID) or []:
+            ref_id = str(ref)
+            if ref_id in lane_ids or ref_dois.get(ref_id) in lane_dois:
+                continue
+            citers.setdefault(ref_id, set()).add(paper_id)
+    return citers
+
+
+def _local_ref_dois(
+    lane_rows: list[dict[str, Any]],
+    ref_doi_cache: dict[str, str | None] | None,
+) -> dict[str, str]:
+    """DOI conocido sin red de cada referencia: par alineado + caché (ADR 0062/0058)."""
+    dois: dict[str, str] = {}
+    for ref_id, doi in (ref_doi_cache or {}).items():
+        norm = normalize_doi(doi)
+        if norm:
+            dois[str(ref_id)] = norm
+    for row in lane_rows:
+        refs = row.get(Col.REFERENCES_ID) or []
+        ref_dois = row.get(Col.REFERENCES_DOI) or []
+        if len(refs) != len(ref_dois):
+            continue  # par no alineado: no se puede atribuir DOI por posición
+        for ref_id, doi in zip(refs, ref_dois, strict=True):
+            norm = normalize_doi(doi)
+            if norm:
+                dois[str(ref_id)] = norm
+    return dois
+
+
+def consolidate_refs(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Consolida referencias que son el mismo trabajo (ADR 0064).
+
+    Dos pasadas; en cada grupo los citantes se **unen** (un paper que cita dos
+    versiones cuenta una vez) y los demás ids van a ``aliases``:
+
+    1. **Mismo DOI normalizado** (ids de motor duplicados): principal = el id
+       con más citantes (desempate: id asc).
+    2. **Versiones de la misma obra** con el agrupador de ``curate dedup``
+       (``preprocessors.dedup.group_work_versions``, ADR 0070: apellido del
+       primer autor + año ±1 + título difuso; preprint y publicada).  Necesita
+       título, año y ``authors_raw``, así que solo actúa sobre referencias ya
+       resueltas (sin red no hay títulos y esta pasada no agrupa nada).
+       Principal = el canónico que elige el agrupador (prefiere la versión
+       publicada).
+
+    Args:
+        entries: Dicts ``{ref_id, citers: set, doi, title, year, aliases}`` y,
+            opcional, ``authors_raw``.
+
+    Returns:
+        Lista consolidada con la misma forma (entradas nuevas, no muta).
+    """
+    from bib2graph.preprocessors.dedup import group_work_versions
+
+    by_doi: dict[str, list[dict[str, Any]]] = {}
+    result: list[dict[str, Any]] = []
+    for entry in entries:
+        doi = entry.get("doi")
+        if doi:
+            by_doi.setdefault(doi, []).append(entry)
+        else:
+            result.append(dict(entry))
+    for members in by_doi.values():
+        members = sorted(members, key=lambda e: (-len(e["citers"]), e["ref_id"]))
+        result.append(_merge_ref_group(members[0], members[1:]))
+
+    groups = group_work_versions(
+        {
+            "id": e["ref_id"],
+            "title": e.get("title"),
+            "year": e.get("year"),
+            "authors_raw": e.get("authors_raw"),
+            "doi": e.get("doi"),
+        }
+        for e in result
+    )
+    if not groups:
+        return result
+    by_id = {e["ref_id"]: e for e in result}
+    grouped: set[str] = set()
+    merged: list[dict[str, Any]] = []
+    for group in groups:
+        grouped.update(group.members)
+        merged.append(
+            _merge_ref_group(
+                by_id[group.canonical], [by_id[d] for d in group.duplicates]
+            )
+        )
+    return [e for e in result if e["ref_id"] not in grouped] + merged
+
+
+def _merge_ref_group(
+    head: dict[str, Any], others: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Funde ``others`` en ``head``: citantes unidos, ids a ``aliases``."""
+    out = dict(head)
+    out["citers"] = set().union(head["citers"], *(o["citers"] for o in others))
+    aliases = set(head.get("aliases") or [])
+    for other in others:
+        aliases.add(other["ref_id"])
+        aliases.update(other.get("aliases") or [])
+        for field in ("title", "year", "doi", "authors_raw"):
+            if out.get(field) is None and other.get(field) is not None:
+                out[field] = other[field]
+    out["aliases"] = sorted(aliases)
+    return out
+
+
+def _rank_refs(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(entries, key=lambda e: (-len(e["citers"]), e["ref_id"]))
+
+
+def _resolve_ref_metadata(
+    source: Any,
+    ref_ids: list[str],
+    budget: Any,
+) -> tuple[dict[str, dict[str, Any]], str | None]:
+    """Trae título/año/DOI de ``ref_ids`` por lotes; degrada sin tirar la lectura.
+
+    Returns:
+        ``({ref_id: {title, year, doi}}, warning | None)``.
+    """
+    import httpx
+
+    from bib2graph.service.errors import NetworkError
+
+    found: dict[str, dict[str, Any]] = {}
+    try:
+        for start in range(0, len(ref_ids), _REFS_RESOLVE_BATCH):
+            if budget.exhausted:
+                break
+            chunk = ref_ids[start : start + _REFS_RESOLVE_BATCH]
+            fetched = source.fetch_works_by_ids(chunk)
+            budget.record_call()
+            for row in fetched.to_arrow().to_pylist():
+                key = row.get(Col.SOURCE_ID)
+                if key:
+                    found[str(key)] = {
+                        "title": row.get(Col.TITLE),
+                        "year": row.get(Col.YEAR),
+                        "doi": normalize_doi(row.get(Col.DOI)),
+                        "authors_raw": row.get(Col.AUTHORS_RAW),
+                    }
+    except (NetworkError, httpx.HTTPError) as exc:
+        reason = str(exc) or type(exc).__name__
+        return found, (
+            "No se pudieron resolver los títulos por red; se muestra lo que hay "
+            f"en la biblioteca (ids y DOIs conocidos). Causa: {reason}"
+        )
+    return found, None
+
+
+def get_refs(
+    ws: Workspace,
+    *,
+    n: int = 20,
+    scope: str = "active",
+    min_count: int = 1,
+    provider: Provider | str | None = None,
+    source: Any = None,
+    budget: int | None = None,
+) -> dict[str, Any]:
+    """La base intelectual: referencias NO incorporadas, por nº de papers que las citan.
+
+    Cuenta, para cada id de ``references_id`` del scope pedido que no está en
+    el carril (ni por id, ni por ``source_id``, ni por DOI), cuántos papers
+    del scope la citan.  Consolida duplicados por DOI (``consolidate_refs``),
+    ordena (citantes desc, id asc) y devuelve las ``n`` primeras.
+
+    **Metadatos:** sin red (``source=None``, CLI ``--no-network``) usa lo que
+    hay en la biblioteca: el DOI del par alineado ``references_id``/
+    ``references_doi`` (ADR 0062) y del caché ``ref_doi_cache`` (ADR 0058);
+    título y año quedan ``None``.  Con ``source``, resuelve título/año/DOI de
+    las ``n`` listadas por lotes de 100 ids (un request por lote, contado
+    contra ``budget``).  Un fallo de red degrada a lo local con un warning.
+    Es una lectura: no escribe nada en el store.
+
+    Args:
+        ws: Workspace resuelto.
+        n: Cuántas referencias devolver (> 0).
+        scope: Scope interno de los papers citantes (``active`` default).
+        min_count: Solo referencias citadas por al menos ``min_count`` papers.
+        provider: Carril (``None`` = el de la investigación).
+        source: ``Source`` con ``fetch_works_by_ids``; ``None`` = sin red.
+        budget: Tope de requests de la resolución; ``None`` = sin tope.
+
+    Returns:
+        Dict ``{scope, top, min_count, total, refs: [{ref_id, count, title,
+        year, doi, aliases, registered}], resolved, network, budget_used,
+        budget_stopped, registered_total, fix_command, warnings}``.
+
+    Raises:
+        DataError: Si ``n <= 0``, ``min_count <= 0`` o ``budget < 0``.
+        StoreError: Si el store no existe o está bloqueado.
+    """
+    from bib2graph.foraging.base import CallBudget
+
+    if n <= 0:
+        raise DataError(f"--top debe ser un entero positivo; se recibió {n}.")
+    if min_count <= 0:
+        raise DataError(f"--min-count debe ser positivo; se recibió {min_count}.")
+    if budget is not None and budget < 0:
+        raise DataError(f"--budget no puede ser negativo; se recibió {budget}.")
+
+    store = _open_lane(ws, provider)
+    try:
+        corpus = store.load()
+        lane_rows = corpus.to_arrow().to_pylist()
+        citing_rows = corpus.scoped(scope).to_arrow().to_pylist()
+        ref_doi_cache = store.backend.load_ref_doi_cache()
+        registered = set(store.backend.referenced_refs())
+    finally:
+        store.close()
+
+    local_dois = _local_ref_dois(lane_rows, ref_doi_cache)
+    lane_ids, lane_dois = _lane_identity(lane_rows)
+    citers = _unincorporated_refs(citing_rows, lane_ids, lane_dois, local_dois)
+    entries = consolidate_refs(
+        [
+            {
+                "ref_id": ref_id,
+                "citers": papers,
+                "doi": local_dois.get(ref_id),
+                "title": None,
+                "year": None,
+                "aliases": [],
+            }
+            for ref_id, papers in citers.items()
+        ]
+    )
+    entries = _rank_refs([e for e in entries if len(e["citers"]) >= min_count])
+
+    warnings: list[str] = []
+    call_budget = CallBudget(budget)
+    network = source is not None
+    if network and entries and not hasattr(source, "fetch_works_by_ids"):
+        warnings.append(
+            "El proveedor de este carril no resuelve referencias por id: se "
+            "muestran solo ids y DOIs conocidos."
+        )
+        network = False
+    pending_ids: list[str] = []
+    if network and entries:
+        pending_ids = [e["ref_id"] for e in entries[:n]]
+        meta, net_warning = _resolve_ref_metadata(source, pending_ids, call_budget)
+        if net_warning:
+            warnings.append(net_warning)
+        for entry in entries:
+            info = meta.get(entry["ref_id"])
+            if info is None:
+                continue
+            entry["title"] = info["title"]
+            entry["year"] = info["year"]
+            entry["doi"] = entry["doi"] or info["doi"]
+            entry["authors_raw"] = info["authors_raw"]
+        # Lo resuelto puede revelar que una referencia ya está en el corpus
+        # (mismo DOI) o que dos ids son el mismo trabajo (mismo DOI, o
+        # versiones de la misma obra: solo entre las resueltas).
+        entries = [e for e in entries if not (e["doi"] and e["doi"] in lane_dois)]
+        entries = _rank_refs(consolidate_refs(entries))
+        pending_ids = [e["ref_id"] for e in entries[:n] if e["ref_id"] not in meta]
+
+    top_entries = entries[:n]
+    refs = [
+        {
+            "ref_id": e["ref_id"],
+            "count": len(e["citers"]),
+            "title": e["title"],
+            "year": e["year"],
+            "doi": e["doi"],
+            "aliases": e["aliases"],
+            "registered": e["ref_id"] in registered,
+        }
+        for e in top_entries
+    ]
+    budget_stopped = network and call_budget.exhausted and bool(pending_ids)
+    if budget_stopped:
+        warnings.append(
+            f"--budget agotado: {len(pending_ids)} referencias quedaron sin "
+            "título. Subí --budget o bajá --top."
+        )
+    if not network and refs:
+        warnings.append(
+            "Sin red: títulos y años sin resolver (se muestran ids y DOIs "
+            "conocidos). Corré sin --no-network para resolverlos por lotes."
+        )
+
+    cli_scope = "seeds" if scope == "seeds_only" else scope
+    fix_command: str | None = None
+    if refs:
+        threshold = refs[-1]["count"]
+        fix_command = (
+            "b2g chain --direction backward --materialize "
+            f"--scope {cli_scope} --min-scent {threshold}"
+        )
+    result: dict[str, Any] = {
+        "scope": cli_scope,
+        "top": n,
+        "min_count": min_count,
+        "total": len(entries),
+        "refs": refs,
+        "resolved": sum(1 for r in refs if r["title"]),
+        "network": network,
+        "budget_used": call_budget.used,
+        "budget_stopped": budget_stopped,
+        "registered_total": len(registered),
+        "fix_command": fix_command,
+        "warnings": warnings,
+    }
+    if not refs:
+        result["reason"] = (
+            "No hay referencias sin incorporar en este scope: el corpus no tiene "
+            "references_id (p. ej. sembrado desde .bib sin resolver) o ya "
+            "incorporó todo lo que cita."
+        )
+    return result
+
+
+# Panel de salud del corpus (#437, ADR 0066)
+
+# Alcance del panel = scope ``active`` del build por default (ADR 0056).
+_HEALTH_SCOPE_SQL = (
+    f"SELECT * FROM corpus_lane WHERE COALESCE({Col.CURATION_STATUS.value}, '') "
+    "<> 'rejected'"
+)
+
+
+def _metric(n: int, total: int) -> dict[str, Any]:
+    """``{"n", "pct"}`` con el porcentaje redondeado a 1 decimal (0 si vacío)."""
+    return {"n": n, "pct": round(100.0 * n / total, 1) if total else 0.0}
+
+
+def _probable_duplicates(backend: Any) -> dict[str, Any]:
+    """Versiones probables del mismo trabajo en el scope ``active`` (ADR 0077).
+
+    Usa ``preprocessors.dedup.group_work_versions`` con los defaults de
+    ``curate dedup`` sobre los papers no rechazados: el conteo es exactamente
+    lo que ``b2g curate dedup`` muestra y ``--apply`` resolvería.
+
+    Returns:
+        ``{groups, papers, duplicates, fix_command}``: ``papers`` = papers en
+        algún grupo; ``duplicates`` = los que ``curate dedup --apply``
+        rechazaría (todos menos el canónico de cada grupo); ``fix_command`` =
+        ``"b2g curate dedup"`` si hay grupos, si no ``None``.
+    """
+    from bib2graph.preprocessors.dedup import group_work_versions
+    from bib2graph.service.dedup import (
+        DEFAULT_DEDUP_THRESHOLD,
+        DEFAULT_DEDUP_YEAR_WINDOW,
+    )
+
+    cols = ", ".join(
+        c.value
+        for c in (
+            Col.ID,
+            Col.TITLE,
+            Col.YEAR,
+            Col.AUTHORS_RAW,
+            Col.DOI,
+            Col.ABSTRACT,
+            Col.SOURCE,
+            Col.CURATION_STATUS,
+        )
+    )
+    rows = backend.query(f"SELECT {cols} FROM ({_HEALTH_SCOPE_SQL}) s").to_pylist()
+    groups = group_work_versions(
+        rows, threshold=DEFAULT_DEDUP_THRESHOLD, year_window=DEFAULT_DEDUP_YEAR_WINDOW
+    )
+    duplicates = sum(len(g.duplicates) for g in groups)
+    return {
+        "groups": len(groups),
+        "papers": duplicates + len(groups),
+        "duplicates": duplicates,
+        "fix_command": "b2g curate dedup" if groups else None,
+    }
+
+
+def _shared_item_ids_sql(col: str, *, seeds_only: bool = False) -> str:
+    """SQL de los ids cuyo ``col`` comparte ≥1 ítem con otro paper del alcance.
+
+    Espeja ``_has_shared_item`` (networks/facade.py): el paper aporta ≥1 arista
+    a la red de ítems compartidos (acoplamiento por ``references_id``,
+    co-citación por ``cited_by_id`` entre semillas).
+    """
+    seed_filter = f" AND {Col.IS_SEED.value}" if seeds_only else ""
+    return (
+        f"WITH s AS ({_HEALTH_SCOPE_SQL}{seed_filter}), "
+        f"u AS (SELECT DISTINCT {Col.ID.value} AS id, UNNEST({col}) AS item FROM s), "
+        "shared AS (SELECT item FROM u WHERE item IS NOT NULL "
+        "GROUP BY item HAVING COUNT(DISTINCT id) >= 2) "
+        "SELECT DISTINCT u.id FROM u JOIN shared USING (item)"
+    )
+
+
+def _multi_distinct_count_sql(col: str) -> str:
+    """SQL que cuenta papers con ≥2 entidades distintas no nulas en ``col``.
+
+    Espeja ``_has_paper_with_multi_distinct`` (networks/facade.py): el paper
+    aporta ≥1 arista a la red de co-ocurrencia.  ``list_distinct`` descarta los
+    ``NULL`` y evita lambdas (cuya sintaxis difiere entre DuckDB 1.x y 2.x,
+    ADR 0061).
+    """
+    return (
+        f"SELECT COUNT(*) AS n FROM ({_HEALTH_SCOPE_SQL}) s "
+        f"WHERE len(list_distinct({col})) >= 2"
+    )
+
+
+def corpus_health(backend: Any) -> dict[str, Any]:
+    """Panel de salud y cobertura del carril (#437, ADR 0066).
+
+    Todo se calcula con consultas agregadas en DuckDB sobre ``corpus_lane``
+    (no carga el corpus en Python): apto para stores de decenas de miles de
+    papers.  Alcance: scope ``active`` (todo el carril menos los rechazados),
+    el mismo que usa ``build`` por default (ADR 0056).
+
+    Args:
+        backend: Backend DuckDB abierto sobre un carril (``store.backend``).
+
+    Returns:
+        Dict con:
+
+        - ``scope``: ``"active"``.
+        - ``total``: papers en el alcance.
+        - ``with_references`` / ``with_abstract`` / ``with_doi``: ``{n, pct}``.
+        - ``probable_duplicates``: ``{groups, papers, duplicates,
+          fix_command}`` — versiones del mismo trabajo con la misma definición
+          que ``curate dedup`` (ver ``_probable_duplicates``, ADR 0077).
+        - ``networks``: por red, ``{n, pct}`` de papers que aportan ≥1 arista
+          (co-citación sobre las semillas, con ``base = "seeds"``).
+        - ``by_language``: lista por idioma (``language=None`` = sin idioma),
+          orden descendente por tamaño, con ``total`` y ``{n, pct}`` de
+          ``with_references``, ``with_abstract``, ``with_doi`` y
+          ``in_bibliographic_coupling``.
+    """
+    ref = Col.REFERENCES_ID.value
+    coupled_sql = _shared_item_ids_sql(ref)
+
+    lang_rows = backend.query(
+        f"WITH s AS ({_HEALTH_SCOPE_SQL}), c AS ({coupled_sql}) "
+        f"SELECT s.{Col.LANGUAGE.value} AS language, COUNT(*) AS total, "
+        f"COUNT(*) FILTER (WHERE len(list_distinct(s.{ref})) > 0) "
+        "AS with_references, "
+        f"COUNT(*) FILTER (WHERE NULLIF(TRIM(s.{Col.ABSTRACT.value}), '') IS NOT NULL) "
+        "AS with_abstract, "
+        f"COUNT(*) FILTER (WHERE NULLIF(TRIM(s.{Col.DOI.value}), '') IS NOT NULL) "
+        "AS with_doi, "
+        "COUNT(c.id) AS in_coupling "
+        f"FROM s LEFT JOIN c ON s.{Col.ID.value} = c.id "
+        "GROUP BY 1 ORDER BY total DESC, language NULLS LAST"
+    ).to_pylist()
+
+    total = sum(int(r["total"]) for r in lang_rows)
+    sums = {
+        k: sum(int(r[k]) for r in lang_rows)
+        for k in ("with_references", "with_abstract", "with_doi", "in_coupling")
+    }
+
+    by_language = [
+        {
+            "language": r["language"],
+            "total": int(r["total"]),
+            "with_references": _metric(int(r["with_references"]), int(r["total"])),
+            "with_abstract": _metric(int(r["with_abstract"]), int(r["total"])),
+            "with_doi": _metric(int(r["with_doi"]), int(r["total"])),
+            "in_bibliographic_coupling": _metric(
+                int(r["in_coupling"]), int(r["total"])
+            ),
+        }
+        for r in lang_rows
+    ]
+
+    # Duplicados probables (S-5, ADR 0077): la MISMA definición que ``curate
+    # dedup`` (``group_work_versions`` con sus defaults: título difuso + primer
+    # autor + año ±1), así el panel y el verbo que lo resuelve coinciden.
+    dup = _probable_duplicates(backend)
+
+    n_seeds = int(
+        backend.query(
+            f"SELECT COUNT(*) AS n FROM ({_HEALTH_SCOPE_SQL}) s "
+            f"WHERE {Col.IS_SEED.value}"
+        ).to_pylist()[0]["n"]
+    )
+    n_cocit = int(
+        backend.query(
+            "SELECT COUNT(*) AS n FROM "
+            f"({_shared_item_ids_sql(Col.CITED_BY_ID.value, seeds_only=True)})"
+        ).to_pylist()[0]["n"]
+    )
+
+    def _multi(col: Col) -> int:
+        return int(
+            backend.query(_multi_distinct_count_sql(col.value)).to_pylist()[0]["n"]
+        )
+
+    networks: dict[str, dict[str, Any]] = {
+        str(NetworkKind.BIBLIOGRAPHIC_COUPLING): _metric(sums["in_coupling"], total),
+        str(NetworkKind.COCITATION): {**_metric(n_cocit, n_seeds), "base": "seeds"},
+        str(NetworkKind.AUTHOR_COLLAB): _metric(_multi(Col.AUTHORS_ID), total),
+        str(NetworkKind.INSTITUTION_COLLAB): _metric(
+            _multi(Col.INSTITUTIONS_ID), total
+        ),
+        str(NetworkKind.KEYWORD_COOCCURRENCE): _metric(_multi(Col.KEYWORDS_ID), total),
+    }
+
+    return {
+        "scope": "active",
+        "total": total,
+        "with_references": _metric(sums["with_references"], total),
+        "with_abstract": _metric(sums["with_abstract"], total),
+        "with_doi": _metric(sums["with_doi"], total),
+        "probable_duplicates": dup,
+        "networks": networks,
+        "by_language": by_language,
+    }

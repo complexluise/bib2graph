@@ -106,11 +106,12 @@ def test_verbo_retirado_no_aparece_en_help(verbo: str) -> None:
     assert verbo not in listed, f"'{verbo}' no debería listarse en 'b2g --help'"
 
 
-def test_help_lista_exactamente_la_superficie_final_de_12_comandos() -> None:
-    """``b2g --help`` lista EXACTAMENTE los 12 registros de la superficie final.
+def test_help_lista_exactamente_la_superficie_final_de_13_comandos() -> None:
+    """``b2g --help`` lista EXACTAMENTE los 13 registros de la superficie final.
 
-    10 verbos del ciclo (init, seed, chain, build, export, status, validate +
-    grupos curate, read, snapshot) + skill + schema (meta) = 12. Ninguno de
+    11 verbos del ciclo (init, seed, chain, hydrate, build, export, status,
+    validate + grupos curate, read, snapshot; hydrate por ADR 0068) + skill +
+    schema (meta) = 13. Ninguno de
     los 9 verbos retirados (#207, ADR 0038 P1) aparece.
     """
     runner = CliRunner()
@@ -131,6 +132,7 @@ def test_help_lista_exactamente_la_superficie_final_de_12_comandos() -> None:
         "init",
         "seed",
         "chain",
+        "hydrate",
         "build",
         "export",
         "status",
@@ -142,7 +144,7 @@ def test_help_lista_exactamente_la_superficie_final_de_12_comandos() -> None:
         "schema",
     }
     assert listed == esperados, (
-        f"Superficie de 'b2g --help' no coincide con los 12 registros esperados.\n"
+        f"Superficie de 'b2g --help' no coincide con los 13 registros esperados.\n"
         f"Faltan: {esperados - listed}\n"
         f"Sobran: {listed - esperados}"
     )

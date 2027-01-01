@@ -178,7 +178,8 @@ class TestExportFormatArrow:
         import pyarrow.feather as feather
 
         reread = feather.read_table(str(arrow_path))
-        assert set(reread.schema.names) == set(CORPUS_SCHEMA.names)
+        # ADR 0077: + columna `tags` (etiquetas de curación, aditiva).
+        assert set(reread.schema.names) == {*CORPUS_SCHEMA.names, "tags"}
         assert reread.num_rows == 3
 
     def test_arrow_preserva_metadata_de_schema_si_presente(
@@ -539,7 +540,7 @@ class TestExportFormatBibtex:
 
         import bibtexparser
 
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         assert len(parsed.entries) == 3
         ids = {e["ID"] for e in parsed.entries}
         assert ids == {"doi:p1", "doi:p2", "doi:p3"}
@@ -563,7 +564,7 @@ class TestExportFormatBibtex:
 
         import bibtexparser
 
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         for entry in parsed.entries:
             assert entry["ENTRYTYPE"] == "article"
 
@@ -588,7 +589,7 @@ class TestExportFormatBibtex:
 
         import bibtexparser
 
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         entry_p1 = next(e for e in parsed.entries if e["ID"] == "doi:p1")
         assert entry_p1["title"] == "Seed accepted"
         assert entry_p1["author"] == "Smith, John"
@@ -616,7 +617,7 @@ class TestExportFormatBibtex:
 
         import bibtexparser
 
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         # p2 no tiene doi/author/journal — debe seguir presente con lo que hay.
         entry_p2 = next(e for e in parsed.entries if e["ID"] == "doi:p2")
         assert entry_p2["title"] == "Seed candidate"
@@ -652,7 +653,7 @@ class TestExportFormatBibtex:
         import bibtexparser
 
         bib_path = Path(data["files_written"][0])
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         assert len(parsed.entries) == 2
 
 
@@ -699,7 +700,8 @@ class TestExportCorpusVacioOScopeSinFilas:
         arrow_path = Path(data["files_written"][0])
         assert arrow_path.exists()
         reread = feather.read_table(str(arrow_path))
-        assert set(reread.schema.names) == set(CORPUS_SCHEMA.names)
+        # ADR 0077: + columna `tags` (etiquetas de curación, aditiva).
+        assert set(reread.schema.names) == {*CORPUS_SCHEMA.names, "tags"}
         assert reread.num_rows == 0
 
     def test_bibtex_corpus_vacio_produce_bib_valido_0_entradas(
@@ -730,7 +732,7 @@ class TestExportCorpusVacioOScopeSinFilas:
 
         bib_path = Path(data["files_written"][0])
         assert bib_path.exists()
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         assert len(parsed.entries) == 0
 
     def test_scope_seeds_sin_semillas_exporta_arrow_con_0_filas(
@@ -814,7 +816,7 @@ class TestExportCorpusVacioOScopeSinFilas:
         import bibtexparser
 
         bib_path = Path(data["files_written"][0])
-        parsed = bibtexparser.loads(bib_path.read_text(encoding="utf-8"))
+        parsed = bibtexparser.parse_string(bib_path.read_text(encoding="utf-8"))
         assert len(parsed.entries) == 0
 
 

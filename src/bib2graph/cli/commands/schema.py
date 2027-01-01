@@ -130,12 +130,27 @@ _EXIT_CODES: list[dict[str, Any]] = [
     {
         "code": 1,
         "name": "USAGE_ERROR",
-        "meaning": "Error de uso: opción faltante o inválida.",
+        "meaning": (
+            "Error de uso: opción faltante o inválida. Excepción: los errores "
+            "de parseo de Click (opción inexistente, valor que no cumple el "
+            "tipo o el Choice, p. ej. '--min-weight abc') llevan "
+            "error.code='USAGE_ERROR' pero salen con exit 2 (convención de "
+            "Click, enmienda #283 al ADR 0021). Un agente debe rutear por "
+            "error.code, no solo por el exit code. Un error inesperado (bug "
+            "de bib2graph) también sale con exit 1, con "
+            "error.code='INTERNAL_ERROR' y el traceback en stderr."
+        ),
+        "also_exit_codes": [2],
+        "also_error_codes": ["INTERNAL_ERROR"],
     },
     {
         "code": 2,
         "name": "DATA_ERROR",
-        "meaning": "Error de datos: schema inválido, ids inexistentes, filtro inválido.",
+        "meaning": (
+            "Error de datos: schema inválido, ids inexistentes, filtro inválido. "
+            "También es el exit de los errores de parseo de Click, que llevan "
+            "error.code='USAGE_ERROR' (ver code 1)."
+        ),
     },
     {
         "code": 3,
@@ -161,10 +176,12 @@ _EXIT_CODES: list[dict[str, Any]] = [
 
 #: Resumen de la superficie del CLI, para que un agente en frío sepa dónde
 #: parado sin salir del canal de invocación (ADR 0045 §Consecuencias:
-#: "10 verbos del ciclo + skill + schema").
+#: "verbos del ciclo + skill + schema"; ``hydrate`` se sumó con ADR 0068).
+#: Un test verifica que nombre a todos los comandos registrados en ``b2g``.
 _SURFACE_SUMMARY = (
-    "10 verbos del ciclo (init, seed, chain, build, export, status, validate, "
-    "read, curate, snapshot) + 2 comandos meta fuera del ciclo (skill, schema). "
+    "11 verbos del ciclo (init, seed, chain, hydrate, build, export, status, "
+    "validate, read, curate, snapshot) + 2 comandos meta fuera del ciclo "
+    "(skill, schema). "
     "'schema' no transiciona la FSM ni resuelve workspace."
 )
 

@@ -423,24 +423,46 @@ def test_skill_reference_ciclo_accesible() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.unit
-def test_skill_md_anti_drift_comandos_en_cli() -> None:
-    """Todos los verbos b2g mencionados en SKILL.md están registrados en el CLI.
+#: Skills vendidas (ADR 0073): nombre → carpeta relativa al paquete ``bib2graph``.
+_VENDORED_SKILLS = {
+    "bib2graph": ("skill",),
+    "mapeo-estado-arte": ("skills", "mapeo-estado-arte"),
+}
 
-    Parsea el SKILL.md vendido, extrae todos los patrones ``b2g <cmd> [<subcmd>]``
-    (ignorando flags ``--foo`` y placeholders ``<...>``), y verifica que:
+
+def _skill_dir(skill: str = "bib2graph") -> Path:
+    import importlib.resources as _res
+
+    return Path(str(_res.files("bib2graph"))).joinpath(*_VENDORED_SKILLS[skill])
+
+
+def _skill_docs(skill: str = "bib2graph") -> list[Path]:
+    """SKILL.md + ``reference/*.md`` (+ ``scripts/*.py``, que imprimen comandos b2g)."""
+    skill_dir = _skill_dir(skill)
+    return [
+        skill_dir / "SKILL.md",
+        *sorted((skill_dir / "reference").glob("*.md")),
+        *sorted((skill_dir / "scripts").glob("*.py")),
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("skill", sorted(_VENDORED_SKILLS))
+def test_skill_md_anti_drift_comandos_en_cli(skill: str) -> None:
+    """Todos los verbos b2g mencionados en la skill están registrados en el CLI.
+
+    Parsea el SKILL.md vendido y cada ``reference/*.md``, extrae todos los
+    patrones ``b2g <cmd> [<subcmd>]`` (ignorando flags ``--foo`` y placeholders
+    ``<...>``), y verifica que:
     - Cada ``<cmd>`` de primer nivel está en ``b2g.commands``.
     - Cada ``<subcmd>`` (cuando existe y es un token-palabra) está en el grupo
       correspondiente.
 
-    Si SKILL.md menciona un verbo que el CLI no expone, este test FALLA.
+    Si la skill menciona un verbo que el CLI no expone, este test FALLA.
     Esto impide que el skill describa comandos inexistentes (drift).
     """
-    import importlib.resources as _res
-
-    # 1. Leer SKILL.md
-    skill_path = Path(str(_res.files("bib2graph") / "skill" / "SKILL.md"))
-    text = skill_path.read_text(encoding="utf-8")
+    # 1. Leer SKILL.md + reference/*.md
+    text = "\n".join(p.read_text(encoding="utf-8") for p in _skill_docs(skill))
 
     # 2. Extraer patrones: b2g <word> [<word>]
     #    \w+ captura solo chars de palabra (a-z, A-Z, 0-9, _) — filtra
@@ -731,3 +753,404 @@ def test_skill_md_paso_ultima_version_y_version_lock() -> None:
         "Sin red",
     ):
         assert needle in text, f"SKILL.md no menciona {needle!r}"
+
+
+# ---------------------------------------------------------------------------
+# Anti-drift de flags: todo `b2g <cmd> [<sub>] --flag` citado existe (Click)
+# ---------------------------------------------------------------------------
+
+_B2G_CALL = re.compile(r"b2g[ \t]+(\w+)(?:[ \t]+(\w+))?")
+_FLAG = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
+_QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
+#: Fin de la invocación dentro de una línea: comentario, pipe, redirección,
+#: encadenado u otra invocación de b2g.
+_CALL_END = re.compile(r"\s[#|;>]|\s&&|\s2>|\bb2g\b")
+#: Opciones del grupo raíz ``b2g`` (valen antes del verbo).
+_GLOBAL_OPTS = {"--workspace", "--version", "--help"}
+
+
+def _flags_citados(text: str) -> list[tuple[str, str, str, str]]:
+    """Extrae ``(cmd, sub, flag, línea)`` de cada invocación ``b2g …`` del texto.
+
+    La invocación termina en el primer backtick (código inline), comentario,
+    pipe, redirección u otra invocación de ``b2g``. El contenido entre comillas
+    (ecuaciones) se descarta para no confundir texto con flags.
+    """
+    found: list[tuple[str, str, str, str]] = []
+    for line in text.splitlines():
+        for m in _B2G_CALL.finditer(line):
+            seg = line[m.end() :].split("`", 1)[0]
+            seg = _QUOTED.sub(" ", seg)
+            end = _CALL_END.search(seg)
+            if end:
+                seg = seg[: end.start()]
+            for flag in _FLAG.findall(seg):
+                found.append((m.group(1), m.group(2) or "", flag, line.strip()))
+    return found
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("skill", sorted(_VENDORED_SKILLS))
+def test_skill_anti_drift_flags_en_cli(skill: str) -> None:
+    """Cada ``--flag`` de una invocación ``b2g …`` citada en la skill existe en el CLI.
+
+    Introspección de Click: el flag tiene que estar entre los ``opts`` del
+    comando (o subcomando) citado, o ser una opción global de ``b2g``. Así la
+    skill no puede enseñar flags inexistentes (uso real: agentes que inventaban
+    flags) ni arrastrar flags retirados entre versiones.
+    """
+    b2g_cmds: dict[str, Any] = b2g.commands  # type: ignore[attr-defined]
+    citados: list[tuple[str, str, str, str]] = []
+    for path in _skill_docs(skill):
+        citados.extend(_flags_citados(path.read_text(encoding="utf-8")))
+
+    assert len(citados) > 20, "La regex no encontró flags: ¿se rompió el parser?"
+
+    errores: list[str] = []
+    for cmd, sub, flag, line in citados:
+        obj = b2g_cmds.get(cmd)
+        if obj is None:
+            continue  # lo reporta test_skill_md_anti_drift_comandos_en_cli
+        if sub and hasattr(obj, "commands"):
+            obj = obj.commands.get(sub, obj)
+        opts = {o for p in obj.params for o in (*p.opts, *p.secondary_opts)}
+        if flag not in opts | _GLOBAL_OPTS:
+            errores.append(f"b2g {cmd} {sub}".strip() + f" {flag}  <-  {line}")
+
+    assert not errores, "Flags citados en la skill que el CLI no expone:\n" + "\n".join(
+        errores
+    )
+
+
+@pytest.mark.unit
+def test_skill_anti_drift_flags_detecta_flag_inventado() -> None:
+    """El parser de flags detecta un flag inexistente (control negativo)."""
+    citados = _flags_citados("Corré `b2g seed --from-zotero ids.txt --preview`.")
+    assert [(c, f) for c, _, f, _ in citados] == [
+        ("seed", "--from-zotero"),
+        ("seed", "--preview"),
+    ]
+    seed_opts = {o for p in b2g.commands["seed"].params for o in p.opts}  # type: ignore[attr-defined]
+    assert "--from-zotero" not in seed_opts
+
+
+#: Opciones transversales que ``comandos.md`` documenta una sola vez arriba.
+_OPTS_TRANSVERSALES = {"--json", "--source", "--help"}
+_ENTRADA_VERBO = re.compile(r"`b2g ([a-z]+)(?: ([a-z]+))?(?: [^`a-z][^`]*)?`")
+
+
+def _entradas_comandos_md() -> dict[tuple[str, str], set[str]]:
+    """Parsea ``## Verbos`` de ``reference/comandos.md``: ``(cmd, sub) → flags``.
+
+    Cada entrada es un bullet ``- `b2g <cmd> [<sub>]` [/ `b2g …`] — …`` con sus
+    líneas de continuación; los flags de la entrada valen para todos los verbos
+    de su encabezado (antes del ``—``).
+    """
+    text = (_skill_dir() / "reference" / "comandos.md").read_text(encoding="utf-8")
+    seccion = text.split("## Verbos", 1)[1].split("\n## ", 1)[0]
+    entradas: dict[tuple[str, str], set[str]] = {}
+    bullets = re.split(r"\n(?=- `b2g )", seccion)
+    for bullet in bullets:
+        if not bullet.startswith("- `b2g "):
+            continue
+        cabeza, _, cuerpo = bullet.partition(" — ")
+        flags = set(_FLAG.findall(cuerpo))
+        for cmd, sub in _ENTRADA_VERBO.findall(cabeza):
+            entradas[(cmd, sub)] = flags
+    return entradas
+
+
+def _verbos_cli() -> dict[tuple[str, str], set[str]]:
+    """``(cmd, sub) → flags largos`` de cada verbo hoja del CLI (introspección)."""
+    out: dict[tuple[str, str], set[str]] = {}
+    for name, obj in b2g.commands.items():  # type: ignore[attr-defined]
+        hojas = getattr(obj, "commands", None)
+        pares = [(sub, o) for sub, o in hojas.items()] if hojas else [("", obj)]
+        for sub, hoja in pares:
+            out[(name, sub)] = {
+                o
+                for p in hoja.params
+                for o in (*p.opts, *p.secondary_opts)
+                if o.startswith("--")
+            }
+    return out
+
+
+@pytest.mark.unit
+def test_comandos_md_cubre_todo_el_cli_y_nada_mas() -> None:
+    """``reference/comandos.md`` es el mapa completo de la CLI (0.18, #465).
+
+    - Cada verbo hoja del CLI tiene su entrada, y cada flag suyo (menos los
+      transversales ``--json``/``--source``) aparece en ella: una función nueva
+      no puede quedar fuera de la skill.
+    - Cada flag citado en una entrada existe en ese verbo (sin flags inventados
+      ni de otro verbo).
+    """
+    entradas = _entradas_comandos_md()
+    cli = _verbos_cli()
+    assert len(entradas) > 20, "¿Se rompió el parser de comandos.md?"
+
+    faltan_verbos = sorted(" ".join(k).strip() for k in cli.keys() - entradas.keys())
+    sobran_verbos = sorted(" ".join(k).strip() for k in entradas.keys() - cli.keys())
+    assert not faltan_verbos, (
+        f"Verbos del CLI sin entrada en comandos.md: {faltan_verbos}"
+    )
+    assert not sobran_verbos, (
+        f"Entradas de comandos.md que el CLI no tiene: {sobran_verbos}"
+    )
+
+    errores: list[str] = []
+    for key, flags_cli in sorted(cli.items()):
+        verbo = " ".join(key).strip()
+        citados = entradas[key]
+        for flag in sorted(flags_cli - _OPTS_TRANSVERSALES - citados):
+            errores.append(f"falta en comandos.md: b2g {verbo} {flag}")
+        for flag in sorted(citados - flags_cli):
+            errores.append(f"no existe en el CLI: b2g {verbo} {flag}")
+    assert not errores, "comandos.md desalineado con el CLI:\n" + "\n".join(errores)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("skill", sorted(_VENDORED_SKILLS))
+def test_skill_referencias_citadas_existen_y_estan_indexadas(skill: str) -> None:
+    """Todo ``reference/<x>.md`` citado en SKILL.md existe, y todo archivo de
+    ``reference/`` está citado en SKILL.md (la skill es navegable desde su índice).
+    """
+    skill_dir = _skill_dir(skill)
+    text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    citados = set(re.findall(r"reference/([\w-]+\.md)", text))
+    presentes = {p.name for p in (skill_dir / "reference").glob("*.md")}
+
+    assert citados - presentes == set(), f"Citados sin archivo: {citados - presentes}"
+    assert presentes - citados == set(), f"Sin citar en SKILL.md: {presentes - citados}"
+
+
+@pytest.mark.unit
+def test_skill_md_reglas_de_uso_real() -> None:
+    """SKILL.md conserva las reglas que salieron del uso real (inventario T1)."""
+    import importlib.resources as _res
+
+    text = (_res.files("bib2graph") / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    for needle in (
+        "OPENALEX_API_KEY",  # paso 0: la key
+        "library.duckdb",  # nunca abrir el store
+        "--help",  # verificar flags antes de usarlos
+        "seed --preview",  # calibrar la ecuación
+        "snapshot create",  # cerrar con snapshot
+        "export --format bibtex --scope accepted",  # entrega a Zotero/Pandoc
+    ):
+        assert needle in text, f"SKILL.md no menciona {needle!r}"
+
+
+@pytest.mark.unit
+def test_skill_fuente_unica_no_se_versiona_copia_instalada() -> None:
+    """La única fuente de la skill es ``src/bib2graph/skill/`` (inventario G1-15).
+
+    Las copias instaladas con ``b2g skill add --project`` viven en
+    ``.claude/skills/`` y no se versionan: el ``.gitignore`` del repo ignora
+    ``.claude/*`` sin re-incluir ``skills/``. Una copia local desactualizada se
+    refresca con ``b2g skill add --project --force``.
+    """
+    root = Path(__file__).resolve().parents[2]
+    lines = [
+        ln.strip()
+        for ln in (root / ".gitignore").read_text(encoding="utf-8").splitlines()
+    ]
+    assert ".claude/*" in lines, ".gitignore debe ignorar .claude/* (copias instaladas)"
+    assert not any(ln.startswith("!.claude/skills") for ln in lines), (
+        "No versiones la copia instalada de la skill: la fuente es src/bib2graph/skill/"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Skill mapeo-estado-arte (#454, ADR 0073): --skill, contenido, dependencias
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_skill_add_mapeo_instala_scripts_y_assets(tmp_path: Path) -> None:
+    """``--skill mapeo-estado-arte`` copia SKILL.md, reference/, assets/ y scripts/."""
+    data = run_skill_add(
+        scope="project", force=False, skill="mapeo-estado-arte", cwd=tmp_path
+    )
+    install = tmp_path / ".claude" / "skills" / "mapeo-estado-arte"
+    assert data["skill"] == "mapeo-estado-arte"
+    assert Path(data["install_path"]) == install
+    assert [s["skill"] for s in data["skills"]] == ["mapeo-estado-arte"]
+    for rel in (
+        "SKILL.md",
+        "reference/pipeline.md",
+        "assets/metodo.yaml",
+        "assets/esquema-extraccion.yaml",
+        *(f"scripts/{n}" for n in _MAPEO_SCRIPTS),
+    ):
+        assert (install / rel).is_file(), f"falta {rel} en la skill instalada"
+    # No arrastra la skill bib2graph ni artefactos de ejecución.
+    assert not (tmp_path / ".claude" / "skills" / "bib2graph").exists()
+    assert not list(install.rglob("__pycache__"))
+
+
+@pytest.mark.unit
+def test_skill_add_all_instala_ambas_e_idempotente(tmp_path: Path) -> None:
+    """``--skill all`` instala las dos skills; re-correr es no-op para ambas."""
+    first = run_skill_add(scope="user", force=False, skill="all", home=tmp_path)
+    assert [s["skill"] for s in first["skills"]] == ["bib2graph", "mapeo-estado-arte"]
+    assert all(s["installed"] for s in first["skills"])
+    assert first["skill"] == "bib2graph"  # campos de primer nivel = primera skill
+    for name in ("bib2graph", "mapeo-estado-arte"):
+        assert (tmp_path / ".claude" / "skills" / name / "SKILL.md").is_file()
+
+    again = run_skill_add(scope="user", force=False, skill="all", home=tmp_path)
+    assert all(s["already_present"] and not s["installed"] for s in again["skills"])
+
+
+@pytest.mark.unit
+def test_skill_add_pycache_en_destino_no_rompe_idempotencia(tmp_path: Path) -> None:
+    """Correr los scripts deja ``__pycache__``: no cuenta como edición del usuario."""
+    run_skill_add(scope="user", force=False, skill="mapeo-estado-arte", home=tmp_path)
+    cache = (
+        tmp_path
+        / ".claude"
+        / "skills"
+        / "mapeo-estado-arte"
+        / "scripts"
+        / "__pycache__"
+    )
+    cache.mkdir()
+    (cache / "_comun.cpython-311.pyc").write_bytes(b"\x00")
+    data = run_skill_add(
+        scope="user", force=False, skill="mapeo-estado-arte", home=tmp_path
+    )
+    assert data["already_present"] is True
+
+
+@pytest.mark.unit
+def test_skill_add_all_sin_force_no_escribe_nada_si_una_difiere(tmp_path: Path) -> None:
+    """Con ``--skill all`` se valida todo antes de copiar: si una difiere, no toca nada."""
+    from bib2graph.cli._errors import UsageError
+
+    mapeo = tmp_path / ".claude" / "skills" / "mapeo-estado-arte"
+    mapeo.mkdir(parents=True)
+    (mapeo / "SKILL.md").write_text("editada a mano", encoding="utf-8")
+
+    with pytest.raises(UsageError, match="--force"):
+        run_skill_add(scope="user", force=False, skill="all", home=tmp_path)
+    assert not (tmp_path / ".claude" / "skills" / "bib2graph").exists()
+    assert (mapeo / "SKILL.md").read_text(encoding="utf-8") == "editada a mano"
+
+
+@pytest.mark.unit
+def test_skill_add_skill_via_cli_json(tmp_path: Path, runner: CliRunner) -> None:
+    """``b2g skill add --skill mapeo-estado-arte --project --json``: envelope válido."""
+    with runner.isolated_filesystem(temp_dir=tmp_path) as cwd:
+        result = runner.invoke(
+            b2g, ["skill", "add", "--skill", "mapeo-estado-arte", "--project", "--json"]
+        )
+        assert result.exit_code == 0, result.output
+        env = json.loads(result.stdout)
+        assert env["ok"] is True
+        assert env["data"]["skill"] == "mapeo-estado-arte"
+        assert (
+            Path(cwd) / ".claude" / "skills" / "mapeo-estado-arte" / "SKILL.md"
+        ).is_file()
+
+
+@pytest.mark.unit
+def test_skill_add_skill_desconocida_falla(tmp_path: Path, runner: CliRunner) -> None:
+    result = runner.invoke(b2g, ["skill", "add", "--skill", "nope"])
+    assert result.exit_code != 0
+
+
+@pytest.mark.unit
+def test_skill_providers_lista_skills(runner: CliRunner) -> None:
+    """``skill providers --json`` enumera las skills vendidas (introspección, ADR 0073)."""
+    result = runner.invoke(b2g, ["skill", "providers", "--json"])
+    assert result.exit_code == 0
+    data = json.loads(result.stdout)["data"]
+    assert {s["name"] for s in data["skills"]} == set(_VENDORED_SKILLS)
+    assert data["default_skill"] == "bib2graph"
+    cc = next(p for p in data["providers"] if p["name"] == "claude-code")
+    assert cc["project_root"] == ".claude/skills/bib2graph"  # compat pre-0073
+    assert cc["skills_root_project"] == ".claude/skills"
+
+
+@pytest.mark.unit
+def test_skill_help_declara_scripts_de_mapeo(runner: CliRunner) -> None:
+    """``skill --help`` es honesto: la skill de mapeo trae scripts que add no ejecuta."""
+    out = runner.invoke(b2g, ["skill", "--help"]).output
+    assert "mapeo-estado-arte" in out and "scripts Python" in out
+    assert "NO los ejecuta" in out
+
+
+_MAPEO_SCRIPTS = (
+    "_comun.py",
+    "a_clustering.py",
+    "b_muestreo.py",
+    "c_fetch_abstracts.py",
+    "c_extraccion.py",
+    "d_pidt.py",
+    "e_reporte.py",
+)
+
+
+def _pep723_deps(path: Path) -> list[str]:
+    """Dependencias del bloque ``# /// script`` (PEP 723) de un script."""
+    import tomllib
+
+    text = path.read_text(encoding="utf-8")
+    m = re.search(r"(?m)^# /// script\s*$\n((?:^#.*$\n)+?)^# ///\s*$", text)
+    assert m, f"{path.name} no tiene bloque PEP 723"
+    toml = "\n".join(
+        ln[2:] if ln.startswith("# ") else ln[1:] for ln in m.group(1).splitlines()
+    )
+    return list(tomllib.loads(toml).get("dependencies", []))
+
+
+def _req_name(req: str) -> str:
+    return (
+        re.split(r"[<>=!~;\[ ]", req, maxsplit=1)[0].strip().lower().replace("_", "-")
+    )
+
+
+@pytest.mark.unit
+def test_skill_mapeo_deps_pep723_coinciden_con_extra() -> None:
+    """Lo que declaran los scripts (PEP 723) = extra ``[mapeo]`` + núcleo (ADR 0073).
+
+    Cada dependencia de un script está en el extra ``mapeo`` o en el núcleo (pyarrow,
+    pyyaml); y todo lo del extra lo usa al menos un script. Así ``uv run scripts/x.py``
+    (usuario) y ``uv sync --all-extras`` (CI) resuelven lo mismo.
+    """
+    import tomllib
+
+    root = Path(__file__).resolve().parents[2]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))[
+        "project"
+    ]
+    extra = {_req_name(r) for r in project["optional-dependencies"]["mapeo"]}
+    core = {_req_name(r) for r in project["dependencies"]}
+
+    usadas: set[str] = set()
+    scripts = _skill_dir("mapeo-estado-arte") / "scripts"
+    for name in _MAPEO_SCRIPTS:
+        if name.startswith("_"):
+            continue  # módulo compartido, no se corre solo
+        deps = {_req_name(r) for r in _pep723_deps(scripts / name)}
+        fuera = deps - extra - core
+        assert not fuera, f"{name} declara {fuera} fuera del extra [mapeo] y del núcleo"
+        usadas |= deps
+    assert extra - usadas == set(), f"extra [mapeo] con deps sin uso: {extra - usadas}"
+    assert "leidenalg" not in core and "matplotlib" not in core  # núcleo liviano
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("skill", sorted(_VENDORED_SKILLS))
+def test_skill_vendida_sin_rutas_absolutas_ni_emails(skill: str) -> None:
+    """La skill vendida no arrastra rutas de una máquina ni emails (es pública)."""
+    abs_path = re.compile(r"[A-Za-z]:[\\/](?:Users|Documents)|/home/\w|/Users/\w")
+    email = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+    for path in sorted(_skill_dir(skill).rglob("*")):
+        if not path.is_file() or path.suffix not in {".md", ".py", ".yaml"}:
+            continue
+        text = path.read_text(encoding="utf-8")
+        assert not abs_path.search(text), f"ruta absoluta en {path.name}"
+        assert not email.search(text), f"email en {path.name}"

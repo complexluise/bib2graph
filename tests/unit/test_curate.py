@@ -106,7 +106,7 @@ def _seed_store(store_path: Path, rows: list[dict[str, Any]]) -> None:
 
 def _read_csv(csv_path: Path) -> list[dict[str, str]]:
     """Lee el CSV y devuelve lista de dicts."""
-    with open(csv_path, newline="", encoding="utf-8") as f:
+    with open(csv_path, newline="", encoding="utf-8-sig") as f:
         return list(csv.DictReader(f))
 
 

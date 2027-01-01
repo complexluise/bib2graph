@@ -64,7 +64,7 @@ from bib2graph.sources._http import (
     timeout_network_error,
 )
 
-from .base import SeedResult
+from .base import SeedResult, new_equation_id
 
 # Constantes internas
 
@@ -88,7 +88,27 @@ _SEARCH_FIELDS = ",".join(
         "s2FieldsOfStudy",
         "referenceCount",
         "citationCount",
+        "publicationTypes",
     ]
+)
+
+# ADR 0072: ``publicationTypes`` de S2 -> vocabulario de ``type`` de OpenAlex.
+# S2 da una lista; gana el primer tipo de esta prioridad presente en ella (un
+# ``Review`` que además es ``JournalArticle`` es ``review``, como en OpenAlex).
+_S2_TYPE_PRIORITY: tuple[tuple[str, str], ...] = (
+    ("Review", "review"),
+    ("MetaAnalysis", "review"),
+    ("Book", "book"),
+    ("BookSection", "book-chapter"),
+    ("Dataset", "dataset"),
+    ("Editorial", "editorial"),
+    ("LettersAndComments", "letter"),
+    ("JournalArticle", "article"),
+    ("Conference", "article"),
+    ("CaseReport", "article"),
+    ("ClinicalTrial", "article"),
+    ("Study", "article"),
+    ("News", "other"),
 )
 
 # Fields para fetch_works_by_ids / fetch_citing_*: agrega referencias (con DOI)
@@ -128,9 +148,9 @@ def _build_rate_limit_message(
         msg += (
             "El rol sembrador de S2 prácticamente exige una API key (ADR 0042, "
             "D2). Remedio: obtené una API key gratuita de Semantic Scholar "
-            "(https://www.semanticscholar.org/product/api#api-key) y pasala via "
-            "SemanticScholarSource(api_key='tu-key') o la variable de entorno "
-            "S2_API_KEY. El forrajeo (fetch_works_by_ids/fetch_citing_batch) sí "
+            "(https://www.semanticscholar.org/product/api#api-key) y exportala "
+            "en la variable de entorno S2_API_KEY (desde Python también sirve "
+            "SemanticScholarSource(api_key='tu-key')). El forrajeo (fetch_works_by_ids/fetch_citing_batch) sí "
             "funciona sin key a bajo volumen. Ver ADR 0042. "
         )
     if retry_after:
@@ -274,7 +294,29 @@ def _paper_to_row(
         Col.REFERENCES_ID: references_id or None,
         Col.REFERENCES_DOI: references_doi or None,
         Col.CITED_BY_ID: [],
+        Col.WORK_TYPE: _s2_work_type(paper.get("publicationTypes")),
+        Col.CITED_BY_COUNT: _count_or_none(paper.get("citationCount")),
     }
+
+
+def _s2_work_type(types: Any) -> str | None:
+    """``publicationTypes`` de S2 -> tipo de obra (ADR 0072); ``None`` si no vino."""
+    if not isinstance(types, list):
+        return None
+    present = {str(t) for t in types if t}
+    if not present:
+        return None
+    for s2_type, work_type in _S2_TYPE_PRIORITY:
+        if s2_type in present:
+            return work_type
+    return "other"
+
+
+def _count_or_none(raw: Any) -> int | None:
+    """Conteo entero no negativo del proveedor, o ``None`` si no vino o no es entero."""
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return raw
 
 
 def _empty_corpus_table() -> pa.Table:
@@ -339,6 +381,11 @@ class SemanticScholarSource:
         self._base_url = base_url.rstrip("/")
         self._max_results = max_results
         self._transport = transport
+
+    @property
+    def max_results(self) -> int:
+        """Tope efectivo de resultados de ``seed()`` (ADR 0067 D4)."""
+        return self._max_results
 
     # Construcción del cliente httpx
 
@@ -426,7 +473,7 @@ class SemanticScholarSource:
 
     # Paginación de búsqueda
 
-    def _fetch_search(self, query: str) -> list[dict[str, Any]]:
+    def _fetch_search(self, query: str) -> tuple[list[dict[str, Any]], int | None]:
         """Recupera papers de ``/paper/search`` paginando con offset/limit.
 
         Cada página se pide con retry/backoff (#287, espejo de OpenAlex).
@@ -435,9 +482,11 @@ class SemanticScholarSource:
             query: Query nativa de S2 (sin traducción, D3).
 
         Returns:
-            Lista de objetos JSON de papers, acotada a ``self._max_results``.
+            Tupla ``(papers, universe)``: los papers acotados a
+            ``self._max_results`` y el ``total`` de la 1.ª página (ADR 0067 D4).
         """
         papers: list[dict[str, Any]] = []
+        universe: int | None = None
         offset = 0
         page_size = 100  # límite de página de /paper/search
 
@@ -459,15 +508,17 @@ class SemanticScholarSource:
                 data: dict[str, Any] = resp.json()
                 page_papers: list[dict[str, Any]] = data.get("data") or []
                 papers.extend(page_papers)
+                total = data.get("total")
+                if universe is None and isinstance(total, int):
+                    universe = total
 
                 if not page_papers:
                     break
                 offset += len(page_papers)
-                total = data.get("total")
                 if total is not None and offset >= total:
                     break
 
-        return papers[: self._max_results]
+        return papers[: self._max_results], universe
 
     # API pública
 
@@ -488,11 +539,11 @@ class SemanticScholarSource:
             NetworkError: Si tras reintentar S2 responde 429
                 (``subcode="RATE_LIMITED"``) o 504 (``"UPSTREAM_TIMEOUT"``).
         """
-        equation_id = f"eq-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
+        equation_id = new_equation_id()
         created_at = datetime.now(UTC).isoformat()
         fetched_at = created_at
 
-        papers = self._fetch_search(query)
+        papers, universe = self._fetch_search(query)
 
         translation_report = [TRANSLATION_REPORT_LINE]
 
@@ -540,6 +591,7 @@ class SemanticScholarSource:
             corpus=result_corpus,
             executed_query=query,
             translation_report=translation_report,
+            universe=universe,
         )
 
     def load(self, path: str) -> Corpus:
@@ -592,7 +644,9 @@ class SemanticScholarSource:
             data: list[dict[str, Any] | None] = resp.json()
             return data
 
-    def fetch_works_by_ids(self, ids: list[str]) -> Corpus:
+    def fetch_works_by_ids(
+        self, ids: list[str], *, source_kind: SourceKind | None = None
+    ) -> Corpus:
         """Trae papers completos de S2 a partir de una lista de IDs.
 
         Batchea en lotes de hasta 500 IDs (``POST /paper/batch``, límite del
@@ -607,6 +661,9 @@ class SemanticScholarSource:
 
         Args:
             ids: Lista de IDs de S2 (``paperId`` o ``DOI:10.…``).
+            source_kind: ``"chaining_backward"`` marca los papers como
+                referencias forrajeadas (``chain --materialize``, ADR 0064);
+                ``None`` (default) = evento ``fetched_by_id``.
 
         Returns:
             ``Corpus`` con los papers encontrados. IDs inexistentes (``None``
@@ -625,13 +682,25 @@ class SemanticScholarSource:
             for paper in papers:
                 if not paper:
                     continue  # ID no encontrado (S2 devuelve null posicional)
-                row = _paper_to_row(
-                    paper,
-                    equation_id="fetched_by_id",
-                    fetched_at=fetched_at,
-                    is_seed=False,
-                    action="fetched_by_id",
-                )
+                if source_kind == "chaining_backward":
+                    row = _paper_to_row(
+                        paper,
+                        equation_id=None,
+                        fetched_at=fetched_at,
+                        is_seed=False,
+                        action="fetched",
+                        chaining_hop=1,
+                        source_tag="chaining:backward",
+                        source_kind=source_kind,
+                    )
+                else:
+                    row = _paper_to_row(
+                        paper,
+                        equation_id="fetched_by_id",
+                        fetched_at=fetched_at,
+                        is_seed=False,
+                        action="fetched_by_id",
+                    )
                 all_rows.append(row)
 
         rows_with_ids = _rows_with_ids(all_rows)

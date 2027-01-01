@@ -169,6 +169,8 @@ def test_from_arrow_falla_tipo_incorrecto() -> None:
             data[field.name] = pa.array([row[field.name]], type=pa.string())
         elif field.name == "is_seed":
             data[field.name] = pa.array([row[field.name]], type=pa.bool_())
+        elif field.name in {"work_type", "cited_by_count"}:
+            data[field.name] = pa.array([None], type=field.type)  # ADR 0072
         else:
             data[field.name] = pa.array([row[field.name]], type=pa.list_(pa.string()))
 
@@ -331,7 +333,7 @@ def test_merge_lista_con_nulos_internos_no_rompe() -> None:
 
     Regresión 0.17.0: tras una pasada refs→DOI, ``chain`` forward mergeaba en
     memoria y ``sorted`` fallaba con ``None`` vs ``str``.  El merge en memoria
-    descarta los nulos igual que ``list_distinct`` del backend DuckDB.
+    reproyecta ``references_doi`` sobre la unión de ``references_id`` (#431).
     """
     shared_id = "doi:cafecafecafecafe"
     row_a = _make_minimal_row(
@@ -355,8 +357,9 @@ def test_merge_lista_con_nulos_internos_no_rompe() -> None:
     c_b = Corpus.from_arrow(_make_table([row_b]))
 
     result_row = c_a.merge(c_b).table.to_pylist()[0]
-    assert result_row["references_doi"] == ["10.1/b"]
+    # #431: references_doi queda alineado a la unión de references_id.
     assert result_row["references_id"] == ["W1", "W2"]
+    assert result_row["references_doi"] == [None, "10.1/b"]
 
 
 @pytest.mark.unit

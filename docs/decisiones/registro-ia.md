@@ -539,3 +539,81 @@ Hallazgos O1/O3 de la e2e de 0.16.0 (#385, #384). Diseño concreto propuesto por
 | 0058.1 | **Caché como tabla lateral `ref_doi_cache` por carril, sin subir `schema_version`** | Es derivada (perderla solo cuesta requests), como `paper_equivalences` (0055.4); una migración sería BREAKING sin datos que migrar | Alta: borrar la tabla no pierde información | Pendiente |
 | 0058.2 | **El caché guarda solo lo de filas incompletas** y se poda al completarse cada fila | Lo de filas completas ya está en `references_doi`; así el caché queda acotado al trabajo pendiente | Alta | Pendiente |
 | 0058.3 | **`chain` hace el merge sobre una copia en memoria** (#399): solo `persist_replace` escribe el carril | El merge sobre el corpus del store escribía en el `.duckdb` antes de dedup/refs→DOI; una corrida abortada dejaba el carril crecido y el reintento daba el ranking forward vacío | Alta | Pendiente |
+
+## 2026-12-31 — Panel de salud del corpus en `status` (ADR 0066)
+
+Hallazgos G2-18, G3-10 y G4-14 del inventario de investigaciones (#437). Diseño concreto propuesto por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0066.1 | **Bloque `health` en `status` sobre el scope `active`**, no en `validate` ni en un verbo nuevo | Es estado del corpus (ADR 0037) y `active` es lo que `build` proyecta por defecto; `validate` decide consistencia (exit 2), no cobertura | Alta: es aditivo | Pendiente |
+| 0066.2 | **"Entra a una red" = aporta ≥1 arista**, con los predicados de `build_preview`; co-citación con base = semillas | Es lo que deja a un paper aislado o no en el grafo, y no diverge de la predicción de vacío | Alta | Pendiente |
+| 0066.3 | **Duplicado probable = clave de título exacta (sin acentos, solo letras y dígitos) de ≥20 caracteres** | Encuentra las versiones con el mismo título a costo lineal en SQL; el largo mínimo evita "Introduction"/"Editorial" | Alta: cambiar la clave es cambiar una consulta | Pendiente |
+| 0066.4 | **Sin avisos por umbral**: el panel da números, no juicios | El nivel aceptable depende del campo y del análisis | Alta | Pendiente |
+
+## 2026-12-31 — `curate dedup`: versiones del mismo trabajo (ADR 0070)
+
+Hallazgos G4-6 / G2-8 (#441). Diseño concreto propuesto por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0070.1 | **Umbral 0.90 con `token_sort_ratio`** y bloqueo por apellido del primer autor | Es el umbral que usó un script de consolidación de una investigación real (`difflib` > 0.9); el bloqueo evita fundir títulos genéricos de autores distintos y baja el costo | Alta: `--threshold` | Pendiente |
+| 0070.2 | **Grupo con dos DOIs publicados distintos → descartado** | Artículo vs capítulo o partes de una serie: no se adivina cuál es el trabajo (mismo criterio que 0055.3 con dos `doi:`) | Alta | Pendiente |
+| 0070.3 | **La nota `duplicado_de` va en el `source` del evento de rechazo** | Campo existente de provenance: sin cambio de schema ni migración | Alta | Pendiente |
+| 0070.4 | **Servicio en `service/dedup.py`**, no en `service/curate.py` | Aislar el cambio del trabajo paralelo de tags (#440) sobre `curate` | Alta | Pendiente |
+
+## 2026-12-31 — Comunidad y metadatos por nodo en exports y lecturas (ADR 0065)
+
+Hallazgos G2-5, G4-10, G3-11, G3-16, G3-17 y G4-14 del inventario de investigaciones (#436). Diseño concreto propuesto por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0065.1 | **Completar los metadatos al exportar**, no en `decorate` | No agranda `networks/` con abstracts; el build queda igual | Alta | Pendiente |
+| 0065.2 | **`abstract` opt-in** (solo con `--fields`) | Es el campo más pesado y estorba en Gephi/Excel si va siempre | Alta | Pendiente |
+| 0065.3 | **`--fields` con catálogo cerrado** y error de uso ante campos desconocidos | Un typo no debe dar una columna vacía en silencio | Alta | Pendiente |
+| 0065.4 | **`--by-community` usa la partición del build si está al día** (mismo carril, no stale, mismo scope); si no, recomputa | La comunidad de `read top` tiene que coincidir con la del export (G2-14) | Media | Pendiente |
+| 0065.5 | **Comunidades de un nodo fuera de `by_community`** (solo se cuentan) | Son aislados: un "top" de uno no informa y llena la salida | Alta | Pendiente |
+| 0065.6 | **Autor/institución por id**, nombre como `label`; un paper cuenta una vez por valor | El nombre parte variantes y junta homónimos | Media | Pendiente |
+| 0065.7 | **Dimensiones nuevas ordenadas por conteo desc**, `null` al final | Son de alta cardinalidad: lo útil es el ranking | Alta | Pendiente |
+| 0065.8 | **`--group-by type` diferido** | No hay columna de tipo en el schema; agregarla es migración de store | Alta | Pendiente |
+
+## 2026-12-31 — Curación rica: etiquetas, tópicos, apply en lote y snapshot sin pisar (ADR 0069)
+
+Hallazgos G4-5, G1-7, G2-17, G4-11, G4-9 y G4-3 del inventario de uso real (#440). Forma concreta propuesta por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0069.1 | **Etiquetas en tabla lateral `paper_tags`, por `id` (sin carril), sin bump de `schema_version`** | Una columna en `corpus` entraría en el `corpus_hash` y exigiría migración v5 y merge entre carriles; la tabla no rompe a bib2graph anteriores ni a DuckDB 1.x | Alta: migrarla a columna después es posible | Pendiente |
+| 0069.2 | **La columna `tags` de `curate apply` reemplaza** las etiquetas de cada id del CSV (vacía = ninguna); sin la columna no se tocan | El dump escribe las etiquetas actuales, así que reemplazar es lo que el usuario ve en la planilla; sumar impediría quitar | Media | Pendiente |
+| 0069.3 | **`research_areas` de OpenAlex = `[tópico, subfield, field, domain]`** y un solo `--exclude-type` (no `--exclude-subfield`/`--exclude-topic`) | Los nombres de cada nivel son distintos, así que un filtro por igualdad sobre la lista alcanza para cualquier nivel; simétrico al `--type` existente | Alta | Pendiente |
+| 0069.4 | **`cited_by_count` = largo de `cited_by_id`** (citantes que el store conoce), no el conteo global de OpenAlex | Es la misma medida que `--min-citations`; el conteo global pediría otro campo en el schema | Alta | Pendiente |
+| 0069.5 | **Re-dump conserva `note` y columnas extra por id** leyendo el CSV previo en la misma ruta | La matriz del investigador vive en esa planilla; persistir columnas libres en el store es otra decisión | Alta | Pendiente |
+| 0069.6 | **`snapshot create` por defecto en `snapshots/<AAAAMMDD-HHMMSS>-<hash8>/`; `--label` ocupado = error; `--out-dir` sin label = carpeta exacta** | Nunca pisar es el pedido; `list_snapshots`/`read` ya esperaban subcarpetas; el `--out-dir` explícito conserva su contrato | Media: cambia dónde queda el snapshot por defecto | Pendiente |
+| 0069.7 | **`build --tag` recorta después del scope y sella `networks/.tags`** (staleness con el mismo recorte) | Sin sello, un build recortado quedaría *stale* para siempre (mismo problema que resolvió 0056.2) | Alta | Pendiente |
+
+## 2027-01-01 — Skill `mapeo-estado-arte` vendida en el wheel (ADR 0073)
+
+DoD del PO en #454 (recomendación del QA de la skill). Forma concreta propuesta por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0073.1 | **Carpeta `src/bib2graph/skills/mapeo-estado-arte/`; la skill `bib2graph` se queda en `skill/`** | Mover la existente cambia rutas documentadas sin ganar nada en este PR | Alta | Pendiente |
+| 0073.2 | **`--skill bib2graph\|mapeo-estado-arte\|all`, default `bib2graph`** | Sin el flag nada cambia para quien ya usa `skill add`; `all` cubre "instalarla junto a bib2graph" | Alta | Pendiente |
+| 0073.3 | **PEP 723 por script + extra `[mapeo]` con test de coincidencia** | El investigador corre los scripts fuera del entorno de la herramienta (PEP 723); el CI ya instala `--all-extras` (extra) | Media | Pendiente |
+| 0073.4 | **Scripts fuera de mypy strict, dentro de ruff** | No son paquete importable, corren en otro entorno y usan libs sin stubs; el test A→E es su red de seguridad | Alta | Pendiente |
+| 0073.5 | **Estrato dirigido por etiqueta de `curate tag`** (arrow en `analisis/_b2g/tag-<etiqueta>/`) | La lista queda en el store y viaja en el snapshot, en vez de un CSV suelto | Alta | Pendiente |
+| 0073.6 | **Se quitó la clave vieja `relevancia_unal`** de `pidt.json` | Era de una investigación concreta; la skill pública usa `relevancia` | Alta | Pendiente |
+
+## 2027-01-01 — Métricas de red en redes densas (ADR 0074)
+
+Hallazgo del QA de stores reales (#455). Forma concreta propuesta por la IA, pendiente de
+validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0074.1 | **Presupuesto de clustering exacto en Σ grado² = 10⁸** (no en nº de aristas) | Es lo que mide el costo de `nx.average_clustering`: la red de keywords del store real de #455 (112 K aristas, 8,6·10⁷) tarda 10 s y queda exacta | Alta: es una constante | Pendiente |
+| 0074.2 | **`trials = 50 000`, semilla `0`** | Error estándar ≤ 0,0023 en ~1,5 s a 3 M aristas; la semilla fija hace el valor reproducible | Alta | Pendiente |
+| 0074.3 | **`avg_clustering_trials` solo aparece si el método es `approx`** | Con `exact` no hay muestras que declarar; `avg_clustering_method` siempre está | Alta | Pendiente |
+| 0074.4 | **`Networks.build(..., metrics=False)` como flag público keyword-only** | `read top` vive en `service/`; usar la función privada del facade cruzaría la frontera | Alta | Pendiente |
+| 0074.5 | **Louvain y PageRank intra-comunidad sin tocar** | Son ~75 s en el store real de #455, dentro de "pocos minutos", y cambiarlos cambia la partición | Alta | Pendiente |
+| 0074.6 | **`--by-community` usa la red recomputada si `metrics.json` + `clusters.csv` coinciden con ella** (`source` sigue en `"build"`) | Releer 350 MB de GraphML tardaba más que recomputar; con el mismo corpus sellado y la misma spec la partición es la misma, y los conteos detectan un build con otra spec | Alta: quitar el atajo vuelve a leer el GraphML | Pendiente |

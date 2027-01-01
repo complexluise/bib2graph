@@ -62,6 +62,11 @@ from bib2graph.foraging.base import (
 from bib2graph.foraging.scent import rank_candidates
 from bib2graph.schemas import CORPUS_SCHEMA
 
+#: Semillas por pedido de citantes (límite empírico de OpenAlex para el OR de
+#: ``cites:``).  El forward avanza lote a lote para poder reanudar y mostrar
+#: progreso por semilla (ADR 0076).
+FORWARD_CHUNK = 50
+
 
 def _make_empty_corpus() -> Corpus:
     """Corpus vacío con schema canónico."""
@@ -235,6 +240,71 @@ def _compute_backward_scent_scoped(
     }
 
 
+# Materialización del backward (ADR 0064, #435)
+
+#: IDs por request al traer referencias por ID (límite del filtro OR de OpenAlex).
+MATERIALIZE_BATCH = 100
+
+
+def select_backward_to_materialize(
+    ranked: RankedCandidates, *, min_scent: float = 1.0
+) -> list[tuple[str, float]]:
+    """Elige qué referencias backward incorporar (``chain --materialize``).
+
+    Solo las observadas por el backward (``observed_refs``; en ``both`` los
+    citantes forward ya vienen materializados) con ``scent >= min_scent``, en
+    el orden del ranking (ya acotado por ``max_candidates``).
+
+    Args:
+        ranked: Resultado de ``Forager.chain``.
+        min_scent: Umbral de scent backward (nº de papers-origen que la citan).
+
+    Returns:
+        Lista ``(ref_id, scent)`` en orden de ranking.
+    """
+    observed = set(ranked.observed_refs)
+    return [
+        (ref_id, scent)
+        for ref_id, scent in ranked.ranking
+        if ref_id in observed and scent >= min_scent
+    ]
+
+
+def materialize_backward(
+    source: Any,
+    ref_ids: list[str],
+    *,
+    call_budget: CallBudget | None = None,
+) -> tuple[Corpus, int]:
+    """Trae por ID las referencias elegidas y las marca ``chaining_backward``.
+
+    Un request por lote de ``MATERIALIZE_BATCH`` IDs; cada lote cuenta una
+    llamada contra ``call_budget``.  Al agotarse, para limpio: lo no pedido
+    queda registrado en ``referenced_but_not_fetched`` para otra corrida.
+
+    Args:
+        source: ``Source`` con ``fetch_works_by_ids(ids, *, source_kind=...)``.
+        ref_ids: IDs a traer, en orden de prioridad.
+        call_budget: Contador/tope compartido (``chain --budget``).
+
+    Returns:
+        ``(corpus, attempted)``: las filas traídas (candidatas, no semillas,
+        provenance ``chaining:backward``) y cuántos IDs se llegaron a pedir.
+    """
+    corpus = _make_empty_corpus()
+    attempted = 0
+    for start in range(0, len(ref_ids), MATERIALIZE_BATCH):
+        if call_budget is not None and call_budget.exhausted:
+            break
+        chunk = ref_ids[start : start + MATERIALIZE_BATCH]
+        fetched = source.fetch_works_by_ids(chunk, source_kind="chaining_backward")
+        if call_budget is not None:
+            call_budget.record_call()
+        attempted += len(chunk)
+        corpus = corpus.merge(fetched) if len(corpus) else fetched
+    return corpus, attempted
+
+
 class Forager:
     """Orquesta el chaining sobre un Source, rankeando candidatos por scent.
 
@@ -277,6 +347,7 @@ class Forager:
         max_citing_per_paper: int | None = 50,
         origin_ids: set[str] | None = None,
         call_budget: CallBudget | None = None,
+        skip_seed_ids: set[str] | None = None,
     ) -> None:
         """Inicializa el Forager.
 
@@ -297,6 +368,9 @@ class Forager:
                 (#309, ``chain --budget N``).  Al agotarse, el forward
                 chaining para limpio SIN reintentar y devuelve lo
                 materializado hasta ese punto.  ``None`` (default) = sin tope.
+            skip_seed_ids: ``source_id`` de semillas que el forward NO consulta
+                porque una corrida anterior cortada por ``--budget`` ya las
+                forrajeó (reanudación, ADR 0076).  ``None`` = ninguna.
 
         Raises:
             NotImplementedError: Si ``depth > 1``.
@@ -312,6 +386,12 @@ class Forager:
         self._max_citing_per_paper = max_citing_per_paper
         self._origin_ids = origin_ids
         self._call_budget = call_budget
+        self._skip_seed_ids = set(skip_seed_ids or ())
+        # Estado de la última pasada forward (ADR 0076): semillas completas,
+        # pendientes (no consultadas o cortadas por --budget) y salteadas.
+        self._forward_done: list[str] = []
+        self._forward_pending: list[str] = []
+        self._forward_skipped = 0
 
     def preview(
         self,
@@ -394,6 +474,20 @@ class Forager:
             forward_requires_fetch=forward_requires_fetch,
             forward_from_cited_by=forward_from_cited_by,
             capped_by_max=capped_by_max,
+        )
+
+    def backward_ranking(self, corpus: Corpus) -> list[tuple[str, float]]:
+        """Ranking backward local (sin red), acotado por origen y ``max_candidates``.
+
+        Es el mismo ranking que ``chain(direction="backward")`` usaría; sirve
+        para que ``chain --preview --materialize`` estime cuántas referencias
+        se traerían (ADR 0064).
+        """
+        rows = corpus.to_arrow().to_pylist()
+        origin_rows = _filter_rows_to_origin(rows, self._origin_ids)
+        return rank_candidates(
+            _compute_backward_scent_scoped(rows, origin_rows),
+            max_candidates=self._max_candidates,
         )
 
     def chain(
@@ -525,6 +619,9 @@ class Forager:
             budget_stopped=(
                 self._call_budget.exhausted if self._call_budget else False
             ),
+            forward_done_ids=list(self._forward_done),
+            forward_pending_ids=list(self._forward_pending),
+            forward_skipped=self._forward_skipped,
         )
 
     # Helpers internos
@@ -598,7 +695,13 @@ class Forager:
 
         # Alcance: todas las semillas (is_seed=True), o el subconjunto escopeado
         # por --ids/--top/--scope (#309); el chaining precede a la curación.
-        seed_ids = _extract_seed_ids(corpus_rows, origin_ids=self._origin_ids)
+        all_seed_ids = _extract_seed_ids(corpus_rows, origin_ids=self._origin_ids)
+        # ADR 0076: reanudación — las semillas ya forrajeadas por una corrida
+        # anterior cortada por --budget no se vuelven a pedir.
+        seed_ids = [s for s in all_seed_ids if s not in self._skip_seed_ids]
+        self._forward_skipped = len(all_seed_ids) - len(seed_ids)
+        self._forward_done = []
+        self._forward_pending = list(seed_ids)
         if not seed_ids:
             return {}, {}, {}
 
@@ -619,10 +722,9 @@ class Forager:
                 corpus_ids.add(str(src_id_val))
 
         # Batcheo: trae atribución Y works JSON en un solo ciclo de páginas.
-        # tqdm es dependencia del núcleo; import perezoso para evitar efectos de módulo.
         use_with_works = hasattr(self._source, "fetch_citing_batch_with_works")
-        citing_dict: dict[str, list[str]]
-        works_map: dict[str, dict[str, Any]]
+        citing_dict: dict[str, list[str]] = {}
+        works_map: dict[str, dict[str, Any]] = {}
 
         # kwargs opcionales, solo se agregan si tienen valor (#309: call_budget
         # se pasa únicamente si el source lo soporta — inspect.signature evita
@@ -643,35 +745,56 @@ class Forager:
         ):
             _extra_kw["call_budget"] = self._call_budget
 
-        try:
-            from tqdm import tqdm as _tqdm
+        # ADR 0076: lote a lote (FORWARD_CHUNK semillas por pedido, el mismo
+        # corte que usa el source), con progreso por semilla y registro de qué
+        # semillas quedaron completas para poder reanudar tras un --budget.
+        chunks = [
+            seed_ids[i : i + FORWARD_CHUNK]
+            for i in range(0, len(seed_ids), FORWARD_CHUNK)
+        ]
+        from tqdm import tqdm as _tqdm
 
-            with _tqdm(
-                total=1,
-                desc="forward chaining",
-                unit="lote",
-                leave=False,
-            ) as pbar:
+        done: list[str] = []
+        with _tqdm(
+            total=len(seed_ids),
+            desc="forward chaining",
+            unit="semilla",
+            leave=False,
+        ) as pbar:
+            for chunk in chunks:
+                if self._call_budget is not None and self._call_budget.exhausted:
+                    break
                 if use_with_works:
-                    citing_dict, works_map = self._source.fetch_citing_batch_with_works(
-                        seed_ids, max_per_paper=self._max_citing_per_paper, **_extra_kw
+                    part, part_works = self._source.fetch_citing_batch_with_works(
+                        chunk, max_per_paper=self._max_citing_per_paper, **_extra_kw
                     )
+                    works_map.update(part_works)
                 else:
-                    citing_dict = self._source.fetch_citing_batch(
-                        seed_ids, max_per_paper=self._max_citing_per_paper, **_extra_kw
+                    part = self._source.fetch_citing_batch(
+                        chunk, max_per_paper=self._max_citing_per_paper, **_extra_kw
                     )
-                    works_map = {}
-                pbar.update(1)
-        except ImportError:
-            if use_with_works:
-                citing_dict, works_map = self._source.fetch_citing_batch_with_works(
-                    seed_ids, max_per_paper=self._max_citing_per_paper, **_extra_kw
-                )
-            else:
-                citing_dict = self._source.fetch_citing_batch(
-                    seed_ids, max_per_paper=self._max_citing_per_paper, **_extra_kw
-                )
-                works_map = {}
+                for seed_id, citers in part.items():
+                    merged = set(citing_dict.get(seed_id) or []) | set(citers)
+                    citing_dict[seed_id] = sorted(merged)
+                # Cortado = el source dejó páginas sin pedir por el tope (no
+                # basta con que el tope se alcance justo al terminar el lote).
+                cut = self._call_budget is not None and self._call_budget.stopped
+                if not cut:
+                    done.extend(chunk)
+                elif self._max_citing_per_paper is not None:
+                    # Lote cortado por --budget: quedan completas las semillas
+                    # que ya juntaron su tope de citantes.
+                    done.extend(
+                        s
+                        for s in chunk
+                        if len(part.get(s) or []) >= self._max_citing_per_paper
+                    )
+                pbar.update(len(chunk))
+                if cut:
+                    break
+        done_set = set(done)
+        self._forward_done = done
+        self._forward_pending = [s for s in seed_ids if s not in done_set]
 
         # Invertir: {citer_id → [seed_ids que este citante cita]}
         citer_to_seeds: dict[str, list[str]] = {}

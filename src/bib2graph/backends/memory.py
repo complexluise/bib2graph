@@ -80,6 +80,11 @@ def compute_corpus_hash(table: pa.Table) -> str:
     consumidor que hashea el ``.arrow`` exportado obtiene el mismo hash con y
     sin red.
 
+    ADR 0072: ``cited_by_count`` (conteo global del proveedor, cambia con cada
+    consulta) también se excluye — es una observación del momento del fetch,
+    no identidad del corpus —, y ``work_type`` entra solo si tiene valor, así
+    un store migrado a v5 (columna en ``NULL``) conserva el hash de antes.
+
     Algoritmo: convertir a lista de dicts **sin** ``provenance`` ni red,
     ordenar por ``(id, provider)`` (la PK; un snapshot de varios carriles
     repite ``id``, ADR 0059 D1), dentro de cada fila ordenar las listas de
@@ -101,6 +106,8 @@ def compute_corpus_hash(table: pa.Table) -> str:
             if k == Col.PROVENANCE or k in ARROW_NETWORK_COLUMNS:
                 # R2: provenance es auditoría; la red es proyección (ADR 0052)
                 continue
+            if k == Col.CITED_BY_COUNT or (k == Col.WORK_TYPE and v is None):
+                continue  # ADR 0072: observación volátil / dato ausente
             if isinstance(v, list):
                 norm_row[k] = sorted(str(x) for x in v if x is not None)
             else:
@@ -263,6 +270,51 @@ def _merge_list_field(a: object, b: object) -> list[str] | None:
     return sorted(set_a | set_b)
 
 
+def _aligned_refs_doi(
+    merged_ids: object,
+    sides: list[tuple[object, object]],
+) -> list[str | None] | None:
+    """Reconstruye ``references_doi`` alineado a ``merged_ids`` (#431, ADR 0062).
+
+    ``references_doi[i]`` es el DOI de ``references_id[i]`` (``None`` = ref sin
+    DOI en el proveedor, ya intentada).  El merge no une las dos listas por
+    separado —eso rompe la alineación—: arma el mapeo ``rid → doi`` de cada
+    lado con un par válido (ambas listas, mismo largo) y lo reproyecta sobre
+    la unión de ``references_id``.  Un DOI no nulo gana a un ``None``; entre
+    dos DOIs distintos gana el lado posterior (el entrante, como D3).
+
+    Si alguna ref de la unión no tiene mapeo (p. ej. el merge sumó refs
+    nuevas a una fila ya resuelta), devuelve ``None``: la fila queda pendiente
+    y la pasada refs→DOI reusa lo ya conocido y pide solo lo que falta.
+
+    Args:
+        merged_ids: ``references_id`` ya fusionado (unión ordenada).
+        sides: Pares ``(references_id, references_doi)`` de cada fila fusionada,
+            en orden (original primero, entrante después).
+
+    Returns:
+        Lista alineada a ``merged_ids`` o ``None`` si no hay mapeo completo.
+    """
+    if not isinstance(merged_ids, list):
+        return None
+    if not any(isinstance(dois, list) for _, dois in sides):
+        return None
+    mapping: dict[str, str | None] = {}
+    for ids, dois in sides:
+        if not isinstance(ids, list) or not isinstance(dois, list):
+            continue
+        if len(ids) != len(dois):
+            continue  # par desalineado (legado): no aporta mapeo confiable
+        for rid, doi in zip(ids, dois, strict=True):
+            if rid is None:
+                continue
+            if doi is not None or rid not in mapping:
+                mapping[str(rid)] = None if doi is None else str(doi)
+    if not all(rid in mapping for rid in merged_ids):
+        return None
+    return [mapping[rid] for rid in merged_ids]
+
+
 def _merge_scalar(a: object, b: object) -> object:
     """Para escalares: el no-nulo gana; si ambos no-nulos, gana ``b`` (D3).
 
@@ -314,6 +366,15 @@ def _merge_rows(
             result[key] = bool(val_a) or bool(val_b)
         else:
             result[key] = _merge_scalar(val_a, val_b)
+    if Col.REFERENCES_DOI in result:
+        # #431: references_doi se reproyecta sobre la unión de references_id.
+        result[Col.REFERENCES_DOI] = _aligned_refs_doi(
+            result.get(Col.REFERENCES_ID),
+            [
+                (row_a.get(Col.REFERENCES_ID), row_a.get(Col.REFERENCES_DOI)),
+                (row_b.get(Col.REFERENCES_ID), row_b.get(Col.REFERENCES_DOI)),
+            ],
+        )
     return result
 
 
@@ -691,6 +752,20 @@ class InMemoryBackend:
         new_ids = [rid for rid in ref_ids if rid not in existing]
         self._referenced_refs.extend(new_ids)
         return len(new_ids)
+
+    def discard_referenced_refs(self, ref_ids: list[str]) -> int:
+        """Quita IDs ya incorporados de la tabla auxiliar en memoria (ADR 0064).
+
+        Args:
+            ref_ids: IDs a quitar.
+
+        Returns:
+            Número de IDs efectivamente quitados.
+        """
+        drop = set(ref_ids)
+        before = len(self._referenced_refs)
+        self._referenced_refs = [r for r in self._referenced_refs if r not in drop]
+        return before - len(self._referenced_refs)
 
     def referenced_refs_count(self) -> int:
         """Número de IDs en la tabla auxiliar.

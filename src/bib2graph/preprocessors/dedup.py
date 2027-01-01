@@ -1,5 +1,9 @@
 """preprocessors.dedup — deduplicación fuzzy determinista de autores y keywords.
 
+Además (#441, ADR 0070): ``group_work_versions`` agrupa versiones del mismo
+trabajo (preprint vs publicado, arXiv v1/v2, registros partidos) y elige el
+canónico; lo usa ``curate dedup`` y es reutilizable para el canon de refs.
+
 Implementa ``deduplicate_authors`` y ``deduplicate_keywords``: funciones puras
 que colapsan variantes ortográficas cercanas en un único canónico, operando
 sobre ``authors_id`` y ``keywords_id`` respectivamente (NUNCA sobre ``_raw``).
@@ -31,7 +35,9 @@ Ver docs/API.md §6, ADR 0017.
 from __future__ import annotations
 
 import importlib.metadata
-from typing import TYPE_CHECKING
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import rapidfuzz.fuzz as _fuzz  # rapidfuzz es dependencia del núcleo (#88)
 
@@ -250,6 +256,108 @@ def _deduplicate_col(
     return new_corpus.with_manifest(new_manifest), n_collapsed
 
 
+def remap_plan(
+    touched_freq: Mapping[str, int],
+    base_freq: Mapping[str, int],
+    *,
+    threshold: float,
+) -> dict[str, str]:
+    """Remapeo variante → canónico de ``_deduplicate_col`` sin comparar todo contra todo.
+
+    Ingesta incremental (ADR 0071).  ``base_freq`` son las variantes (y sus
+    frecuencias) de las filas que la ingesta NO toca; el llamador garantiza
+    que ya son un punto fijo del dedup, es decir, que ningún par de ellas
+    alcanza el ``threshold`` (lo son tras cualquier ``_deduplicate_col``).
+    ``touched_freq`` son las de las filas entrantes o actualizadas.  Con esa
+    premisa, las únicas aristas del grafo de similitud tocan al menos una
+    variante nueva (de ``touched_freq`` y ausente de ``base_freq``): basta
+    comparar cada nueva contra todas, no todas contra todas.  Con
+    ``base_freq`` vacío es el dedup completo.
+
+    Da la misma partición y el mismo canónico (más frecuente sobre base +
+    tocadas; desempate lexicográfico) que ``_deduplicate_col`` sobre la unión.
+    ``rapidfuzz.process.extract`` solo preselecciona candidatos con un margen
+    de un punto; cada par se confirma con la misma llamada que
+    ``_build_clusters`` (``token_sort_ratio(menor, mayor) >= threshold*100``).
+
+    Args:
+        touched_freq: Frecuencias de las variantes de las filas tocadas.
+        base_freq: Frecuencias de las variantes del resto de las filas.
+        threshold: Umbral de similitud en [0, 1].
+
+    Returns:
+        Solo las variantes que cambian: ``{variante: canónico}`` con
+        ``variante != canónico``.
+    """
+    import rapidfuzz.process as _process
+
+    freq: dict[str, int] = dict(base_freq)
+    for v, n in touched_freq.items():
+        freq[v] = freq.get(v, 0) + n
+    new = sorted(v for v in touched_freq if v not in base_freq)
+    if not new:
+        return {}
+    base_sorted = sorted(base_freq)
+
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    threshold_100 = threshold * 100
+    cutoff = max(0.0, threshold_100 - 1.0)
+    for i, va in enumerate(new):
+        # Cada par nuevo-nuevo una sola vez (contra las posteriores).
+        choices = base_sorted + new[i + 1 :]
+        if not choices:
+            continue
+        for vb, _score, _idx in _process.extract(
+            va,
+            choices,
+            scorer=_fuzz.token_sort_ratio,
+            score_cutoff=cutoff,
+            limit=None,
+        ):
+            lo, hi = (va, vb) if va < vb else (vb, va)
+            if float(_fuzz.token_sort_ratio(lo, hi)) >= threshold_100:
+                ra, rb = find(lo), find(hi)
+                if ra != rb:
+                    parent[max(ra, rb)] = min(ra, rb)
+
+    groups: dict[str, set[str]] = {}
+    for v in list(parent):
+        groups.setdefault(find(v), set()).add(v)
+    remap: dict[str, str] = {}
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        canonical = _canonical_of_cluster(frozenset(members), freq)
+        for v in members:
+            if v != canonical:
+                remap[v] = canonical
+    return remap
+
+
+def remap_rows(
+    rows: list[dict[str, object]], col: str, remap: dict[str, str]
+) -> list[dict[str, object]]:
+    """``_remap_rows`` público: aplica ``remap`` a ``col`` como el dedup de ingesta.
+
+    Además de remapear, deduplica cada lista (orden de primera aparición),
+    descarta los no-``str`` y convierte la lista vacía en ``None``.
+    """
+    return _remap_rows(rows, col, remap)
+
+
+def variant_freq(rows: list[dict[str, object]], col: str) -> dict[str, int]:
+    """``_compute_freq`` público: en cuántas filas aparece cada variante de ``col``."""
+    return _compute_freq(rows, col)
+
+
 def deduplicate_authors(
     corpus: Corpus,
     *,
@@ -324,3 +432,212 @@ def deduplicate_keywords(
         preproc_name="deduplicate_keywords",
     )
     return result
+
+
+# ---------------------------------------------------------------------------
+# Versiones del mismo trabajo (#441, ADR 0070)
+# ---------------------------------------------------------------------------
+
+#: Prefijos DOI de servidores de preprints y series de working papers:
+#: SSRN, NBER, arXiv, Research Square, bioRxiv/medRxiv, OSF/PsyArXiv/SocArXiv,
+#: Preprints.org, TechRxiv, ChemRxiv y Zenodo.
+PREPRINT_DOI_PREFIXES: tuple[str, ...] = (
+    "10.2139/",
+    "10.3386/",
+    "10.48550/",
+    "10.21203/",
+    "10.1101/",
+    "10.31219/",
+    "10.31234/",
+    "10.31235/",
+    "10.20944/",
+    "10.36227/",
+    "10.26434/",
+    "10.5281/",
+)
+
+#: Marcas en el nombre de la venue (``source``) que delatan un preprint.
+PREPRINT_VENUE_MARKERS: tuple[str, ...] = (
+    "ssrn",
+    "nber",
+    "national bureau of economic research",
+    "arxiv",
+    "repec",
+    "research square",
+    "biorxiv",
+    "medrxiv",
+    "socarxiv",
+    "psyarxiv",
+    "osf preprints",
+    "preprint",
+    "working paper",
+    "discussion paper",
+)
+
+_MIN_VERSION_TITLE_TOKENS = 3
+_ROMAN = frozenset(
+    {"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"}
+)
+
+
+def is_preprint(record: Mapping[str, Any]) -> bool:
+    """``True`` si el registro parece un preprint o working paper (ADR 0070 D3).
+
+    Mira el prefijo del DOI (``PREPRINT_DOI_PREFIXES``) y el nombre de la
+    venue (``source``, contra ``PREPRINT_VENUE_MARKERS``, sin mayúsculas).
+    """
+    doi = str(record.get("doi") or "").lower()
+    if doi.startswith(PREPRINT_DOI_PREFIXES):
+        return True
+    venue = str(record.get("source") or "").casefold()
+    return any(m in venue for m in PREPRINT_VENUE_MARKERS)
+
+
+@dataclass(frozen=True)
+class VersionGroup:
+    """Grupo de versiones del mismo trabajo (ADR 0070).
+
+    Attributes:
+        canonical: Id de la versión que se conserva.
+        duplicates: Ids de las otras versiones, ordenados.
+    """
+
+    canonical: str
+    duplicates: tuple[str, ...]
+
+    @property
+    def members(self) -> tuple[str, ...]:
+        """Todos los ids del grupo, ordenados."""
+        return tuple(sorted((self.canonical, *self.duplicates)))
+
+
+def _ordinal_tokens(title_key: str) -> tuple[str, ...]:
+    """Tokens numéricos o romanos del título (``part ii``, ``vol 3``)."""
+    return tuple(t for t in title_key.split() if t.isdigit() or t in _ROMAN)
+
+
+def _version_rank(
+    record: Mapping[str, Any],
+) -> tuple[bool, bool, bool, bool, int, str]:
+    """Clave de orden: la menor es la versión canónica (ADR 0070 D3).
+
+    Publicada antes que preprint; con DOI; con abstract; ya ``accepted``; año
+    más reciente; id menor como desempate final.
+    """
+    year = record.get("year")
+    return (
+        is_preprint(record),
+        not record.get("doi"),
+        not record.get("abstract"),
+        record.get("curation_status") != "accepted",
+        -(int(year) if year is not None else 0),
+        str(record["id"]),
+    )
+
+
+def group_work_versions(
+    records: Iterable[Mapping[str, Any]],
+    *,
+    threshold: float = 0.90,
+    year_window: int = 1,
+) -> list[VersionGroup]:
+    """Agrupa versiones del mismo trabajo y elige el canónico (ADR 0070).
+
+    Función pura y determinista: no depende del orden de entrada.  Dos
+    registros son versiones del mismo trabajo si comparten el apellido del
+    primer autor (``equivalence.surname_key``), sus años difieren a lo sumo en
+    ``year_window``, tienen los mismos tokens numéricos/romanos en el título
+    (``Part I`` no se funde con ``Part II``) y la similitud
+    ``rapidfuzz.fuzz.token_sort_ratio`` entre sus ``_title_key`` es
+    ``>= threshold * 100``.  Los grupos se cierran por transitividad
+    (union-find).  Un grupo con dos DOIs distintos que no son de preprint se
+    descarta entero (ambiguo: no se adivina cuál es el trabajo).
+
+    Registros no elegibles (título de menos de 3 tokens, sin año o sin primer
+    autor) nunca se agrupan.  No traduce: el mismo trabajo en dos idiomas no
+    se detecta.
+
+    Reutilizable fuera del corpus (p. ej. para consolidar el canon de
+    referencias, #435): solo necesita dicts con ``id``, ``title``, ``year``,
+    ``authors_raw`` (lista) y, para elegir el canónico, ``doi``,
+    ``abstract``, ``source`` y ``curation_status`` (opcionales).
+
+    Args:
+        records: Registros a agrupar (ids únicos).
+        threshold: Similitud mínima de títulos en ``[0, 1]``.
+        year_window: Diferencia máxima de años (``>= 0``).
+
+    Returns:
+        Grupos de dos o más versiones, ordenados por ``canonical``.
+
+    Raises:
+        ValueError: Si ``threshold`` no está en ``[0, 1]`` o ``year_window < 0``.
+    """
+    from bib2graph.corpus import _title_key
+    from bib2graph.equivalence import surname_key
+
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError(f"threshold debe estar en [0, 1]; se recibió {threshold}.")
+    if year_window < 0:
+        raise ValueError(f"year_window debe ser >= 0; se recibió {year_window}.")
+
+    by_id: dict[str, Mapping[str, Any]] = {}
+    # apellido del primer autor -> [(id, title_key, year, ordinales)]
+    blocks: dict[str, list[tuple[str, str, int, tuple[str, ...]]]] = {}
+    for rec in records:
+        id_ = str(rec["id"])
+        by_id[id_] = rec
+        title, year, authors = rec.get("title"), rec.get("year"), rec.get("authors_raw")
+        if not title or year is None or not authors:
+            continue
+        tkey = _title_key(str(title))
+        if len(tkey.split()) < _MIN_VERSION_TITLE_TOKENS:
+            continue
+        surname = surname_key(str(authors[0]) if authors[0] else None)
+        if not surname:
+            continue
+        blocks.setdefault(surname, []).append(
+            (id_, tkey, int(year), _ordinal_tokens(tkey))
+        )
+
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    threshold_100 = threshold * 100
+    for surname in sorted(blocks):
+        block = sorted(blocks[surname])
+        for i, (ida, ta, ya, oa) in enumerate(block):
+            for idb, tb, yb, ob in block[i + 1 :]:
+                if abs(ya - yb) > year_window or oa != ob:
+                    continue
+                if float(_fuzz.token_sort_ratio(ta, tb)) < threshold_100:
+                    continue
+                parent.setdefault(ida, ida)
+                parent.setdefault(idb, idb)
+                ra, rb = find(ida), find(idb)
+                if ra != rb:
+                    parent[max(ra, rb)] = min(ra, rb)
+
+    members_by_root: dict[str, list[str]] = {}
+    for id_ in parent:
+        members_by_root.setdefault(find(id_), []).append(id_)
+
+    groups: list[VersionGroup] = []
+    for members in members_by_root.values():
+        published_dois = {
+            str(by_id[m].get("doi")).lower()
+            for m in members
+            if by_id[m].get("doi") and not is_preprint(by_id[m])
+        }
+        if len(published_dois) > 1:
+            continue
+        ordered = sorted(members, key=lambda m: _version_rank(by_id[m]))
+        groups.append(
+            VersionGroup(canonical=ordered[0], duplicates=tuple(sorted(ordered[1:])))
+        )
+    return sorted(groups, key=lambda g: g.canonical)

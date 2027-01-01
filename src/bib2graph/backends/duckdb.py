@@ -40,6 +40,7 @@ from duckdb.func import FunctionNullHandling
 
 from bib2graph.backends.base import ProviderMismatchError
 from bib2graph.backends.memory import (
+    _aligned_refs_doi,
     _apply_curation_to_rows,
     _latest_human_decided_at,
     _merge_curation_status,
@@ -104,13 +105,24 @@ CREATE TABLE IF NOT EXISTS {name} (
     references_doi       VARCHAR[],
     cited_by_id          VARCHAR[],
     _seq                 BIGINT,
+    work_type            VARCHAR,
+    cited_by_count       BIGINT,
     PRIMARY KEY (id, provider)
 )
 """
 _DDL_CORPUS = _DDL_CORPUS_TEMPLATE.format(name="corpus")
 
+# ADR 0072: ``work_type``/``cited_by_count`` van DESPUÉS de ``_seq`` en la DDL
+# porque la migración v4 -> v5 las agrega con ``ALTER TABLE ADD COLUMN`` (al
+# final de la tabla, sin reescribirla): así un store migrado y uno nuevo tienen
+# el mismo orden físico y ``SELECT * EXCLUDE (_seq)`` da ``CORPUS_SCHEMA``.
+_V5_COLUMNS: tuple[tuple[str, str], ...] = (
+    (Col.WORK_TYPE.value, "VARCHAR"),
+    (Col.CITED_BY_COUNT.value, "BIGINT"),
+)
+
 # ADR 0053 D2.4: versión del esquema del store.  Ausente = "1" (pre-#253).
-_STORE_SCHEMA_VERSION = "4"
+_STORE_SCHEMA_VERSION = "5"
 # ADR 0055 D4: sello de la población inicial de ``paper_equivalences``.
 _EQUIVALENCES_VERSION = "1"
 _DDL_STORE_META = """
@@ -186,6 +198,21 @@ CREATE TABLE IF NOT EXISTS ref_doi_cache (
 )
 """
 
+# ADR 0069 (#440): etiquetas (capas) de curación por paper.  Lateral y aditiva
+# (``CREATE TABLE IF NOT EXISTS``): sin bump de ``schema_version``, un store con
+# esta tabla sigue siendo legible por una bib2graph anterior y por DuckDB 1.x
+# (ADR 0061).  NO es derivable (es juicio del investigador): viaja en el
+# snapshot como ``tags.parquet``.  Fuera de ``CORPUS_SCHEMA`` y del ``corpus_hash``.
+_DDL_PAPER_TAGS = """
+CREATE TABLE IF NOT EXISTS paper_tags (
+    id        VARCHAR NOT NULL,
+    tag       VARCHAR NOT NULL,
+    tagged_by VARCHAR,
+    tagged_at VARCHAR,
+    PRIMARY KEY (id, tag)
+)
+"""
+
 # No tiene PK UNIQUE: la idempotencia la maneja la capa de servicio (persist_filter_steps).
 _DDL_FILTER_LOG = """
 CREATE TABLE IF NOT EXISTS filter_log (
@@ -239,6 +266,38 @@ UPDATE corpus SET _seq = rowid WHERE _seq IS NULL
 # de modo que filas existentes conservan su ``_seq`` original (primera aparición).
 
 
+def _list_union_sql(col: str, old: str, new: str) -> str:
+    """Expresión SQL de unión ordenada y sin nulos de una columna lista (D3)."""
+    return (
+        f"CASE\n"
+        f"        WHEN {old}.{col} IS NULL AND {new}.{col} IS NULL THEN NULL\n"
+        f"        ELSE list_sort(list_distinct(list_concat(\n"
+        f"            COALESCE({old}.{col}, []),\n"
+        f"            COALESCE({new}.{col}, [])\n"
+        f"        )))\n"
+        f"    END"
+    )
+
+
+def _list_set_sql(col: str, old: str, new: str) -> str:
+    """``SET`` de una columna lista en el merge D3.
+
+    ``references_doi`` no se une por separado (#431, ADR 0062): se reproyecta
+    sobre la unión de ``references_id`` con la UDF ``_merge_refs_doi_udf``
+    (la misma función que ``InMemoryBackend``) para conservar la alineación.
+    """
+    if col == Col.REFERENCES_DOI:
+        ids = Col.REFERENCES_ID
+        merged_ids = _list_union_sql(ids, old, new)
+        return (
+            f"    {col} = _merge_refs_doi_udf(\n"
+            f"        {merged_ids},\n"
+            f"        {old}.{ids}, {old}.{col}, {new}.{ids}, {new}.{col}\n"
+            f"    )"
+        )
+    return f"    {col} = {_list_union_sql(col, old, new)}"
+
+
 def _build_upsert_sql() -> str:
     """Construye el SQL de UPSERT con merge D3 para todos los campos.
 
@@ -255,6 +314,8 @@ def _build_upsert_sql() -> str:
         "source",
         "language",
         "publisher",
+        "work_type",
+        "cited_by_count",
         "is_seed",
     ]
     list_cols = list(LIST_COLUMNS)
@@ -267,16 +328,7 @@ def _build_upsert_sql() -> str:
         for c in scalar_cols
     ]
 
-    list_updates = [
-        f"    {c} = CASE\n"
-        f"        WHEN corpus.{c} IS NULL AND excluded.{c} IS NULL THEN NULL\n"
-        f"        ELSE list_sort(list_distinct(list_concat(\n"
-        f"            COALESCE(corpus.{c}, []),\n"
-        f"            COALESCE(excluded.{c}, [])\n"
-        f"        )))\n"
-        f"    END"
-        for c in list_cols
-    ]
+    list_updates = [_list_set_sql(c, "corpus", "excluded") for c in list_cols]
 
     special_updates = [
         "    curation_status = _merge_curation_status_udf(\n"
@@ -328,6 +380,8 @@ def _build_bulk_update_existing_sql() -> str:
         "source",
         "language",
         "publisher",
+        "work_type",
+        "cited_by_count",
         "is_seed",
     ]
     list_cols = list(LIST_COLUMNS)
@@ -339,16 +393,7 @@ def _build_bulk_update_existing_sql() -> str:
         for c in scalar_cols
     ]
 
-    list_sets = [
-        f"    {c} = CASE\n"
-        f"        WHEN corpus.{c} IS NULL AND src.{c} IS NULL THEN NULL\n"
-        f"        ELSE list_sort(list_distinct(list_concat(\n"
-        f"            COALESCE(corpus.{c}, []),\n"
-        f"            COALESCE(src.{c}, [])\n"
-        f"        )))\n"
-        f"    END"
-        for c in list_cols
-    ]
+    list_sets = [_list_set_sql(c, "corpus", "src") for c in list_cols]
 
     special_sets = [
         "    curation_status = _merge_curation_status_udf(\n"
@@ -420,6 +465,211 @@ _BULK_UPDATE_EXISTING_SQL = _build_bulk_update_existing_sql()
 _BULK_INSERT_NEW_SQL = _build_bulk_insert_new_sql()
 _SIMPLE_INSERT_SQL = _build_simple_insert_sql()
 
+# Lectura de resultados compatible con DuckDB 1.x y 2.x (#397)
+#
+# DuckDB 2 deja abierto el resultado de ``execute()`` hasta que un fetch
+# devuelve "sin filas" y, mientras tanto, rechaza cualquier otra operación
+# sobre la conexión (``ResourceInUseException``: ``execute``, ``register``,
+# ``create_function``…).  ``fetchone()`` NO lo cierra aunque la consulta tenga
+# una sola fila.  Además quitó ``fetch_arrow_table()`` de los resultados de
+# ``execute()`` (``to_arrow_table()`` sigue, pero copia y emite un
+# ``UserWarning``).  Toda lectura del backend pasa por estos dos helpers, que
+# consumen el resultado completo y se comportan igual en ambos mayores.
+
+
+def _fetchone(
+    con: duckdb.DuckDBPyConnection,
+    sql: str,
+    params: list[object] | None = None,
+) -> tuple[Any, ...] | None:
+    """Primera fila de ``sql`` (o ``None``), consumiendo el resultado completo.
+
+    Equivale a ``con.execute(sql, params).fetchone()`` pero no deja un
+    resultado abierto en la conexión (DuckDB 2).  Pensado para consultas de
+    una fila (agregados, existencia, ``store_meta``).
+    """
+    rows = con.execute(sql, params).fetchall()
+    return rows[0] if rows else None
+
+
+def _fetch_arrow(
+    con: duckdb.DuckDBPyConnection,
+    sql: str,
+    params: list[object] | None = None,
+) -> pa.Table:
+    """Resultado de ``sql`` como tabla Arrow, sin dejar un resultado abierto.
+
+    Usa la API relacional (``con.sql(...).to_arrow_table()``), que materializa
+    el resultado entero y existe igual en DuckDB 1.x y 2.x.
+    """
+    rel = con.sql(sql, params=params)
+    if rel is None:  # DuckDB 1.x: sentencia sin resultado (no-SELECT)
+        return pa.table({})
+    table: pa.Table = rel.to_arrow_table()
+    return table
+
+
+# Formato de archivo portable entre DuckDB 1.x y 2.x (#397, ADR 0061).
+#
+# DuckDB 2 lee y escribe los archivos de 1.x sin reescribirlos (conservan su
+# versión de storage), pero un archivo NUEVO creado por 2.x usa el formato 2.0,
+# que ningún 1.x puede abrir.  Para que un workspace siga siendo portable entre
+# entornos con distinto mayor de DuckDB, los stores nuevos se crean con el
+# formato de storage de 1.0 (el mismo que escribe 1.x por defecto).  En 1.x es
+# el default, así que solo hace falta en 2.x.
+#
+# El ajuste se aplica SOLO al crear el archivo (conexión efímera) y después se
+# reabre con la configuración por defecto: el archivo conserva su versión de
+# storage al escribirse, y así ninguna conexión del backend lleva config propia
+# (DuckDB rechaza, en un mismo proceso, dos conexiones al mismo archivo con
+# configuraciones distintas; p. ej. un ``duckdb.connect(path)`` del usuario).
+_DUCKDB_MAJOR = int(duckdb.__version__.split(".", 1)[0])
+_STORAGE_COMPATIBILITY_VERSION = "v1.0.0"
+
+#: Cómo bajar un archivo de storage 2.x al formato 1.x (ADR 0061, #456 C-4).
+_DOWNGRADE_RECIPE = (
+    "en SQL (sesión en memoria de DuckDB 2) ATTACH 'library.duckdb' AS src; "
+    "ATTACH 'library_v1.duckdb' AS v1 (STORAGE_VERSION 'v1.0.0'); "
+    "COPY FROM DATABASE src TO v1; y después reemplazá library.duckdb por "
+    "library_v1.duckdb."
+)
+
+
+def _connect(path: str) -> duckdb.DuckDBPyConnection:
+    """Abre (o crea) el store ``path``; si lo crea, con formato portable a 1.x."""
+    if _DUCKDB_MAJOR >= 2 and path != ":memory:" and not Path(path).exists():
+        duckdb.connect(
+            path,
+            config={"storage_compatibility_version": _STORAGE_COMPATIBILITY_VERSION},
+        ).close()
+    return duckdb.connect(path)
+
+
+def _is_newer_storage_error(exc: duckdb.IOException) -> bool:
+    """``True`` si el archivo usa un formato de storage más nuevo que el DuckDB local."""
+    msg = str(exc)
+    return "version number" in msg and "newer version of DuckDB" in msg
+
+
+# ADR 0078: respaldo del archivo antes de la migración automática del store.
+
+#: Versiones de schema que ``_setup`` migra al abrir (todas a ``_STORE_SCHEMA_VERSION``).
+_MIGRATABLE_VERSIONS: tuple[str, ...] = ("1", "2", "3", "4")
+
+
+def _peek_store_version(path: Path) -> str | None:
+    """Versión del schema de un store en disco, leída SIN modificarlo.
+
+    Abre el archivo en modo solo lectura (no crea tablas ni toma el lock de
+    escritura).  Ausencia de ``store_meta.schema_version`` con tabla ``corpus``
+    = ``"1"`` (mismo criterio que ``_schema_version``).
+
+    Returns:
+        La versión, o ``None`` si el archivo no tiene corpus (store nuevo) o no
+        se pudo leer (bloqueado, formato más nuevo, no es DuckDB): en esos casos
+        la apertura normal reporta el error que corresponda.
+    """
+    try:
+        con = duckdb.connect(str(path), read_only=True)
+    except duckdb.Error:
+        return None
+    try:
+        tables = {
+            str(r[0])
+            for r in con.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'main'"
+            ).fetchall()
+        }
+        if "corpus" not in tables:
+            return None
+        if "store_meta" not in tables:
+            return "1"
+        row = con.execute(
+            "SELECT value FROM store_meta WHERE key = 'schema_version'"
+        ).fetchone()
+        return str(row[0]) if row else "1"
+    except duckdb.Error:
+        return None
+    finally:
+        con.close()
+
+
+def migration_backup_path(path: str | Path, from_version: str) -> Path:
+    """Ruta del respaldo previo a migrar ``path`` desde ``from_version`` (ADR 0078).
+
+    Queda junto al store, con la versión de origen y la de destino en el
+    nombre: ``library.duckdb`` v1 → ``library.duckdb.schema-v1.pre-v5.bak``.
+    Si ya existe (un intento anterior que falló), se agrega un sufijo
+    numérico: nunca se pisa un respaldo.
+
+    Args:
+        path: Ruta al archivo ``.duckdb``.
+        from_version: ``schema_version`` del store antes de migrar.
+
+    Returns:
+        Ruta libre para el respaldo.
+    """
+    p = Path(path)
+    base = f"{p.name}.schema-v{from_version}.pre-v{_STORE_SCHEMA_VERSION}"
+    candidate = p.with_name(f"{base}.bak")
+    n = 1
+    while candidate.exists():
+        candidate = p.with_name(f"{base}.{n}.bak")
+        n += 1
+    return candidate
+
+
+def _backup_before_migration(path: Path, from_version: str) -> Path:
+    """Copia el store (y su ``.wal``, si hay) antes de migrarlo (ADR 0078).
+
+    Raises:
+        StoreSchemaError: Si no hay espacio o la copia falla.  En ese caso el
+            store NO se migra (queda intacto en su versión original).
+    """
+    import shutil
+
+    backup = migration_backup_path(path, from_version)
+    wal = path.with_name(path.name + ".wal")
+    needed = path.stat().st_size + (wal.stat().st_size if wal.exists() else 0)
+    try:
+        free = shutil.disk_usage(path.parent).free
+    except OSError:
+        free = None
+    if free is not None and free < needed:
+        raise StoreSchemaError(
+            f"El store '{path}' tiene schema v{from_version} y hay que migrarlo a "
+            f"v{_STORE_SCHEMA_VERSION}, pero no hay espacio para respaldarlo antes "
+            f"(hacen falta {needed} bytes, hay {free} libres en '{path.parent}'). "
+            "No se migró: el store queda intacto. Liberá espacio y reintentá."
+        )
+    try:
+        shutil.copy2(path, backup)
+        if wal.exists():
+            shutil.copy2(wal, backup.with_name(backup.name + ".wal"))
+    except OSError as exc:
+        for leftover in (backup, backup.with_name(backup.name + ".wal")):
+            with contextlib.suppress(OSError):
+                leftover.unlink()
+        raise StoreSchemaError(
+            f"El store '{path}' tiene schema v{from_version} y hay que migrarlo a "
+            f"v{_STORE_SCHEMA_VERSION}, pero no se pudo respaldar en '{backup}' "
+            f"({exc}). No se migró: el store queda intacto. Revisá permisos y "
+            "espacio en disco y reintentá."
+        ) from exc
+    return backup
+
+
+def _migration_notice(path: str, from_version: str, backup: Path) -> str:
+    """Aviso (una vez) de la migración automática (ADR 0078)."""
+    return (
+        f"El store '{path}' se migró de schema v{from_version} a "
+        f"v{_STORE_SCHEMA_VERSION}. Respaldo del original: '{backup}'. Versiones "
+        "anteriores de bib2graph ya no abren el store migrado; para volver a una, "
+        "usá el respaldo (renombralo al nombre del store)."
+    )
+
+
 # Helpers de conversión Python ↔ DuckDB
 
 
@@ -440,15 +690,108 @@ def _arrow_table_from_con(con: duckdb.DuckDBPyConnection) -> pa.Table:
     ``to_arrow()`` devuelva exactamente ``CORPUS_SCHEMA`` en orden de primera
     aparición (D3), sin necesidad de DELETE+reinsert.
     """
-    result: pa.Table = con.execute(
-        "SELECT * EXCLUDE (_seq) FROM corpus_lane ORDER BY _seq"
-    ).to_arrow_table()
+    result: pa.Table = _fetch_arrow(
+        con, "SELECT * EXCLUDE (_seq) FROM corpus_lane ORDER BY _seq"
+    )
     if len(result) == 0:
         return pa.table(
             {f.name: pa.array([], type=f.type) for f in CORPUS_SCHEMA},
             schema=CORPUS_SCHEMA,
         )
     return result.cast(CORPUS_SCHEMA)
+
+
+#: Scopes de ``networks/.scope`` que la migración sabe re-sellar (ADR 0075 D4):
+#: los únicos defaults que tuvo ``build`` (``all`` antes de 0.16, ``active`` después).
+#: El filtro SQL replica ``Corpus.scoped`` (un ``curation_status`` nulo queda fuera).
+_RESEAL_SCOPES: dict[str, str] = {
+    "all": "",
+    "active": f" AND curation_status <> '{CurationStatus.REJECTED.value}'",
+}
+
+#: Clave de ``store_meta`` con los pares ``[hash_antes, hash_después]`` por carril
+#: y scope que dejó la última migración (ADR 0075 D4).
+_RESEAL_META_KEY = "migration_networks_reseal"
+
+
+def _migration_fingerprint(
+    con: duckdb.DuckDBPyConnection, legacy_lane: str, *, canonical: bool
+) -> dict[str, dict[str, str]]:
+    """Huella por carril del corpus: hash de sus ids y ``corpus_hash`` por scope.
+
+    Antes de migrar (``canonical=False``) se hashea la tabla cruda, que es lo
+    que hasheaba la versión que selló ``networks/``; después (``canonical=True``)
+    con el cast a ``CORPUS_SCHEMA`` de ``to_arrow()``, que es lo que hashea
+    ``status``.  Un store sin columna ``provider`` (v1) es del carril legacy.
+    """
+    import hashlib
+
+    has_provider = _fetchone(
+        con,
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = 'main' "
+        "AND table_name = 'corpus' AND column_name = 'provider'",
+    )
+    if has_provider:
+        lanes = [
+            str(r[0])
+            for r in con.execute("SELECT DISTINCT provider FROM corpus").fetchall()
+        ]
+    else:
+        lanes = [legacy_lane]
+    out: dict[str, dict[str, str]] = {}
+    for lane in lanes:
+        where = "provider = ?" if has_provider else "TRUE"
+        params: list[object] = [lane] if has_provider else []
+        ids = _fetch_arrow(con, f"SELECT id FROM corpus WHERE {where}", params)
+        joined = "\n".join(sorted(str(i) for i in ids.column("id").to_pylist()))
+        fp = {"ids": hashlib.sha256(joined.encode()).hexdigest()}
+        for scope, cond in _RESEAL_SCOPES.items():
+            table = _fetch_arrow(
+                con,
+                f"SELECT * EXCLUDE (_seq) FROM corpus WHERE {where}{cond} ORDER BY _seq",
+                params,
+            )
+            if canonical and len(table):
+                table = table.cast(CORPUS_SCHEMA)
+            fp[scope] = compute_corpus_hash(table)
+        out[lane] = fp
+    return out
+
+
+#: Schema de las filas que maneja la ingesta incremental: canónico + ``_seq``.
+_SEQ_SCHEMA = CORPUS_SCHEMA.append(pa.field("_seq", pa.int64(), nullable=True))
+
+#: Columnas que la ingesta (``normalize_and_dedup`` + normalización de DOI) puede
+#: reescribir; la huella de ``ingest_fingerprint`` las cubre junto al ``id``.
+_INGEST_FINGERPRINT_COLS: tuple[str, ...] = (
+    Col.ID,
+    Col.DOI,
+    Col.TITLE,
+    Col.ABSTRACT,
+    Col.SOURCE,
+    Col.LANGUAGE,
+    Col.PUBLISHER,
+    Col.AUTHORS_RAW,
+    Col.AUTHORS_ID,
+    Col.AUTHORS_AFFILIATIONS,
+    Col.KEYWORDS_RAW,
+    Col.KEYWORDS_ID,
+    Col.INSTITUTIONS_RAW,
+)
+
+
+def _dedup_col(col: str) -> str:
+    """Valida que ``col`` sea una columna del dedup de ingesta (se interpola en SQL)."""
+    if col not in (Col.AUTHORS_ID, Col.KEYWORDS_ID):
+        raise ValueError(f"columna de dedup inválida: {col!r}")
+    return str(col)
+
+
+def _with_seq_schema(table: pa.Table) -> pa.Table:
+    """Castea un resultado ``SELECT *`` del carril a ``CORPUS_SCHEMA`` + ``_seq``."""
+    if len(table) == 0:
+        return _SEQ_SCHEMA.empty_table()
+    return table.select([f.name for f in _SEQ_SCHEMA]).cast(_SEQ_SCHEMA)
 
 
 def _dedup_merge_table(table: pa.Table) -> pa.Table:
@@ -561,6 +904,7 @@ _DATA_TABLES = (
     "equations",
     "paper_equivalences",
     "ref_doi_cache",
+    "paper_tags",
 )
 
 
@@ -628,6 +972,12 @@ def _merge_collision_group(rows: list[dict[str, object]]) -> dict[str, object]:
     merged[Col.PROVENANCE] = (
         json.dumps(events, ensure_ascii=False) if events or any_prov else None
     )
+    if Col.REFERENCES_DOI in merged:
+        # #431: references_doi alineado a la unión de references_id.
+        merged[Col.REFERENCES_DOI] = _aligned_refs_doi(
+            merged.get(Col.REFERENCES_ID),
+            [(r.get(Col.REFERENCES_ID), r.get(Col.REFERENCES_DOI)) for r in ordered],
+        )
     merged["_seq"] = ordered[0]["_seq"]
     return merged
 
@@ -708,15 +1058,45 @@ class DuckDBBackend:
         self._path: str = ":memory:" if path is None else str(path)
         self._provider: Provider = _coerce_provider(provider)
         self._legacy_provider: Provider = _coerce_provider(legacy_provider)
+        self._pre_migration_fp: dict[str, dict[str, str]] | None = None
+        #: ADR 0078: respaldo hecho antes de migrar en esta apertura (o ``None``).
+        self.migration_backup: Path | None = None
+        from_version: str | None = None
+        if self._path != ":memory:" and Path(self._path).is_file():
+            from_version = _peek_store_version(Path(self._path))
+            if from_version in _MIGRATABLE_VERSIONS:
+                self.migration_backup = _backup_before_migration(
+                    Path(self._path), from_version
+                )
         try:
-            self._con: duckdb.DuckDBPyConnection = duckdb.connect(self._path)
+            self._con: duckdb.DuckDBPyConnection = _connect(self._path)
         except duckdb.IOException as exc:
+            if _is_newer_storage_error(exc):
+                raise StoreSchemaError(
+                    f"No se puede abrir '{self._path}': el archivo fue escrito con "
+                    f"un formato de DuckDB más nuevo que el instalado "
+                    f"({duckdb.__version__}). No está bloqueado. Actualizá DuckDB "
+                    f"en este entorno (p. ej. a 2.x) o, desde un entorno con "
+                    f"DuckDB 2, reescribilo en formato 1.x: {_DOWNGRADE_RECIPE} "
+                    f"Detalle: {exc}"
+                ) from exc
             raise StoreLockedError(
                 f"No se puede abrir '{self._path}': {exc}. "
                 "El archivo puede estar bloqueado por otro escritor (ADR 0019). "
                 "Cerrá el otro proceso y reintentá."
             ) from exc
         self._setup_or_close()
+        if self.migration_backup is not None and from_version is not None:
+            # ADR 0078: un solo aviso, en la apertura que migra (la próxima ve v5).
+            # Desde el CLI va a ``warnings`` del envelope (--json) o a stderr;
+            # usado como biblioteca, directo a stderr.
+            from bib2graph.service.notices import publish
+
+            notice = _migration_notice(self._path, from_version, self.migration_backup)
+            if not publish(notice):
+                import sys
+
+                print(f"bib2graph: {notice}", file=sys.stderr)
         if table is not None:
             self._upsert_table(table)
 
@@ -739,26 +1119,28 @@ class DuckDBBackend:
             raise
 
     def _table_exists(self, name: str) -> bool:
-        row = self._con.execute(
+        row = _fetchone(
+            self._con,
             "SELECT 1 FROM information_schema.tables "
             "WHERE table_schema = 'main' AND table_name = ?",
             [name],
-        ).fetchone()
+        )
         return row is not None
 
     def _column_exists(self, table: str, column: str) -> bool:
-        row = self._con.execute(
+        row = _fetchone(
+            self._con,
             "SELECT 1 FROM information_schema.columns "
             "WHERE table_schema = 'main' AND table_name = ? AND column_name = ?",
             [table, column],
-        ).fetchone()
+        )
         return row is not None
 
     def _schema_version(self) -> str:
         """Versión del esquema del store (``store_meta``); ausente = ``"1"``."""
-        row = self._con.execute(
-            "SELECT value FROM store_meta WHERE key = 'schema_version'"
-        ).fetchone()
+        row = _fetchone(
+            self._con, "SELECT value FROM store_meta WHERE key = 'schema_version'"
+        )
         return str(row[0]) if row else "1"
 
     def _setup(self) -> None:
@@ -776,6 +1158,10 @@ class DuckDBBackend:
                 self._con.execute(_DDL_CORPUS_MIGRATE_SEQ)
             # Es inocuo cuando no hay NULLs (WHERE _seq IS NULL no toca nada).
             self._con.execute(_DDL_CORPUS_BACKFILL_SEQ)
+            # ADR 0075 D4: huella ANTES de tocar columnas (el rename cambia el hash).
+            self._pre_migration_fp = _migration_fingerprint(
+                self._con, self._legacy_provider.value, canonical=False
+            )
             with contextlib.suppress(duckdb.CatalogException, duckdb.BinderException):
                 self._con.execute(
                     "ALTER TABLE corpus RENAME COLUMN openalex_id TO source_id"
@@ -789,6 +1175,7 @@ class DuckDBBackend:
         self._con.execute(_DDL_EQUATIONS)
         self._con.execute(_DDL_PAPER_EQUIVALENCES)
         self._con.execute(_DDL_REF_DOI_CACHE)
+        self._con.execute(_DDL_PAPER_TAGS)
         self._register_udfs()
         if not had_corpus:
             self._con.execute(
@@ -798,7 +1185,7 @@ class DuckDBBackend:
             )
         else:
             version = self._schema_version()
-            if version in ("1", "2", "3"):
+            if version in ("1", "2", "3", "4"):
                 self._migrate(version)
             elif version != _STORE_SCHEMA_VERSION:
                 raise StoreSchemaError(
@@ -817,19 +1204,28 @@ class DuckDBBackend:
     def _migrate(self, version: str) -> None:
         """Migra el store a la versión vigente en UNA transacción (ADR 0053 D2.4/D3).
 
-        Encadena ``v1 -> v2``, ``v2 -> v3`` y ``v3 -> v4`` (ADR 0054) según
-        ``version``, así un store v1 llega a v4 en una sola apertura.  Si algo
-        falla, ``ROLLBACK`` y el store queda en su versión original
-        (reintentable).  One-shot: la reapertura ve ``schema_version = "4"`` y
-        no hace nada.
+        Encadena ``v1 -> v2``, ``v2 -> v3``, ``v3 -> v4`` (ADR 0054) y
+        ``v4 -> v5`` (ADR 0072) según ``version``, así un store v1 llega a v5 en
+        una sola apertura.  Las columnas de v5 se agregan PRIMERO: las
+        migraciones anteriores leen y escriben ``corpus`` por los nombres de
+        ``CORPUS_SCHEMA`` (que ya las incluye).  Si algo falla, ``ROLLBACK`` y el
+        store queda en su versión original (reintentable).  One-shot: la
+        reapertura ve ``schema_version = "5"`` y no hace nada.
         """
         self._con.execute("BEGIN TRANSACTION")
         try:
+            # ADR 0075 D4: huella antes de cualquier paso (v5 agrega columnas).
+            pre = self._pre_migration_fp or _migration_fingerprint(
+                self._con, self._legacy_provider.value, canonical=False
+            )
+            self._migrate_v4_to_v5()
             if version == "1":
                 self._migrate_v1_to_v2()
             if version in ("1", "2"):
                 self._migrate_v2_to_v3()
-            self._migrate_v3_to_v4()
+            if version in ("1", "2", "3"):
+                self._migrate_v3_to_v4()
+            self._record_reseal(pre)
             self._con.execute(
                 "INSERT OR REPLACE INTO store_meta (key, value) "
                 "VALUES ('schema_version', ?)",
@@ -839,6 +1235,22 @@ class DuckDBBackend:
         except Exception:
             self._con.execute("ROLLBACK")
             raise
+
+    def _migrate_v4_to_v5(self) -> None:
+        """Cuerpo de la migración v4 -> v5 (ADR 0072, #453); corre dentro de ``_migrate``.
+
+        Agrega ``work_type``/``cited_by_count`` (nullable, sin default) con
+        ``ALTER TABLE ADD COLUMN``: no reescribe la tabla ni toca ``_seq``, ids,
+        curación o las tablas hermanas, así que cuesta lo mismo con 100 papers
+        que con 16 000.  Idempotente (``IF NOT EXISTS``).  Los valores quedan
+        ``NULL`` hasta que una ingesta o ``b2g hydrate --missing type,cited_by_count``
+        los traiga.  No invalida la huella ``ingest_fixpoint`` (ADR 0071): la
+        huella no cubre estas columnas y la pipeline de ingesta no las reescribe.
+        """
+        for name, sql_type in _V5_COLUMNS:
+            self._con.execute(
+                f"ALTER TABLE corpus ADD COLUMN IF NOT EXISTS {name} {sql_type}"
+            )
 
     def _migrate_v1_to_v2(self) -> None:
         """Cuerpo de la migración v1 -> v2 (ADR 0053 D2.4, R7); corre dentro de ``_migrate``.
@@ -905,9 +1317,10 @@ class DuckDBBackend:
         """
         from bib2graph.corpus import _compute_id
 
-        tt_rows = self._con.execute(
-            "SELECT id, provider, title, year FROM corpus WHERE id LIKE 'tt:%'"
-        ).to_arrow_table()
+        tt_rows = _fetch_arrow(
+            self._con,
+            "SELECT id, provider, title, year FROM corpus WHERE id LIKE 'tt:%'",
+        )
         if len(tt_rows) == 0:
             return
         old_ids = cast("list[str]", tt_rows.column("id").to_pylist())
@@ -942,11 +1355,12 @@ class DuckDBBackend:
         self._con.register("_tt_remap", remap_table)
         try:
             # Grupos que colisionan: fusión D3 (solo estas filas pasan por Python).
-            colliding = self._con.execute(
+            colliding = _fetch_arrow(
+                self._con,
                 "SELECT m.new_id AS _new_id, c.* FROM corpus c "
                 "JOIN _tt_remap m ON c.id = m.old_id AND c.provider = m.provider "
-                "WHERE m.collide ORDER BY c._seq"
-            ).to_arrow_table()
+                "WHERE m.collide ORDER BY c._seq",
+            )
             merged: dict[tuple[str, str], dict[str, object]] = {}
             for row in colliding.to_pylist():
                 new_id = str(row.pop("_new_id"))
@@ -1024,9 +1438,9 @@ class DuckDBBackend:
         """
         from bib2graph.corpus import _compute_id
 
-        rows = self._con.execute(
-            "SELECT id, provider, doi, source_id, title, year FROM corpus"
-        ).to_arrow_table()
+        rows = _fetch_arrow(
+            self._con, "SELECT id, provider, doi, source_id, title, year FROM corpus"
+        )
         old_ids = cast("list[str]", rows.column("id").to_pylist())
         providers = cast("list[str]", rows.column("provider").to_pylist())
         old_dois = rows.column("doi").to_pylist()
@@ -1101,13 +1515,14 @@ class DuckDBBackend:
         try:
             # Conflictos de curación: decisiones humanas con estados distintos
             # entre las filas que se juntan en un mismo new_id (antes de fusionar).
-            candidates = self._con.execute(
+            candidates = _fetch_arrow(
+                self._con,
                 "SELECT COALESCE(m.new_id, c.id) AS nid, c.curation_status, "
                 "c.provenance FROM corpus c LEFT JOIN _v4_remap m "
                 "ON c.id = m.old_id AND c.provider = m.provider "
                 "WHERE m.old_id IS NOT NULL OR c.id IN "
-                "(SELECT new_id FROM _v4_remap)"
-            ).to_arrow_table()
+                "(SELECT new_id FROM _v4_remap)",
+            )
             human: dict[str, list[str]] = {}
             count: dict[str, int] = {}
             for nid, status, prov in zip(
@@ -1125,11 +1540,12 @@ class DuckDBBackend:
                 if count[nid] > 1 and len(set(sts)) > 1
             )
 
-            colliding = self._con.execute(
+            colliding = _fetch_arrow(
+                self._con,
                 "SELECT m.new_id AS _new_id, m.new_doi AS _new_doi, c.* FROM corpus c "
                 "JOIN _v4_remap m ON c.id = m.old_id AND c.provider = m.provider "
-                "WHERE m.collide ORDER BY c._seq"
-            ).to_arrow_table()
+                "WHERE m.collide ORDER BY c._seq",
+            )
             groups: dict[tuple[str, str], list[dict[str, object]]] = {}
             for row in colliding.to_pylist():
                 new_id = str(row.pop("_new_id"))
@@ -1183,6 +1599,54 @@ class DuckDBBackend:
         self._sync_curation_across_lanes(sorted({r[2] for r in remap}))
         return conflicts
 
+    def _record_reseal(self, pre: dict[str, dict[str, str]]) -> None:
+        """Guarda los pares ``[antes, después]`` re-sellables (ADR 0075 D4).
+
+        Solo para los carriles cuya migración no cambió el conjunto de ids: ahí
+        la red sellada antes de migrar sigue describiendo el mismo corpus.  Si
+        la migración renombró o fusionó ids, el carril no se registra y la cache
+        queda *stale* (hay que reconstruirla de verdad).
+        """
+        post = _migration_fingerprint(
+            self._con, self._legacy_provider.value, canonical=True
+        )
+        pairs = {
+            lane: {
+                scope: [before[scope], post[lane][scope]] for scope in _RESEAL_SCOPES
+            }
+            for lane, before in pre.items()
+            if lane in post and post[lane]["ids"] == before["ids"]
+        }
+        self._con.execute(
+            "INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)",
+            [_RESEAL_META_KEY, json.dumps(pairs, sort_keys=True)],
+        )
+
+    def migration_reseal_pair(self, lane: str, scope: str) -> tuple[str, str] | None:
+        """Par ``(hash_antes, hash_después)`` de la última migración (ADR 0075 D4).
+
+        Si ``networks/.corpus_hash`` es ``hash_antes`` y el corpus vivo hashea
+        ``hash_después``, la cache se selló sobre este mismo contenido antes de
+        migrar y se puede re-sellar sin reconstruir.
+
+        Args:
+            lane: Carril sellado en ``networks/.provider``.
+            scope: Scope sellado en ``networks/.scope``.
+
+        Returns:
+            El par, o ``None`` si no hubo migración registrada para ese carril y
+            scope.
+        """
+        row = _fetchone(
+            self._con, "SELECT value FROM store_meta WHERE key = ?", [_RESEAL_META_KEY]
+        )
+        if row is None:
+            return None
+        pair = json.loads(str(row[0])).get(lane, {}).get(scope)
+        if not pair:
+            return None
+        return str(pair[0]), str(pair[1])
+
     def store_schema_version(self) -> str:
         """Versión del esquema del store (``store_meta.schema_version``).
 
@@ -1201,9 +1665,9 @@ class DuckDBBackend:
         Returns:
             Lista de ids (vacía si no hubo migración o no hay conflictos).
         """
-        row = self._con.execute(
-            "SELECT value FROM store_meta WHERE key = 'migration_v4'"
-        ).fetchone()
+        row = _fetchone(
+            self._con, "SELECT value FROM store_meta WHERE key = 'migration_v4'"
+        )
         if row is None:
             return []
         report = json.loads(str(row[0]))
@@ -1253,7 +1717,17 @@ class DuckDBBackend:
         def latest_decided_at_udf(prov: str | None) -> str | None:
             return _latest_human_decided_at(_parse_provenance(prov))
 
+        def merge_refs_doi_udf(
+            merged_ids: list[str] | None,
+            ids_a: list[str] | None,
+            dois_a: list[str | None] | None,
+            ids_b: list[str] | None,
+            dois_b: list[str | None] | None,
+        ) -> list[str | None] | None:
+            return _aligned_refs_doi(merged_ids, [(ids_a, dois_a), (ids_b, dois_b)])
+
         varchar = duckdb.type("VARCHAR")
+        varchar_list = duckdb.list_type(varchar)
         # Cuando dos conexiones comparten el mismo archivo DuckDB (con1 todavía
         # abierta, se abre con2), el catálogo de UDFs es compartido y el intento
         # de re-registrar falla con CatalogException.  Como la función ya está
@@ -1273,6 +1747,15 @@ class DuckDBBackend:
                 merge_provenance_udf,
                 [varchar, varchar],
                 varchar,
+                null_handling=FunctionNullHandling.SPECIAL,
+            )
+
+        with contextlib.suppress(duckdb.CatalogException):
+            self._con.create_function(
+                "_merge_refs_doi_udf",
+                merge_refs_doi_udf,
+                [varchar_list] * 5,
+                varchar_list,
                 null_handling=FunctionNullHandling.SPECIAL,
             )
 
@@ -1318,10 +1801,11 @@ class DuckDBBackend:
         """
         if len(ids) == 0:
             return
-        other = self._con.execute(
+        other = _fetchone(
+            self._con,
             "SELECT 1 FROM corpus WHERE provider <> ? LIMIT 1",
             [self._provider.value],
-        ).fetchone()
+        )
         if other is None:
             return
         ids_table = pa.table({"id": pa.array(ids, type=pa.string())})
@@ -1333,10 +1817,11 @@ class DuckDBBackend:
 
     def _multi_lane(self) -> bool:
         """``True`` si el store tiene filas de más de un carril (``LIMIT 1``)."""
-        row = self._con.execute(
+        row = _fetchone(
+            self._con,
             "SELECT 1 FROM corpus "
-            "WHERE provider <> (SELECT provider FROM corpus LIMIT 1) LIMIT 1"
-        ).fetchone()
+            "WHERE provider <> (SELECT provider FROM corpus LIMIT 1) LIMIT 1",
+        )
         return row is not None
 
     def _rebuild_equivalences(self) -> list[str]:
@@ -1358,10 +1843,11 @@ class DuckDBBackend:
             return []
         from bib2graph.equivalence import compute_equivalences
 
-        source = self._con.execute(
+        source = _fetch_arrow(
+            self._con,
             "SELECT id, provider, title, year, authors_raw, curation_status, "
-            "provenance FROM corpus"
-        ).to_arrow_table()
+            "provenance FROM corpus",
+        )
         result = compute_equivalences(source)
         if not old and len(result) == 0:
             return []
@@ -1384,9 +1870,9 @@ class DuckDBBackend:
 
     def _ensure_equivalences(self) -> None:
         """Población inicial (ADR 0055 D4): una vez por store, sella la versión."""
-        row = self._con.execute(
-            "SELECT value FROM store_meta WHERE key = 'equivalences_version'"
-        ).fetchone()
+        row = _fetchone(
+            self._con, "SELECT value FROM store_meta WHERE key = 'equivalences_version'"
+        )
         if row is not None and row[0] == _EQUIVALENCES_VERSION:
             return
         changed = self._rebuild_equivalences()
@@ -1400,14 +1886,29 @@ class DuckDBBackend:
 
     @contextlib.contextmanager
     def _transaction(self) -> Iterator[None]:
-        """Transacción DuckDB (BEGIN/COMMIT, ROLLBACK ante cualquier excepción)."""
+        """Transacción DuckDB (BEGIN/COMMIT, ROLLBACK ante cualquier excepción).
+
+        Reentrante (ADR 0071): dentro de otra ``_transaction`` no abre una nueva
+        (DuckDB no anida); la externa hace el COMMIT o el ROLLBACK de todo.
+        """
+        depth = getattr(self, "_tx_depth", 0)
+        if depth:
+            self._tx_depth = depth + 1
+            try:
+                yield
+            finally:
+                self._tx_depth = depth
+            return
         self._con.execute("BEGIN TRANSACTION")
+        self._tx_depth = 1
         try:
             yield
         except BaseException:
+            self._tx_depth = 0
             self._con.execute("ROLLBACK")
             raise
         else:
+            self._tx_depth = 0
             self._con.execute("COMMIT")
 
     def _after_write(self, ids: pa.Array | list[str]) -> None:
@@ -1478,13 +1979,27 @@ class DuckDBBackend:
         """
         if len(table) == 0:
             return
+        # N1: UPDATE + INSERT + sync en UNA transacción: un fallo a mitad no
+        # deja filas actualizadas/sueltas en el archivo.
+        with self._transaction():
+            ids = self._merge_batch(table)
+            self._after_write(ids)
+
+    def _merge_batch(self, table: pa.Table) -> pa.Array:
+        """UPDATE de las filas existentes + INSERT de las nuevas (merge D3), sin sync.
+
+        Núcleo de ``_upsert_table`` (ADR 0071): no abre transacción ni llama a
+        ``_after_write``; el llamador decide ambas cosas.  Valida el carril y
+        deduplica el lote (``_dedup_merge_table``) antes de escribir.
+
+        Returns:
+            Los ids del lote ya deduplicado, en orden de primera aparición.
+        """
         self._assert_lane(table)
         table = _dedup_merge_table(table)
         # ADR 0024: base para el _seq monótono de las filas nuevas en este lote
         # (por carril: el orden de primera aparición se mide dentro del carril).
-        result = self._con.execute(
-            "SELECT COALESCE(MAX(_seq), 0) FROM corpus_lane"
-        ).fetchone()
+        result = _fetchone(self._con, "SELECT COALESCE(MAX(_seq), 0) FROM corpus_lane")
         start: int = int(result[0]) if result else 0
         table_with_idx = table.append_column(
             "_row_idx",
@@ -1492,14 +2007,192 @@ class DuckDBBackend:
         )
         self._con.register("_incoming_upsert", table_with_idx)
         try:
-            # N1: UPDATE + INSERT + sync en UNA transacción: un fallo a mitad no
-            # deja filas actualizadas/sueltas en el archivo.
-            with self._transaction():
-                self._con.execute(_BULK_UPDATE_EXISTING_SQL)
-                self._con.execute(_BULK_INSERT_NEW_SQL, [start])
-                self._after_write(table.column(Col.ID).combine_chunks())
+            self._con.execute(_BULK_UPDATE_EXISTING_SQL)
+            self._con.execute(_BULK_INSERT_NEW_SQL, [start])
         finally:
             self._con.unregister("_incoming_upsert")
+        return table.column(Col.ID).combine_chunks()
+
+    # Ingesta incremental (ADR 0071): lecturas y escrituras acotadas del carril
+
+    def lane_ids(self, ids: list[str] | None = None) -> list[str]:
+        """Ids del carril (todos, o los de ``ids`` que están), en orden ``_seq``."""
+        if ids is None:
+            rows = self._con.execute(
+                "SELECT id FROM corpus_lane ORDER BY _seq"
+            ).fetchall()
+            return [str(r[0]) for r in rows]
+        with self._registered_ids(ids):
+            rows = self._con.execute(
+                "SELECT id FROM corpus_lane "
+                "WHERE id IN (SELECT id FROM _ingest_ids) ORDER BY _seq"
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
+    @contextlib.contextmanager
+    def _registered_ids(self, ids: list[str]) -> Iterator[None]:
+        """Registra ``ids`` como la vista ``_ingest_ids`` (columna ``id``)."""
+        self._con.register("_ingest_ids", pa.table({"id": pa.array(ids, pa.string())}))
+        try:
+            yield
+        finally:
+            self._con.unregister("_ingest_ids")
+
+    def lane_rows(self, ids: list[str]) -> pa.Table:
+        """Filas del carril con id en ``ids`` (``CORPUS_SCHEMA`` + ``_seq``), por ``_seq``."""
+        with self._registered_ids(ids):
+            table = _fetch_arrow(
+                self._con,
+                "SELECT * FROM corpus_lane "
+                "WHERE id IN (SELECT id FROM _ingest_ids) ORDER BY _seq",
+            )
+        return _with_seq_schema(table)
+
+    def lane_variant_freq(self, col: str, exclude: list[str]) -> dict[str, int]:
+        """Nº de filas del carril (fuera de ``exclude``) en que aparece cada variante.
+
+        Misma cuenta que ``preprocessors.dedup._compute_freq`` (cada variante
+        cuenta una vez por fila; los nulos no cuentan), hecha en SQL.
+        """
+        col = _dedup_col(col)
+        with self._registered_ids(exclude):
+            rows = self._con.execute(
+                "SELECT v, COUNT(*) FROM ("
+                "  SELECT DISTINCT id, v FROM ("
+                f"    SELECT id, UNNEST({col}) AS v FROM corpus_lane"
+                "    WHERE id NOT IN (SELECT id FROM _ingest_ids)"
+                "  )"
+                ") WHERE v IS NOT NULL GROUP BY v"
+            ).fetchall()
+        return {str(v): int(n) for v, n in rows}
+
+    def lane_rows_to_remap(
+        self, col: str, variants: list[str], exclude: list[str], *, unclean: bool
+    ) -> pa.Table:
+        """Filas del carril (fuera de ``exclude``) que el remapeo de ``col`` cambiaría.
+
+        Son las que contienen alguna de ``variants`` y, si ``unclean``, también
+        las que ``_remap_rows`` normalizaría sin remapear nada: lista vacía,
+        con nulos o con repetidos.  Devuelve ``CORPUS_SCHEMA`` + ``_seq``.
+        """
+        col = _dedup_col(col)
+        conds = []
+        if variants:
+            conds.append(f"list_has_any({col}, $1::VARCHAR[])")
+        if unclean:
+            conds.append(
+                f"({col} IS NOT NULL AND (len({col}) = 0 "
+                f"OR len(list_distinct({col})) <> len({col})))"
+            )
+        if not conds:
+            return _with_seq_schema(pa.table({}))
+        params: list[object] | None = [variants] if variants else None
+        with self._registered_ids(exclude):
+            table = _fetch_arrow(
+                self._con,
+                "SELECT * FROM corpus_lane "
+                "WHERE id NOT IN (SELECT id FROM _ingest_ids) "
+                f"AND ({' OR '.join(conds)}) ORDER BY _seq",
+                params,
+            )
+        return _with_seq_schema(table)
+
+    def rewrite_lane_rows(self, table: pa.Table) -> None:
+        """Reescribe filas YA presentes en el carril conservando su ``_seq``.
+
+        ``table`` trae ``CORPUS_SCHEMA`` + ``_seq``.  DELETE + INSERT de esas
+        filas (mismo patrón que ``overwrite_corpus``), sin tocar el resto del
+        carril ni llamar a ``_after_write``.
+        """
+        if len(table) == 0:
+            return
+        self._assert_lane(table)
+        schema_cols = ", ".join(f.name for f in CORPUS_SCHEMA)
+        self._con.register("_rewrite_rows", table)
+        try:
+            with self._transaction():
+                self._con.execute(
+                    "DELETE FROM corpus WHERE provider = ? "
+                    "AND id IN (SELECT id FROM _rewrite_rows)",
+                    [self._provider.value],
+                )
+                self._con.execute(
+                    f"INSERT INTO corpus ({schema_cols}, _seq) "
+                    f"SELECT {schema_cols}, _seq FROM _rewrite_rows"
+                )
+        finally:
+            self._con.unregister("_rewrite_rows")
+
+    def ingest_fingerprint(self, ids: list[str] | None = None) -> tuple[int, int, int]:
+        """Huella aditiva de las columnas que reescribe la ingesta (ADR 0071).
+
+        Por fila, el MD5 (128 bits, en dos mitades) del JSON de ``id`` + las
+        columnas que tocan ``normalize_and_dedup`` y la normalización de DOI;
+        la huella es ``(nº de filas, Σ mitad baja, Σ mitad alta)`` sobre el
+        carril (o sobre sus filas con id en ``ids``).  Aditiva: la de un carril
+        tras reescribir unas filas es la anterior menos la de esas filas antes
+        más la de esas filas después, sin volver a recorrerlo.  Sirve para saber
+        si el carril sigue siendo lo que escribió la última ingesta.
+
+        Las listas entran ordenadas (``list_sort``): la pipeline trabaja
+        elemento a elemento y cuenta por fila, así que permutar una lista no
+        cambia si la fila es un punto fijo, y el merge D3 de la curación
+        (``apply_curation``) reordena las listas sin cambiar su contenido.
+        """
+        cols = ", ".join(
+            f"{c} := list_sort({c})" if c in LIST_COLUMNS else f"{c} := {c}"
+            for c in _INGEST_FINGERPRINT_COLS
+        )
+        sql = (
+            "SELECT COUNT(*), "
+            "COALESCE(SUM(CAST(md5_number_lower(j) AS HUGEINT)), 0), "
+            "COALESCE(SUM(CAST(md5_number_upper(j) AS HUGEINT)), 0) FROM ("
+            f"SELECT CAST(to_json(struct_pack({cols})) AS VARCHAR) AS j "
+            "FROM corpus_lane{where})"
+        )
+        if ids is None:
+            row = _fetchone(self._con, sql.format(where=""))
+        else:
+            with self._registered_ids(ids):
+                row = _fetchone(
+                    self._con,
+                    sql.format(where=" WHERE id IN (SELECT id FROM _ingest_ids)"),
+                )
+        n, lo, hi = row if row else (0, 0, 0)
+        return int(n), int(lo), int(hi)
+
+    def meta_get(self, key: str) -> str | None:
+        """Valor de ``store_meta[key]`` o ``None``."""
+        row = _fetchone(self._con, "SELECT value FROM store_meta WHERE key = ?", [key])
+        return None if row is None or row[0] is None else str(row[0])
+
+    def meta_set(self, key: str, value: str) -> None:
+        """Escribe ``store_meta[key] = value`` (idempotente)."""
+        self._con.execute(
+            "INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)", [key, value]
+        )
+
+    def sync_lane_external_ids(self) -> None:
+        """``external_ids`` del carril = ``(id, carril, source_id)`` de cada fila (SQL).
+
+        Mismo estado final que ``DuckDBStore.register_external_ids`` sobre el
+        carril completo, pero escribe solo las entradas que faltan o cambiaron
+        y borra las huérfanas del carril (ADR 0071).
+        """
+        lane = self._provider.value
+        self._con.execute(
+            "INSERT OR REPLACE INTO external_ids (paper_id, engine, id) "
+            "SELECT c.id, ?, c.source_id FROM corpus_lane c "
+            "LEFT JOIN external_ids e ON e.paper_id = c.id AND e.engine = ? "
+            "WHERE c.source_id IS NOT NULL "
+            "AND (e.id IS NULL OR e.id <> c.source_id)",
+            [lane, lane],
+        )
+        self._con.execute(
+            "DELETE FROM external_ids WHERE engine = ? "
+            "AND paper_id NOT IN (SELECT id FROM corpus_lane)",
+            [lane],
+        )
 
     def _clone(self) -> DuckDBBackend:
         """Crea una nueva instancia apuntando al mismo archivo (path compartido).
@@ -1513,10 +2206,10 @@ class DuckDBBackend:
         new_backend._provider = self._provider
         new_backend._legacy_provider = self._legacy_provider
         if self._path == ":memory:":
-            new_backend._con = duckdb.connect(":memory:")
+            new_backend._con = _connect(":memory:")
             new_backend._setup_or_close()
             for name in _DATA_TABLES:
-                src = self._con.execute(f"SELECT * FROM {name}").to_arrow_table()
+                src = _fetch_arrow(self._con, f"SELECT * FROM {name}")
                 if len(src) == 0:
                     continue
                 new_backend._con.register("_clone_src", src)
@@ -1527,7 +2220,7 @@ class DuckDBBackend:
                 finally:
                     new_backend._con.unregister("_clone_src")
             return new_backend
-        new_backend._con = duckdb.connect(self._path)
+        new_backend._con = _connect(self._path)
         new_backend._setup_or_close()
         return new_backend
 
@@ -1580,9 +2273,9 @@ class DuckDBBackend:
             )
         new_backend = self._clone()
         # ADR 0024: _seq para la fila nueva = MAX actual + 1 (por carril)
-        result = new_backend._con.execute(
-            "SELECT COALESCE(MAX(_seq), 0) FROM corpus_lane"
-        ).fetchone()
+        result = _fetchone(
+            new_backend._con, "SELECT COALESCE(MAX(_seq), 0) FROM corpus_lane"
+        )
         seq: int = int(result[0]) + 1 if result else 1
         params = [*_row_to_params(row), seq]
         new_backend._con.execute(_UPSERT_SQL, params)
@@ -1652,15 +2345,24 @@ class DuckDBBackend:
 
         new_backend = self._clone()
         id_set = set(ids)
-        for row in updated_rows:
-            if str(row.get("id")) in id_set:
-                # ADR 0024: las filas actualizadas ya existen → ON CONFLICT preserva _seq.
-                # Se pasa _seq=0 como placeholder; el DO UPDATE no lo sobrescribe.
-                params = [*_row_to_params(row), 0]
-                new_backend._con.execute(_UPSERT_SQL, params)
-        # ADR 0053 D2.2: el estado de curación es del paper; se propaga a los
-        # demás carriles (el evento de provenance queda solo en este carril).
-        new_backend._sync_curation_across_lanes(list(id_set))
+        touched = [row for row in updated_rows if str(row.get("id")) in id_set]
+        if not touched:
+            return new_backend
+        # ADR 0069 D4 (#440): UN solo UPDATE set-based en UNA transacción, con la
+        # misma semántica de merge D3 que el upsert por fila (las filas ya existen,
+        # así que el ON CONFLICT siempre caía en el DO UPDATE; ``_seq`` no se
+        # toca).  El UPSERT fila a fila tardaba ~60 ms por fila en disco: 612
+        # decisiones de ``curate apply`` eran minutos.
+        batch = pa.Table.from_pylist(touched, schema=CORPUS_SCHEMA)
+        new_backend._con.register("_incoming_upsert", batch)
+        try:
+            with new_backend._transaction():
+                new_backend._con.execute(_BULK_UPDATE_EXISTING_SQL)
+                # ADR 0053 D2.2: el estado de curación es del paper; se propaga a
+                # los demás carriles (el evento de provenance queda en este carril).
+                new_backend._sync_curation_across_lanes(list(id_set))
+        finally:
+            new_backend._con.unregister("_incoming_upsert")
         return new_backend
 
     def filter_view(self, view: Literal["seeds", "candidates", "accepted"]) -> pa.Table:
@@ -1679,20 +2381,23 @@ class DuckDBBackend:
             ValueError: Si la vista no es reconocida.
         """
         if view == "seeds":
-            result = self._con.execute(
+            result = _fetch_arrow(
+                self._con,
                 "SELECT * EXCLUDE (_seq) FROM corpus_lane WHERE is_seed = TRUE "
-                "ORDER BY _seq"
-            ).to_arrow_table()
+                "ORDER BY _seq",
+            )
         elif view == "candidates":
-            result = self._con.execute(
+            result = _fetch_arrow(
+                self._con,
                 "SELECT * EXCLUDE (_seq) FROM corpus_lane WHERE curation_status = "
-                f"'{CurationStatus.CANDIDATE.value}' ORDER BY _seq"
-            ).to_arrow_table()
+                f"'{CurationStatus.CANDIDATE.value}' ORDER BY _seq",
+            )
         elif view == "accepted":
-            result = self._con.execute(
+            result = _fetch_arrow(
+                self._con,
                 "SELECT * EXCLUDE (_seq) FROM corpus_lane WHERE curation_status = "
-                f"'{CurationStatus.ACCEPTED.value}' ORDER BY _seq"
-            ).to_arrow_table()
+                f"'{CurationStatus.ACCEPTED.value}' ORDER BY _seq",
+            )
         else:
             raise ValueError(
                 f"Vista '{view}' no reconocida. Use: seeds, candidates, accepted."
@@ -1717,7 +2422,7 @@ class DuckDBBackend:
 
     def __len__(self) -> int:
         """Número de papers en el backend."""
-        result = self._con.execute("SELECT COUNT(*) FROM corpus_lane").fetchone()
+        result = _fetchone(self._con, "SELECT COUNT(*) FROM corpus_lane")
         return int(result[0]) if result else 0
 
     def __eq__(self, other: object) -> bool:
@@ -1736,9 +2441,10 @@ class DuckDBBackend:
         Returns:
             El ``CycleState`` actual, o ``None`` si no hay transiciones aún.
         """
-        row = self._con.execute(
-            "SELECT state FROM loop_state_log ORDER BY recorded_at DESC LIMIT 1"
-        ).fetchone()
+        row = _fetchone(
+            self._con,
+            "SELECT state FROM loop_state_log ORDER BY recorded_at DESC LIMIT 1",
+        )
         if row is None:
             return None
         return CycleState(row[0])
@@ -1753,9 +2459,10 @@ class DuckDBBackend:
         Returns:
             Entero >= 0.  0 = sin estado; 1 = primera ronda; 2+ = re-sembrados.
         """
-        row = self._con.execute(
-            "SELECT round FROM loop_state_log ORDER BY recorded_at DESC LIMIT 1"
-        ).fetchone()
+        row = _fetchone(
+            self._con,
+            "SELECT round FROM loop_state_log ORDER BY recorded_at DESC LIMIT 1",
+        )
         if row is None or row[0] is None:
             return 0
         return int(row[0])
@@ -1852,6 +2559,157 @@ class DuckDBBackend:
                     [[lane, ref_id, doi] for ref_id, doi in sorted(mapping.items())],
                 )
 
+    # Etiquetas de curación (ADR 0069, #440) — tabla lateral ``paper_tags``.
+
+    def load_tags(self) -> dict[str, list[str]]:
+        """Etiquetas de todos los papers: ``{id: [tag, …]}`` (tags ordenados).
+
+        Son del paper (``id``), no del carril: la tabla no tiene ``provider``.
+        """
+        rows = self._con.execute(
+            "SELECT id, tag FROM paper_tags ORDER BY id, tag"
+        ).fetchall()
+        out: dict[str, list[str]] = {}
+        for paper_id, tag in rows:
+            out.setdefault(str(paper_id), []).append(str(tag))
+        return out
+
+    def ids_with_tags(self, tags: list[str]) -> set[str]:
+        """Ids de los papers que tienen AL MENOS UNA de ``tags`` (OR)."""
+        if not tags:
+            return set()
+        placeholders = ", ".join("?" for _ in tags)
+        rows = self._con.execute(
+            f"SELECT DISTINCT id FROM paper_tags WHERE tag IN ({placeholders})",
+            list(tags),
+        ).fetchall()
+        return {str(r[0]) for r in rows}
+
+    def add_tags(
+        self,
+        ids: list[str],
+        tags: list[str],
+        *,
+        by: str | None = None,
+        tagged_at: str | None = None,
+    ) -> int:
+        """Agrega cada ``tag`` a cada ``id`` (idempotente).
+
+        Un par ``(id, tag)`` ya presente conserva su ``tagged_by``/``tagged_at``
+        originales.  Las etiquetas llegan ya normalizadas (``tags.normalize_tag``).
+
+        Returns:
+            Cantidad de pares ``(id, tag)`` nuevos.
+        """
+        if not ids or not tags:
+            return 0
+        pairs = [[i, t, by, tagged_at] for i in sorted(set(ids)) for t in tags]
+        before = self._count_tags()
+        with self._transaction():
+            self._con.executemany(
+                "INSERT OR IGNORE INTO paper_tags (id, tag, tagged_by, tagged_at) "
+                "VALUES (?, ?, ?, ?)",
+                pairs,
+            )
+        return self._count_tags() - before
+
+    def remove_tags(self, ids: list[str], tags: list[str]) -> int:
+        """Quita cada ``tag`` de cada ``id``.
+
+        Returns:
+            Cantidad de pares ``(id, tag)`` borrados.
+        """
+        if not ids or not tags:
+            return 0
+        before = self._count_tags()
+        with self._transaction():
+            self._con.executemany(
+                "DELETE FROM paper_tags WHERE id = ? AND tag = ?",
+                [[i, t] for i in sorted(set(ids)) for t in tags],
+            )
+        return before - self._count_tags()
+
+    def set_tags(
+        self,
+        mapping: dict[str, list[str]],
+        *,
+        by: str | None = None,
+        tagged_at: str | None = None,
+    ) -> int:
+        """Deja las etiquetas de cada ``id`` de ``mapping`` exactamente como se dan.
+
+        Semántica de reemplazo por paper (la de ``curate apply`` con columna
+        ``tags``): agrega las que faltan y quita las que sobran; los pares que no
+        cambian conservan su ``tagged_by``/``tagged_at``.  Ids fuera de
+        ``mapping`` no se tocan.
+
+        Returns:
+            Cantidad de papers cuyas etiquetas cambiaron.
+        """
+        current = self.load_tags()
+        to_add: list[list[Any]] = []
+        to_del: list[list[Any]] = []
+        changed = 0
+        for paper_id, wanted in sorted(mapping.items()):
+            have = set(current.get(paper_id, []))
+            want = set(wanted)
+            if have == want:
+                continue
+            changed += 1
+            to_add.extend([paper_id, t, by, tagged_at] for t in sorted(want - have))
+            to_del.extend([paper_id, t] for t in sorted(have - want))
+        if changed:
+            with self._transaction():
+                if to_del:
+                    self._con.executemany(
+                        "DELETE FROM paper_tags WHERE id = ? AND tag = ?", to_del
+                    )
+                if to_add:
+                    self._con.executemany(
+                        "INSERT INTO paper_tags (id, tag, tagged_by, tagged_at) "
+                        "VALUES (?, ?, ?, ?)",
+                        to_add,
+                    )
+        return changed
+
+    def import_tags(self, rows: list[dict[str, Any]]) -> int:
+        """Inserta filas ``{id, tag, tagged_by, tagged_at}`` (restore; idempotente).
+
+        Un par ``(id, tag)`` ya presente se conserva tal cual.
+
+        Returns:
+            Cantidad de pares nuevos.
+        """
+        if not rows:
+            return 0
+        before = self._count_tags()
+        with self._transaction():
+            self._con.executemany(
+                "INSERT OR IGNORE INTO paper_tags (id, tag, tagged_by, tagged_at) "
+                "VALUES (?, ?, ?, ?)",
+                [
+                    [
+                        str(r["id"]),
+                        str(r["tag"]),
+                        r.get("tagged_by"),
+                        r.get("tagged_at"),
+                    ]
+                    for r in rows
+                ],
+            )
+        return self._count_tags() - before
+
+    def tags_table(self) -> pa.Table:
+        """La tabla ``paper_tags`` completa como Arrow (para el snapshot)."""
+        return _fetch_arrow(
+            self._con,
+            "SELECT id, tag, tagged_by, tagged_at FROM paper_tags ORDER BY id, tag",
+        )
+
+    def _count_tags(self) -> int:
+        row = _fetchone(self._con, "SELECT COUNT(*) FROM paper_tags")
+        return int(row[0]) if row else 0
+
     def lane_counts(self) -> dict[str, int]:
         """Papers por carril de TODO el store (``GROUP BY provider``, barato).
 
@@ -1867,16 +2725,38 @@ class DuckDBBackend:
         ).fetchall()
         return {str(p): int(n) for p, n in rows}
 
+    def discard_referenced_refs(self, ref_ids: list[str]) -> int:
+        """Quita del carril los IDs ya incorporados al corpus (ADR 0064).
+
+        Args:
+            ref_ids: IDs a quitar de ``referenced_but_not_fetched``.
+
+        Returns:
+            Número de filas quitadas (IDs ausentes no cuentan).
+        """
+        if not ref_ids:
+            return 0
+        lane = self._provider.value
+        before = self.referenced_refs_count()
+        with self._transaction():
+            self._con.executemany(
+                "DELETE FROM referenced_but_not_fetched "
+                "WHERE provider = ? AND ref_id = ?",
+                [[lane, rid] for rid in sorted(set(ref_ids))],
+            )
+        return before - self.referenced_refs_count()
+
     def referenced_refs_count(self) -> int:
         """Número de IDs en ``referenced_but_not_fetched``.
 
         Returns:
             Conteo total de filas en la tabla auxiliar.
         """
-        row = self._con.execute(
+        row = _fetchone(
+            self._con,
             "SELECT COUNT(*) FROM referenced_but_not_fetched WHERE provider = ?",
             [self._provider.value],
-        ).fetchone()
+        )
         return int(row[0]) if row else 0
 
     def referenced_refs(self) -> list[str]:
@@ -2130,15 +3010,15 @@ class DuckDBBackend:
         resolved_at = (
             created_at if created_at is not None else datetime.now(UTC).isoformat()
         )
-        existing = self._con.execute(
-            "SELECT _seq FROM equations WHERE equation_id = ?", [equation_id]
-        ).fetchone()
+        existing = _fetchone(
+            self._con, "SELECT _seq FROM equations WHERE equation_id = ?", [equation_id]
+        )
         if existing is not None:
             seq = existing[0]
         else:
-            result = self._con.execute(
-                "SELECT COALESCE(MAX(_seq), 0) FROM equations"
-            ).fetchone()
+            result = _fetchone(
+                self._con, "SELECT COALESCE(MAX(_seq), 0) FROM equations"
+            )
             seq = int(result[0]) + 1 if result else 1
         self._con.execute(
             "INSERT OR REPLACE INTO equations "
@@ -2249,4 +3129,4 @@ class DuckDBBackend:
         Returns:
             Resultado como tabla Arrow.
         """
-        return self._con.execute(sql).to_arrow_table()
+        return _fetch_arrow(self._con, sql)

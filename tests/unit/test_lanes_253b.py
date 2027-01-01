@@ -127,7 +127,7 @@ def test_source_ajeno_en_store_v1_no_migra_a_otro_carril(
     assert "openalex" in _legacy_sibling_providers(ws.library_path)
     assert _legacy_sibling_providers(ws.library_path) <= {"openalex", "s2"}
     assert _old_sibling_rows_providers(ws.library_path) == {"openalex"}
-    assert _meta(ws.library_path)["schema_version"] == "4"
+    assert _meta(ws.library_path)["schema_version"] == "5"
 
 
 # Envelope: data.provider = {name, origin}
@@ -252,14 +252,17 @@ def test_status_stale_contra_carril_sellado(tmp_path: Path) -> None:
         assert data["networks_cache_stale"] is False
 
     # Cambiar el carril sellado: stale solo al mirar ESE carril (#357); al mirar
-    # otro carril el aviso no aplica y no se menciona la red de openalex.
+    # otro carril no hay aviso de staleness, solo el de que networks/ es de otro
+    # carril (simulaciones 0.18, S-14).
     _put(ws, OA, _lane_rows("openalex", ["d"]))
     result = _run(ws, "status", "--json")
     assert _json(result)["data"]["networks_cache_stale"] is True
     assert any("openalex" in w for w in _json(result)["warnings"])
     other = _run(ws, "status", "--json", "--source", "s2")
     assert _json(other)["data"]["networks_cache_stale"] is False
-    assert not any("openalex" in w for w in (_json(other).get("warnings") or []))
+    other_warns = _json(other).get("warnings") or []
+    assert not any("desactualizada" in w for w in other_warns)
+    assert [w for w in other_warns if "networks/ tiene las redes del carril" in w]
 
 
 def test_status_cache_sin_sello_es_del_carril_de_la_investigacion(
@@ -276,8 +279,8 @@ def test_status_cache_sin_sello_es_del_carril_de_la_investigacion(
 # export arrow: metadata provider, red de otro carril, warning R4
 
 
-def _arrow_meta(ws: Workspace) -> dict[bytes, bytes]:
-    table = feather.read_table(str(ws.exports_dir / "corpus.arrow"))
+def _arrow_meta(ws: Workspace, name: str = "corpus.arrow") -> dict[bytes, bytes]:
+    table = feather.read_table(str(ws.exports_dir / name))
     return dict(table.schema.metadata or {})
 
 
@@ -287,7 +290,7 @@ def test_export_arrow_metadata_provider(tmp_path: Path) -> None:
     args = ["export", "--format", "arrow", "--no-network"]
     s2 = _run(ws, *args, "--source", "s2", "--json")
     assert s2.exit_code == 0, s2.output
-    assert _arrow_meta(ws)[b"provider"] == b"s2"
+    assert _arrow_meta(ws, "corpus.s2.arrow")[b"provider"] == b"s2"
     assert any("OpenAlex" in w for w in _json(s2)["warnings"])  # R4
     assert _json(s2)["data"]["rows_exported"] == 2
 
@@ -306,7 +309,7 @@ def test_export_arrow_red_de_otro_carril_falla(tmp_path: Path) -> None:
     err = _json(result)["error"]
     assert err["code"] == "DATA_ERROR"
     assert "openalex" in err["message"] and "s2" in err["message"]
-    assert not (ws.exports_dir / "corpus.arrow").exists()
+    assert not (ws.exports_dir / "corpus.s2.arrow").exists()
 
     # Con su propio carril, o sin red, anda.
     assert _run(ws, "export", "--format", "arrow", "--json").exit_code == 0

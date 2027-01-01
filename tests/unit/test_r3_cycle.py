@@ -163,17 +163,17 @@ def test_transiciones_disponibles_none_solo_seed() -> None:
 
 @pytest.mark.unit
 def test_transiciones_disponibles_built_incluye_reseed_y_export() -> None:
-    """Desde BUILT, reseed y export están disponibles."""
+    """Desde BUILT, re-sembrar (``seed``) y export están disponibles (G2-23)."""
     transitions = available_transitions(CycleState.BUILT)
-    assert "reseed" in transitions
+    assert "seed" in transitions
     assert "export" in transitions
 
 
 @pytest.mark.unit
 def test_transiciones_disponibles_seeded_incluye_reseed() -> None:
-    """Desde SEEDED, reseed está disponible (salto siempre-disponible)."""
+    """Desde SEEDED, re-sembrar (``seed``) está disponible (G2-23)."""
     transitions = available_transitions(CycleState.SEEDED)
-    assert "reseed" in transitions
+    assert "seed" in transitions
 
 
 @pytest.mark.unit

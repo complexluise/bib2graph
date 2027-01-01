@@ -16,6 +16,12 @@ Discussion #310):
   ahora también refleja el scoping).
 - ``--budget``: tope de llamadas HTTP; al alcanzarlo, para y reporta parcial
   SIN reintentar (ver ``foraging.base.CallBudget``).
+
+**Materialización del backward (ADR 0064, #435):** por defecto el backward
+solo REGISTRA las referencias observadas (``referenced_but_not_fetched``,
+opción B de #54).  ``--materialize`` (acotado por ``--min-scent`` y/o
+``--max-candidates``) las trae por ID y las incorpora como candidatas
+``chaining:backward`` (no semillas).
 """
 
 from __future__ import annotations
@@ -191,6 +197,9 @@ def run_chain(
     budget: int | None = None,
     provider: Provider = DEFAULT_PROVIDER,
     workspace_provider: Provider | None = None,
+    materialize: bool = False,
+    min_scent: float | None = None,
+    restart: bool = False,
     _fsm_action: str | None = None,
 ) -> dict[str, Any]:
     """Expande el corpus con candidatos rankeados por information scent.
@@ -238,6 +247,15 @@ def run_chain(
         workspace_provider: Proveedor de la investigación (``workspace.json.source``):
             es el carril legacy con el que se etiqueta un store v1 si abrirlo
             dispara la migración (ADR 0053 D2.4); ``None`` = ``provider``.
+        materialize: Si ``True`` (``--materialize``, ADR 0064), las referencias
+            backward elegidas se traen por ID y entran al corpus como
+            candidatas ``chaining:backward``.  Exige dirección backward/both y
+            un tope (``min_scent`` y/o ``max_candidates``).
+        min_scent: Umbral de scent backward para ``materialize`` (nº de
+            papers-origen que citan la referencia).  ``None`` = sin umbral.
+        restart: Si ``True`` (``--restart``), descarta el cursor de una pasada
+            forward cortada por ``--budget`` y empieza desde la primera semilla
+            (ADR 0076).  Por defecto la pasada se **reanuda**.
 
     Returns:
         Dict con ``candidates_found``, ``total_papers``, ``ranking_preview``,
@@ -269,6 +287,12 @@ def run_chain(
         require(provider, Capability.FORWARD)
     if direction in ("backward", "both"):
         require(provider, Capability.BACKWARD)
+    _validate_materialize(
+        direction=direction,
+        materialize=materialize,
+        min_scent=min_scent,
+        max_candidates=max_candidates,
+    )
 
     if preview:
         return _run_chain_preview(
@@ -281,6 +305,8 @@ def run_chain(
             scope=scope,
             provider=provider,
             workspace_provider=workspace_provider,
+            materialize=materialize,
+            min_scent=min_scent,
         )
 
     if since is not None and direction == "backward":
@@ -297,6 +323,11 @@ def run_chain(
 
     from bib2graph.cycle import apply_transition
     from bib2graph.foraging import CallBudget, Forager
+    from bib2graph.foraging.forager import (
+        _extract_seed_ids,
+        materialize_backward,
+        select_backward_to_materialize,
+    )
 
     chain_warnings: list[str] = []
     if since is not None and provider is Provider.S2:
@@ -347,6 +378,21 @@ def run_chain(
         # corpus ANTES de tocar la red. None = comportamiento actual (todas
         # las semillas), sin cambios.
         origin_ids = _resolve_origin_ids(corpus, ids=ids, top=top, scope=scope)
+        # ADR 0076: cursor de la pasada forward cortada por --budget.  Solo vale
+        # para los mismos parámetros (tope por semilla y ventana --since).
+        forward_params = _forward_params(max_citing_per_paper, since)
+        resume_key = _forward_resume_key(provider)
+        resume_state = (
+            None
+            if restart or effective_direction == "backward"
+            else _load_forward_resume(store, resume_key, forward_params)
+        )
+        skip_seed_ids = set(resume_state or ())
+        lane_seed_ids = (
+            set(_extract_seed_ids(corpus.to_arrow().to_pylist()))
+            if effective_direction != "backward"
+            else set()
+        )
         # F5 (e2e 0.16): el contador existe siempre (limit=None sin --budget) para
         # que budget_used cuente forrajeo + refs con o sin tope.
         call_budget = CallBudget(budget)
@@ -377,6 +423,7 @@ def run_chain(
                 max_citing_per_paper=max_citing_per_paper,
                 origin_ids=origin_ids,
                 call_budget=call_budget,
+                skip_seed_ids=skip_seed_ids,
             )
             ranked = forager.chain(corpus, direction=effective_direction, since=since)
         except NotImplementedError as exc:
@@ -396,6 +443,101 @@ def run_chain(
         # observados — contradiciendo lo que --preview lista. ranked.ranking es la
         # lista completa (recortada solo por --max-candidates, igual que el preview),
         # separada del render truncado a 10 de ranking_preview.
+        # ADR 0076: leídos con default por si el Forager es un doble de test.
+        fwd_done = list(getattr(ranked, "forward_done_ids", []) or [])
+        fwd_pending = list(getattr(ranked, "forward_pending_ids", []) or [])
+        fwd_skipped = int(getattr(ranked, "forward_skipped", 0) or 0)
+        forward_resume: dict[str, Any] | None = None
+        if effective_direction in ("forward", "both"):
+            forward_resume = {
+                "skipped": fwd_skipped,
+                "done": len(fwd_done),
+                "pending": len(fwd_pending),
+            }
+            if fwd_skipped:
+                chain_warnings.append(
+                    f"Reanudando el forward: {fwd_skipped} semilla(s) ya "
+                    "se forrajearon en una corrida anterior cortada por --budget "
+                    "y no se vuelven a pedir ('--restart' empieza de cero)."
+                )
+        if ranked.budget_stopped:
+            # #432: el corte del forrajeo por --budget avisa igual que el de
+            # la pasada refs→DOI (antes solo quedaba budget_stopped=true).
+            pending_n = len(fwd_pending)
+            next_txt = (
+                f"Quedan {pending_n} semilla(s) sin forrajear: la próxima "
+                "'b2g chain' sigue por ellas (no repite las ya hechas)"
+                if pending_n
+                else "El forward alcanzó a todas las semillas del alcance; "
+                "corré 'b2g chain' de nuevo para completar lo que siga"
+            )
+            chain_warnings.append(
+                "--budget agotado durante el forrajeo (dirección "
+                f"{effective_direction}) "
+                f"({ranked.budget_used} llamadas): el resultado es PARCIAL "
+                f"({len(ranked.ranking)} candidatos encontrados hasta el corte). "
+                f"{next_txt}. Subí --budget o acotá las semillas con "
+                "--ids/--top/--scope para terminar en menos corridas."
+            )
+        # ADR 0064 (#435): --materialize trae por ID las referencias backward
+        # elegidas ANTES de la pasada refs→DOI (comparten --budget).
+        materialize_info: dict[str, Any] | None = None
+        materialize_budget_stopped = False
+        materialized_corpus: Corpus | None = None
+        materialized_ids: set[str] = set()
+        if materialize:
+            if not hasattr(source, "fetch_works_by_ids"):
+                raise DependencyError(
+                    f"El source {type(source).__name__!r} no puede traer "
+                    "referencias por ID (no tiene ``fetch_works_by_ids``): "
+                    "quitá --materialize o usá --source openalex."
+                )
+            selected = select_backward_to_materialize(
+                ranked, min_scent=min_scent if min_scent is not None else 1.0
+            )
+            selected_ids = [ref_id for ref_id, _ in selected]
+            try:
+                materialized_corpus, attempted = materialize_backward(
+                    source, selected_ids, call_budget=call_budget
+                )
+            except (NetworkError, httpx.HTTPError) as exc:
+                # Como la pasada refs→DOI (N1): un fallo de red no tira lo ya
+                # forrajeado; las referencias siguen registradas para reintentar.
+                chain_warnings.append(
+                    "--materialize falló por red y no incorporó referencias; "
+                    "siguen registradas. Reintentá 'b2g chain --direction "
+                    f"backward --materialize'. Causa: {str(exc) or type(exc).__name__}"
+                )
+                materialized_corpus, attempted = None, 0
+                network_failed = True
+            else:
+                network_failed = False
+            fetched_rows = (
+                materialized_corpus.to_arrow().to_pylist()
+                if materialized_corpus is not None
+                else []
+            )
+            fetched_source_ids = {
+                str(r[Col.SOURCE_ID]) for r in fetched_rows if r.get(Col.SOURCE_ID)
+            }
+            materialized_ids = set(selected_ids[:attempted]) & fetched_source_ids
+            pending = len(selected_ids) - attempted
+            materialize_info = {
+                "selected": len(selected_ids),
+                "fetched": len(fetched_rows),
+                "not_found": attempted - len(materialized_ids),
+                "pending": pending,
+                "min_scent": min_scent,
+            }
+            materialize_budget_stopped = bool(pending) and not network_failed
+            if materialize_budget_stopped:
+                chain_warnings.append(
+                    f"--budget agotado durante --materialize: quedaron {pending} "
+                    "referencias sin traer (siguen registradas). Corré "
+                    "'b2g chain --direction backward --materialize' de nuevo con "
+                    "un --budget mayor para completarlas."
+                )
+
         candidates_found = len(ranked.ranking)
         ranking_preview = [
             {"id": id_, "scent": scent} for id_, scent in ranked.ranking[:10]
@@ -417,6 +559,8 @@ def run_chain(
 
         working = _Corpus.from_arrow(corpus.to_arrow()).with_manifest(corpus.manifest)
         merged = working.merge(ranked.corpus)
+        if materialized_corpus is not None and len(materialized_corpus):
+            merged = merged.merge(materialized_corpus)
         merged_deduped = normalize_and_dedup(merged, applied_at=ingest_at)
 
         # Pasada refs→DOI: enriquecer el corpus mergeado+dedup con el mismo source
@@ -475,12 +619,28 @@ def run_chain(
         if ref_doi_cache != ref_doi_cache_before:
             store.backend.replace_ref_doi_cache(ref_doi_cache)
 
-        # #54: persistir IDs backward observados en la tabla auxiliar.
-        if ranked.observed_refs:
-            store.backend.add_referenced_refs(
-                ranked.observed_refs, cycle_round=new_round
+        # #54: persistir IDs backward observados en la tabla auxiliar; los
+        # materializados (ADR 0064) ya están en el corpus y salen de ella.
+        registered_new = 0
+        to_register = [r for r in ranked.observed_refs if r not in materialized_ids]
+        if to_register:
+            registered_new = store.backend.add_referenced_refs(
+                to_register, cycle_round=new_round
             )
+        if materialized_ids:
+            store.backend.discard_referenced_refs(sorted(materialized_ids))
+        registered_total = store.backend.referenced_refs_count()
 
+        if forward_resume is not None:
+            _save_forward_resume(
+                store,
+                resume_key,
+                forward_params,
+                done=skip_seed_ids | set(fwd_done),
+                lane_seeds=lane_seed_ids,
+                cut=bool(fwd_pending),
+                had_state=resume_state is not None,
+            )
         store.backend.set_loop_state(new_state, cycle_round=new_round)
         # ADR 0053 Corte 2: source_id → external_ids[engine].
         # Idempotente y al final: si algo falla antes, la próxima ingesta lo rellena.
@@ -492,7 +652,7 @@ def run_chain(
             merged_backend_close()
         store.close()
 
-    return {
+    result: dict[str, Any] = {
         "candidates_found": candidates_found,
         "new_candidates": new_candidates_count,
         "total_papers": total_papers,
@@ -508,9 +668,124 @@ def run_chain(
         # comparten el tope; sin --budget solo se reporta el conteo.
         "budget_used": ranked.budget_used + refs_requests,
         "budget_stopped": ranked.budget_stopped
-        or bool(enrich_metrics.get("refs_pending")),
+        or bool(enrich_metrics.get("refs_pending"))
+        or materialize_budget_stopped,
+        # ADR 0064 (#435): cuántas referencias quedaron registradas sin
+        # incorporar, cuántas se incorporaron y cómo verlas/incorporarlas.
+        "registered_refs": registered_new,
+        "registered_refs_total": registered_total,
+        "materialized": len(materialized_ids),
         "warnings": chain_warnings,
     }
+    if materialize_info is not None:
+        result["materialize"] = materialize_info
+    if forward_resume is not None:
+        result["forward_resume"] = forward_resume
+    if effective_direction in ("backward", "both") and registered_total:
+        result["next_commands"] = _backward_next_commands(scope)
+    return result
+
+
+#: Prefijo de la clave de ``store_meta`` con el cursor del forward (ADR 0076).
+FORWARD_RESUME_META = "forward_resume"
+
+
+def _forward_resume_key(provider: Provider) -> str:
+    return f"{FORWARD_RESUME_META}:{provider.value}"
+
+
+def _forward_params(max_citing: int | None, since: date | None) -> dict[str, Any]:
+    return {
+        "max_citing": max_citing,
+        "since": since.isoformat() if since is not None else None,
+    }
+
+
+def _load_forward_resume(
+    store: Any, key: str, params: dict[str, Any]
+) -> list[str] | None:
+    """Semillas ya forrajeadas por una pasada cortada con los mismos parámetros.
+
+    ``None`` si no hay cursor, está vacío o se guardó con otro ``--max-citing``
+    o ``--since`` (entonces la pasada empieza de cero).
+    """
+    import json
+
+    raw = store.backend.meta_get(key)
+    if not raw:
+        return None
+    try:
+        state = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(state, dict) or state.get("params") != params:
+        return None
+    done = state.get("done")
+    return [str(x) for x in done] if isinstance(done, list) else None
+
+
+def _save_forward_resume(
+    store: Any,
+    key: str,
+    params: dict[str, Any],
+    *,
+    done: set[str],
+    lane_seeds: set[str],
+    cut: bool,
+    had_state: bool,
+) -> None:
+    """Guarda o limpia el cursor del forward (ADR 0076).
+
+    Se escribe solo si la pasada quedó cortada por ``--budget`` o si ya había un
+    cursor (una pasada acotada con ``--ids``/``--top`` no lo pierde). Se limpia
+    cuando todas las semillas del carril quedaron forrajeadas.
+    """
+    import json
+
+    if not cut and not had_state:
+        return
+    if not (lane_seeds - done):
+        store.backend.meta_set(key, "")
+        return
+    store.backend.meta_set(
+        key, json.dumps({"params": params, "done": sorted(done)}, ensure_ascii=False)
+    )
+
+
+def _validate_materialize(
+    *,
+    direction: str,
+    materialize: bool,
+    min_scent: float | None,
+    max_candidates: int | None,
+) -> None:
+    """Valida ``--materialize``/``--min-scent`` antes de abrir el store (ADR 0064)."""
+    if min_scent is not None and not materialize:
+        raise UsageError("--min-scent solo aplica con --materialize.")
+    if not materialize:
+        return
+    if direction == "forward":
+        raise UsageError(
+            "--materialize incorpora referencias del backward: usá "
+            "--direction backward (o both). El forward ya incorpora sus citantes."
+        )
+    if min_scent is None and max_candidates is None:
+        raise UsageError(
+            "--materialize necesita un tope: --min-scent N (referencias citadas "
+            "por al menos N papers) y/o --max-candidates N (las N más citadas). "
+            "Para traer todas las registradas usá --min-scent 1."
+        )
+    if min_scent is not None and min_scent <= 0:
+        raise UsageError(f"--min-scent debe ser positivo (recibido {min_scent}).")
+
+
+def _backward_next_commands(scope: str | None) -> list[str]:
+    """Comandos para ver e incorporar las referencias registradas (ADR 0064)."""
+    scope_arg = f" --scope {scope}" if scope else ""
+    return [
+        f"b2g read refs --top 20{scope_arg}",
+        f"b2g chain --direction backward --materialize --min-scent 2{scope_arg}",
+    ]
 
 
 def _refs_doi_failure_warning(exc: BaseException) -> str:
@@ -545,6 +820,8 @@ def _run_chain_preview(
     scope: str | None = None,
     provider: Provider = DEFAULT_PROVIDER,
     workspace_provider: Provider | None = None,
+    materialize: bool = False,
+    min_scent: float | None = None,
 ) -> dict[str, Any]:
     """Implementación del modo preview (dry-run) de ``run_chain``.
 
@@ -609,6 +886,12 @@ def _run_chain_preview(
             ) from exc
 
         growth = forager.preview(corpus, direction=direction)
+        materialize_estimate: int | None = None
+        if materialize:
+            threshold = min_scent if min_scent is not None else 1.0
+            materialize_estimate = sum(
+                1 for _, sc in forager.backward_ranking(corpus) if sc >= threshold
+            )
     finally:
         store.close()
 
@@ -619,7 +902,7 @@ def _run_chain_preview(
             "`cited_by_id` poblado. " + COCITATION_HINT
         )
 
-    return {
+    preview_result: dict[str, Any] = {
         "preview": True,
         "direction": direction,
         "estimated_candidates": growth.estimated_new,
@@ -632,6 +915,16 @@ def _run_chain_preview(
         "origin_count": origin_count,
         "warnings": warnings,
     }
+    if materialize_estimate is not None:
+        from bib2graph.foraging.forager import MATERIALIZE_BATCH
+
+        # ADR 0064: cuántas referencias traería --materialize y cuántas
+        # llamadas (un request por lote) costaría, sin contar la pasada refs→DOI.
+        preview_result["materialize_estimate"] = materialize_estimate
+        preview_result["materialize_calls"] = -(
+            -materialize_estimate // MATERIALIZE_BATCH
+        )
+    return preview_result
 
 
 # Comando Click
@@ -736,6 +1029,39 @@ def _run_chain_preview(
         "budget usado) — nunca reintenta.  Sin límite por defecto."
     ),
 )
+@click.option(
+    "--materialize",
+    "materialize",
+    is_flag=True,
+    default=False,
+    help=(
+        "Backward: además de registrar las referencias observadas, las TRAE por "
+        "ID y las incorpora al corpus como candidatas 'chaining:backward' (no "
+        "semillas).  Exige un tope: --min-scent y/o --max-candidates.  Un "
+        "request por lote de 100 (cuenta contra --budget)."
+    ),
+)
+@click.option(
+    "--min-scent",
+    "min_scent",
+    type=float,
+    default=None,
+    help=(
+        "Con --materialize: solo las referencias citadas por al menos N "
+        "papers-origen (scent backward >= N)."
+    ),
+)
+@click.option(
+    "--restart",
+    "restart",
+    is_flag=True,
+    default=False,
+    help=(
+        "Descarta el avance de un forward cortado por --budget y empieza desde "
+        "la primera semilla.  Por defecto la próxima corrida sigue por las "
+        "semillas que faltaban."
+    ),
+)
 @source_option
 @json_option
 @click.pass_context
@@ -753,6 +1079,9 @@ def chain_cmd(
     top: int | None,
     scope: str | None,
     budget: int | None,
+    materialize: bool,
+    min_scent: float | None,
+    restart: bool,
     source: str | None,
     json_output: bool,
 ) -> None:
@@ -763,7 +1092,9 @@ def chain_cmd(
 
     Guardarraíles anti-footgun (#309): --ids/--top/--scope acotan de qué
     papers-origen se forrajea (sin ninguno: todas las semillas, igual que
-    siempre); --budget topa las llamadas HTTP y para limpio al agotarse.
+    siempre); --budget topa las llamadas HTTP y para limpio al agotarse, y
+    la próxima corrida retoma el forward por las semillas que faltaban
+    (--restart empieza de cero).
     """
     from bib2graph.cli._options import parse_since
 
@@ -794,6 +1125,9 @@ def chain_cmd(
         budget=budget,
         provider=provider,
         workspace_provider=ws.provider,
+        materialize=materialize,
+        min_scent=min_scent,
+        restart=restart,
     )
 
     # ADR 0045 (#259): eco de workspace + warning accionable en walk-up.
@@ -822,20 +1156,40 @@ def chain_cmd(
             emit_human(f"  {dir_name}: {count}")
         if data["capped_by_max"]:
             emit_human(f"  (acotado por --max-candidates={max_candidates})")
+        if "materialize_estimate" in data:
+            emit_human(
+                f"[preview] --materialize traería {data['materialize_estimate']} "
+                f"referencias ({data['materialize_calls']} llamadas)"
+            )
         for warning in chain_warns:
             emit_human(f"Aviso: {warning}")
     else:
         emit_human(f"Candidatos encontrados: {data['candidates_found']}")
         emit_human(f"Total en corpus: {data['total_papers']}")
+        fr = data.get("forward_resume")
+        if fr and (fr["pending"] or fr["skipped"]):
+            emit_human(
+                f"Semillas forward: {fr['done']} completadas en esta corrida, "
+                f"{fr['skipped']} de corridas anteriores, {fr['pending']} pendientes"
+            )
         if data["ranking_preview"]:
             emit_human("Top candidatos por scent:")
             for item in data["ranking_preview"][:5]:
                 emit_human(f"  {item['id']}: {item['scent']:.3f}")
-        if data.get("budget_stopped"):
+        if "materialize" in data:
             emit_human(
-                f"Aviso: se alcanzó --budget ({data['budget_used']} llamadas). "
-                "El resultado es PARCIAL — corré 'b2g chain' de nuevo (o con "
-                "--ids/--top/--scope más acotado) para completar el forrajeo."
+                f"Referencias incorporadas (chaining:backward): {data['materialized']}"
             )
+        if data.get("next_commands"):
+            # ADR 0064 (#435): el backward dice cuántas quedaron registradas
+            # (no incorporadas) y cómo verlas/incorporarlas.
+            emit_human(
+                f"Referencias registradas sin incorporar: "
+                f"{data['registered_refs_total']} (nuevas: {data['registered_refs']})"
+            )
+            emit_human(f"  Ver las más citadas:  {data['next_commands'][0]}")
+            emit_human(f"  Incorporarlas:        {data['next_commands'][1]}")
+        # #432: el corte por --budget (forrajeo o refs→DOI) ya viene como
+        # warning accionable en ``chain_warns``; no se repite acá.
         for warning in chain_warns:
             emit_human(f"Aviso: {warning}")

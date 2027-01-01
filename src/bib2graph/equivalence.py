@@ -46,8 +46,8 @@ def surname_key(name: str | None) -> str:
 
     Toma la parte antes de la coma si la hay (``"Morin, Edgar"``) o el nombre
     entero (``"Edgar Morin"``), le aplica ``_title_key`` y devuelve el último
-    token.  ``"Higuera-Cárdenas, Luis"`` y ``"Luis Higuera Cárdenas"`` dan
-    ``"cardenas"``.  ``""`` si no hay nombre utilizable.
+    token.  ``"Pérez-Gómez, Ana"`` y ``"Ana Pérez Gómez"`` dan
+    ``"gomez"``.  ``""`` si no hay nombre utilizable.
     """
     if not name:
         return ""

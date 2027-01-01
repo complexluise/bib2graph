@@ -41,6 +41,12 @@ ADR 0029 — workspace:
   El directorio de salida es ``<workspace>/exports/`` por defecto.
   Si se pasa ``--out-dir`` explícito, se usa ese (override opcional).
   La fuente de artefactos de build es ``<workspace>/networks/`` por defecto.
+
+ADR 0065 (#436) — metadatos por nodo en ``graphml``/``csv``:
+  el export completa los nodos-paper con ``title`` completo y ``n_references``
+  (``abstract`` solo con ``--fields``) desde el corpus del carril de la red, e
+  ``intra_community_pagerank`` en toda red con comunidades. ``--fields a,b,c``
+  fija las columnas de ``nodos.csv`` (y filtra los atributos del GraphML).
 """
 
 from __future__ import annotations
@@ -92,28 +98,51 @@ def _export_networks(
     out_dir: str | Path,
     networks_dir: str | Path | None,
     store_path: str | Path,
+    fields: list[str] | None = None,
+    metadata_lane: Provider | str | None = None,
+    legacy_provider: Provider | str | None = None,
 ) -> dict[str, Any]:
     """Relee artefactos de build (redes) y los serializa a GraphML o CSV.
+
+    ADR 0065 (#436): antes de serializar, completa los metadatos por nodo
+    que el ``network.graphml`` del build no trae — ``title`` completo y
+    ``n_references`` (redes de paper; ``abstract`` solo si está en
+    ``fields``) desde el corpus del carril de la red, e
+    ``intra_community_pagerank`` en toda red con comunidades. ``fields``
+    elige y ordena las columnas de ``nodos.csv`` (y filtra el GraphML).
 
     Args:
         format: ``"graphml"`` o ``"csv"``.
         out_dir: Directorio de salida para los archivos exportados.
         networks_dir: Directorio base de artefactos de build (default:
             ``<store_dir>/networks/``).
-        store_path: Ruta al archivo ``.duckdb`` (para derivar el default de
-            ``networks_dir`` si no se pasa explícito).
+        store_path: Ruta al archivo ``.duckdb`` (metadatos por nodo y default
+            de ``networks_dir``).
+        fields: Campos por nodo pedidos con ``--fields`` (``None`` = todos
+            los presentes menos ``abstract``).
+        metadata_lane: Carril del que se leen los metadatos (el de la red).
+            ``None`` = no enriquecer desde el corpus.
+        legacy_provider: Carril para etiquetar un store v1 si abrirlo lo migra.
 
     Returns:
-        Dict con ``format``, ``out_dir``, ``files_written`` y
-        ``networks_exported``.
+        Dict con ``format``, ``out_dir``, ``files_written``,
+        ``networks_exported``, ``fields`` y ``warnings``.
 
     Raises:
         DataError: Si no hay artefactos de build disponibles.
     """
-    import networkx as nx
 
+    from bib2graph.constants import PAPER_NETWORK_KINDS
     from bib2graph.exporters.csv import CsvExporter
-    from bib2graph.exporters.graphml import GraphMLExporter
+    from bib2graph.exporters.graphml import GraphMLExporter, read_graphml
+    from bib2graph.exporters.node_fields import (
+        OPT_IN_FIELDS,
+        add_intra_community_pagerank,
+        enrich_paper_nodes,
+    )
+
+    if format not in _NETWORK_FORMATS:
+        raise DataError(f"Formato '{format}' no reconocido. Usá 'graphml' o 'csv'.")
 
     store_path_obj = Path(store_path)
     if networks_dir is None:
@@ -123,60 +152,110 @@ def _export_networks(
 
     if not nets_dir.exists():
         raise DataError(
-            f"No hay artefactos de build en '{nets_dir}'. "
-            "Ejecutá primero ``b2g build``."
+            f"No hay artefactos de build en '{nets_dir}'. Ejecutá primero 'b2g build'."
         )
 
     kind_dirs = [d for d in nets_dir.iterdir() if d.is_dir()]
     if not kind_dirs:
         raise DataError(
-            f"No se encontraron redes en '{nets_dir}'. Ejecutá primero ``b2g build``."
+            f"No se encontraron redes en '{nets_dir}'. Ejecutá primero 'b2g build'."
         )
 
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
+    warnings: list[str] = []
+    include_abstract = fields is not None and any(f in OPT_IN_FIELDS for f in fields)
+    table = None
+    needs_table = any(
+        d.name in PAPER_NETWORK_KINDS and (d / "network.graphml").exists()
+        for d in kind_dirs
+    )
+    if metadata_lane is not None and needs_table:
+        table = _load_lane_table(
+            store_path_obj, metadata_lane, legacy_provider or metadata_lane, warnings
+        )
+
     files_written = []
-
-    if format == "graphml":
-        exporter_gml = GraphMLExporter()
-        for kind_dir in sorted(kind_dirs, key=lambda d: d.name):
-            graphml_src = kind_dir / "network.graphml"
-            if not graphml_src.exists():
-                continue
-            g = nx.read_graphml(str(graphml_src))
-            metrics_path = kind_dir / "metrics.json"
-            metrics = {}
-            if metrics_path.exists():
-                metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
-            kind_out = out_path / kind_dir.name
-            exporter_gml.export(g, metrics, kind_out)
+    for kind_dir in sorted(kind_dirs, key=lambda d: d.name):
+        graphml_src = kind_dir / "network.graphml"
+        if not graphml_src.exists():
+            continue
+        g = read_graphml(graphml_src)
+        metrics_path = kind_dir / "metrics.json"
+        metrics = {}
+        if metrics_path.exists():
+            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+        if table is not None and kind_dir.name in PAPER_NETWORK_KINDS:
+            enrich_paper_nodes(g, table, include_abstract=include_abstract)
+        add_intra_community_pagerank(g)
+        kind_out = out_path / kind_dir.name
+        if format == "graphml":
+            GraphMLExporter().export(g, metrics, kind_out, fields=fields)
             files_written.append(str(kind_out / "network.graphml"))
-
-    elif format == "csv":
-        exporter_csv = CsvExporter()
-        for kind_dir in sorted(kind_dirs, key=lambda d: d.name):
-            graphml_src = kind_dir / "network.graphml"
-            if not graphml_src.exists():
-                continue
-            g = nx.read_graphml(str(graphml_src))
-            metrics_path = kind_dir / "metrics.json"
-            metrics = {}
-            if metrics_path.exists():
-                metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
-            kind_out = out_path / kind_dir.name
-            exporter_csv.export(g, metrics, kind_out)
+        else:
+            CsvExporter().export(g, metrics, kind_out, fields=fields)
             files_written.append(str(kind_out / "nodos.csv"))
             files_written.append(str(kind_out / "aristas.csv"))
-    else:
-        raise DataError(f"Formato '{format}' no reconocido. Usá 'graphml' o 'csv'.")
 
     return {
         "format": format,
         "out_dir": str(out_path),
         "files_written": files_written,
         "networks_exported": len(kind_dirs),
+        "fields": fields,
+        "warnings": warnings,
     }
+
+
+def _load_lane_table(
+    store_path: Path,
+    lane: Provider | str,
+    legacy_provider: Provider | str,
+    warnings: list[str],
+) -> Any:
+    """Tabla Arrow del carril ``lane`` para los metadatos por nodo (ADR 0065).
+
+    Si el store no se puede abrir, el export de red sale igual (con los
+    atributos del build) y se agrega un warning: la red ya está en disco y
+    no depende del store.
+    """
+    from bib2graph.service.errors import StoreError
+
+    try:
+        store = open_store_readonly(store_path, lane, legacy_provider)
+    except StoreError as exc:
+        warnings.append(
+            f"sin metadatos del corpus en el export de red ({exc}); salen solo "
+            "los atributos del build (sin title completo, n_references ni abstract)."
+        )
+        return None
+    try:
+        from bib2graph.tags import with_tags_column
+
+        # ADR 0077 (S-13): ``tags`` como metadato por nodo (``--fields tags``).
+        return with_tags_column(store.load().to_arrow(), store.backend.load_tags())
+    finally:
+        store.close()
+
+
+def corpus_export_filename(provider: Provider, ext: str) -> str:
+    """Nombre del archivo de export del corpus según el carril (#433, ADR 0063).
+
+    El carril ``openalex`` conserva el nombre histórico (``corpus.<ext>``);
+    cualquier otro lo lleva en el nombre (``corpus.doaj.bib``) para que exportar
+    un carril no pise en silencio el export de otro.
+
+    Args:
+        provider: Carril exportado.
+        ext: Extensión sin punto (``"arrow"`` o ``"bib"``).
+
+    Returns:
+        Nombre del archivo (sin directorio).
+    """
+    if provider is Provider.OPENALEX:
+        return f"corpus.{ext}"
+    return f"corpus.{provider.value}.{ext}"
 
 
 def _export_corpus(
@@ -189,6 +268,7 @@ def _export_corpus(
     network_type: str,
     provider: Provider | str = DEFAULT_PROVIDER,
     legacy_provider: Provider | str | None = None,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Serializa el corpus (scopeado) a Arrow (Feather) o BibTeX.
 
@@ -233,7 +313,11 @@ def _export_corpus(
             ``[bibtex]``).
     """
     from bib2graph.backends.memory import build_equation_metadata
-    from bib2graph.exporters.arrow import ArrowExporter, arrow_with_network
+    from bib2graph.exporters.arrow import (
+        ArrowExporter,
+        arrow_with_network,
+        partition_modularity,
+    )
     from bib2graph.exporters.bibtex import BibtexExporter
     from bib2graph.service.export_network import (
         is_paper_kind,
@@ -242,6 +326,7 @@ def _export_corpus(
     from bib2graph.workspace import Workspace
 
     corpus_warnings: list[str] = []
+    embedded_ws: Any = None
     network_meta: dict[str, Any] = {
         "network_type": None,
         "network_nodes": 0,
@@ -256,11 +341,18 @@ def _export_corpus(
     store = open_store_readonly(store_path, provider, legacy_provider or provider)
     try:
         corpus = store.load().scoped(scope)
+        # ADR 0069 D6: recorte por etiquetas de curación (intersección con scope).
+        if tags:
+            from bib2graph.tags import restrict_to_ids
+
+            corpus = restrict_to_ids(corpus, store.backend.ids_with_tags(tags))
         # Materializar la tabla ANTES de cerrar el store: para scope='all',
         # corpus.scoped() devuelve el mismo Corpus respaldado por el
         # DuckDBBackend vivo (lazy); to_arrow() debe correr con la conexión
         # todavía abierta.
         table = corpus.to_arrow()
+        # ADR 0077 (S-13): las etiquetas de curación viajan en el Arrow.
+        tags_by_id = store.backend.load_tags() if format == "arrow" else {}
         if format == "arrow":
             # to_arrow() ya puebla equation_hash en la metadata cuando aplica
             # (ADR 0050 D3), pero descarta el warning ahí a propósito (no es
@@ -312,11 +404,14 @@ def _export_corpus(
                         # las columnas de red están AUSENTES, warning al
                         # usuario.
                         corpus_warnings.append(
-                            "no network computed; run 'b2g build' first to "
-                            "attach a typed network to the export"
+                            "no hay red calculada: el corpus se exporta sin "
+                            "columnas de red. Corré 'b2g build' para adjuntar "
+                            "una red tipada al export (o pasá --no-network para "
+                            "exportar sin red y sin este aviso)."
                         )
                     else:
                         table = arrow_with_network(table, artifact)
+                        embedded_ws = ws
                         # #384 (ADR 0057): el scope del corpus con que ``build``
                         # armó la red, en vocab CLI.  Explica por qué papers
                         # del export quedan con ``community_id = -1``.
@@ -345,7 +440,17 @@ def _export_corpus(
 
                         # Modularidad global (nx.community.modularity sobre la
                         # partición del artifact si tiene comunidades).
+                        # C-8: ``arrow_with_network`` ya la calculó y la dejó en
+                        # ``network_communities``; recalcular costaba ~10 s en
+                        # redes densas.  Solo una tabla sin filas la recalcula.
                         if artifact.communities:
+                            network_meta["network_modularity"] = partition_modularity(
+                                table
+                            )
+                        if (
+                            artifact.communities
+                            and network_meta["network_modularity"] is None
+                        ):
                             try:
                                 import networkx as nx
 
@@ -368,6 +473,21 @@ def _export_corpus(
     finally:
         store.close()
 
+    if embedded_ws is not None:
+        # #456 C-2: la red embebida sale del último ``build``; si el corpus
+        # cambió desde entonces, avisar (misma regla que ``status``).
+        from bib2graph.service.reads import networks_cache_staleness
+
+        stale, _sealed = networks_cache_staleness(embedded_ws, provider)
+        if stale:
+            lane = Provider(provider).value
+            corpus_warnings.append(
+                f"la red embebida ({network_type}) está desactualizada: el corpus "
+                "cambió desde el último build (papers nuevos quedan sin red y los "
+                f"valores pueden ser viejos). Corré 'b2g build --source {lane}' y "
+                "volvé a exportar (o pasá --no-network para exportar sin red)."
+            )
+
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
@@ -385,10 +505,13 @@ def _export_corpus(
                 "este Arrow sin error y armaría un grafo vacío o incorrecto. "
                 "Coordiná con el consumidor antes de usarlo."
             )
-        dest = out_path / "corpus.arrow"
+        from bib2graph.tags import with_tags_column
+
+        table = with_tags_column(table, tags_by_id)
+        dest = out_path / corpus_export_filename(lane, "arrow")
         ArrowExporter().export(table, dest)
     elif format == "bibtex":
-        dest = out_path / "corpus.bib"
+        dest = out_path / corpus_export_filename(Provider(provider), "bib")
         BibtexExporter().export(table, dest)
     else:
         raise DataError(f"Formato '{format}' no reconocido. Usá 'arrow' o 'bibtex'.")
@@ -436,6 +559,41 @@ def _check_network_lane(
         )
 
 
+def _network_export_stale_warning(
+    networks_dir: Path, lane: Provider | str
+) -> str | None:
+    """Aviso si las redes de ``networks/`` no corresponden al corpus vivo.
+
+    Misma regla que ``status`` y que ``export --format arrow``
+    (``networks_cache_staleness``): se compara contra el carril y el scope con
+    que se selló el build.  Sin workspace resoluble o sin cache sellada, no
+    hay aviso (no hay contra qué comparar).
+    """
+    from bib2graph.service.errors import DataError as ServiceDataError
+    from bib2graph.service.errors import StoreError as ServiceStoreError
+    from bib2graph.service.reads import networks_cache_staleness
+    from bib2graph.workspace import Workspace
+
+    try:
+        ws = Workspace.open(networks_dir.parent, source="flag")
+    except Exception:
+        return None
+    try:
+        stale, sealed = networks_cache_staleness(ws, lane)
+    except (ServiceDataError, ServiceStoreError):
+        # Cache ilegible o store inabrible: el export de red no depende de él
+        # (``_load_lane_table`` ya avisa si faltan metadatos del corpus).
+        return None
+    if not stale or sealed is None:
+        return None
+    return (
+        f"las redes de networks/ (carril '{sealed.value}') están desactualizadas: "
+        "el corpus cambió desde el último build, así que el export sale con "
+        "nodos y métricas viejos. Corré "
+        f"'b2g build --source {sealed.value}' y volvé a exportar."
+    )
+
+
 def _any_cited_by(table: Any) -> bool:
     """True sii al menos un paper del corpus tiene ``cited_by_id`` no vacío.
 
@@ -470,6 +628,8 @@ def run_export(
     network_type: str = "bibliographic_coupling",
     provider: Provider | str = DEFAULT_PROVIDER,
     legacy_provider: Provider | str | None = None,
+    tags: list[str] | None = None,
+    fields: list[str] | None = None,
 ) -> dict[str, Any]:
     """Serializa artefactos al formato pedido.
 
@@ -502,6 +662,12 @@ def run_export(
             ``"bibliographic_coupling"`` (la más robusta en one-shot, D2).
             ``""`` = sin red (lo que pide ``--no-network``). Solo aplica a
             ``--format arrow``.
+        tags: Etiquetas de curación (ADR 0069): recorta el corpus de
+            ``arrow``/``bibtex`` a los papers con alguna de ellas.  Con
+            ``graphml``/``csv`` se ignora con warning (usá ``build --tag``).
+        fields: Campos por nodo de ``--fields`` (ADR 0065). Solo aplica a
+            ``graphml``/``csv``; ``None`` = todos los presentes menos
+            ``abstract``.
 
     Returns:
         Dict con ``format``, ``out_dir``, ``files_written`` y, según la
@@ -520,8 +686,22 @@ def run_export(
         ImportError: Si falta ``bibtexparser`` (formato ``bibtex``).
     """
     warnings: list[str] = []
+    norm_tags: list[str] = []
+    if tags:
+        from bib2graph.tags import normalize_tags
+
+        try:
+            norm_tags = normalize_tags(tags)
+        except ValueError as exc:
+            raise DataError(f"--tag inválido: {exc}") from exc
 
     if format in _NETWORK_FORMATS:
+        if norm_tags:
+            warnings.append(
+                f"--tag se ignora con --format {format}: las redes ya vienen "
+                "recortadas por 'b2g build --tag'. --tag solo aplica a "
+                "--format arrow|bibtex."
+            )
         if scope_explicit:
             warnings.append(
                 f"--scope se ignora con --format {format}: las redes de build ya "
@@ -551,13 +731,28 @@ def run_export(
                 f"pedido ('{Provider(provider).value}'); se exportan tal cual. Para "
                 f"el otro carril: 'b2g build --source {Provider(provider).value}'."
             )
+        # Misma regla que arrow (#456 C-2): si el corpus del carril de la red
+        # cambió desde el último build, las redes que se exportan son viejas.
+        stale_warning = _network_export_stale_warning(nets, sealed or provider)
+        if stale_warning is not None:
+            warnings.append(stale_warning)
+        # ADR 0065: los metadatos por nodo salen del carril de la RED (el
+        # sellado), no del pedido: si difieren, los ids no cruzarían.
         data = _export_networks(
             format,
             out_dir=out_dir,
             networks_dir=networks_dir,
             store_path=store_path,
+            fields=fields,
+            metadata_lane=sealed or Provider(provider),
+            legacy_provider=legacy_provider,
         )
     elif format in _CORPUS_FORMATS:
+        if fields is not None:
+            raise DataError(
+                f"--fields no aplica a --format {format}: el corpus ya sale con "
+                "todas sus columnas. Usalo con --format csv|graphml (ADR 0065)."
+            )
         if networks_dir is None:
             effective_networks_dir: Path = Path(store_path).parent / "networks"
         else:
@@ -571,6 +766,7 @@ def run_export(
             network_type=network_type,
             provider=provider,
             legacy_provider=legacy_provider,
+            tags=norm_tags or None,
         )
     else:
         raise DataError(
@@ -650,11 +846,34 @@ def run_export(
     ),
 )
 @click.option(
+    "--fields",
+    "fields_spec",
+    default=None,
+    help=(
+        "Solo --format csv|graphml (ADR 0065). Campos por nodo separados por "
+        "coma, en el orden de las columnas de nodos.csv (id va siempre "
+        "primero; en GraphML se conserva label). Válidos: label, title, year, "
+        "authors, keywords, abstract, n_references, work_type, cited_by_count, "
+        "cited_by_in_corpus, venue, doi, "
+        "url, is_seed, curation_status, tags, community, degree_centrality, "
+        "intra_community_pagerank. Sin --fields salen todos menos abstract."
+    ),
+)
+@click.option(
     "--out-dir",
     default=None,
     help=(
         "Directorio de salida para los archivos exportados "
         "(default: <workspace>/exports/ o <store_dir>/exports/)."
+    ),
+)
+@click.option(
+    "--tag",
+    "tags",
+    multiple=True,
+    help=(
+        "Solo papers con esta etiqueta de curación (repetible = cualquiera; "
+        "se intersecta con --scope). Aplica a --format arrow|bibtex."
     ),
 )
 @source_option
@@ -667,7 +886,9 @@ def export_cmd(
     scope: str | None,
     network_type: str,
     no_network: bool,
+    fields_spec: str | None,
     out_dir: str | None,
+    tags: tuple[str, ...],
     source: str | None,
     json_output: bool,
 ) -> None:
@@ -688,9 +909,26 @@ def export_cmd(
     """
     # ADR 0029: resolver workspace para obtener dirs canónicos
     ws = resolve_workspace(ctx.obj)
-    effective_out_dir: Path = Path(out_dir) if out_dir is not None else ws.exports_dir
+    # #433: ruta absoluta en el envelope, como el resto de los comandos.
+    effective_out_dir: Path = (
+        Path(out_dir).resolve() if out_dir is not None else ws.exports_dir
+    )
     # ADR 0053 D2: --source > workspace.json.source > openalex.
     lane, origin = resolve_provider(source, ws)
+
+    fields: list[str] | None = None
+    if fields_spec is not None:
+        from bib2graph.exporters.node_fields import parse_fields
+
+        if fmt not in _NETWORK_FORMATS:
+            raise UsageError(
+                f"--fields solo aplica a --format csv|graphml (no a {fmt}): el "
+                "corpus ya sale con todas sus columnas."
+            )
+        try:
+            fields = parse_fields(fields_spec)
+        except ValueError as exc:
+            raise UsageError(str(exc)) from exc
 
     scope_explicit = scope is not None
     internal_scope = _map_scope(scope) if scope is not None else "all"
@@ -715,6 +953,8 @@ def export_cmd(
         network_type=network_type,
         provider=lane,
         legacy_provider=ws.provider,
+        tags=list(tags) if tags else None,
+        fields=fields,
     )
 
     # ADR 0045 (#259): eco de workspace + warning accionable en walk-up.

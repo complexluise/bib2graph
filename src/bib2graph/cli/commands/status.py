@@ -17,6 +17,10 @@ lateral ``equations`` eran invisibles salvo inspeccionando la metadata del
 JSON, sección "Ecuaciones registradas" en modo humano) sin agregar un verbo
 nuevo (ADR 0037, poda a 10 verbos): es información de estado, no una acción.
 
+#437 / ADR 0066: bloque ``health`` (salud y cobertura del corpus: % con
+referencias/abstract/DOI, duplicados probables, % que aporta a cada red y
+desglose por idioma), calculado con SQL agregado sobre el carril.
+
 ADR 0029 (aditivo): el envelope incluye ``workspace`` con el workspace
 resuelto (root, source) para que el agente sepa de dónde salió la biblioteca.
 Mantiene ``schema="1"`` (campos nuevos son aditivos, no rompen agentes).
@@ -48,6 +52,7 @@ from bib2graph.cli._store import (
 from bib2graph.constants import DEFAULT_PROVIDER, Provider
 from bib2graph.cycle import CURATION_ACTIONS, available_transitions, next_best_action
 from bib2graph.networks.facade import predict_build_preview
+from bib2graph.service.reads import corpus_health
 from bib2graph.sources.registry import Capability, has
 
 # Función núcleo (testeable, sin Click)
@@ -65,7 +70,7 @@ def run_status(
 
     R3 — mapa honesto del lazo:
     - ``transitions_available``: acciones de ciclo disponibles desde el estado
-      actual (incluye ``reseed`` cuando hay estado previo).
+      actual, como verbos reales del CLI (re-sembrar = ``seed``; G2-23).
     - ``curation_available``: ``["accept", "reject"]`` SIEMPRE, porque la
       curación es transversal y no transiciona el lazo.  Antes de R3, este
       campo no existía y ``transitions_available`` nunca los listaba (bug).
@@ -93,7 +98,9 @@ def run_status(
         ``round``, ``counts_by_status``, ``total_papers``, ``next_best_action``,
         ``readiness``, ``build_preview``, ``equations`` (lista de dicts con
         ``equation_id``, ``raw_query``, ``engine``, ``created_at``; ``[]`` si el
-        store no tiene ecuaciones registradas, sin romper — hallazgo #2 QA 0.14.0).
+        store no tiene ecuaciones registradas, sin romper — hallazgo #2 QA 0.14.0)
+        y ``health`` (panel de salud y cobertura, ``service.reads.corpus_health``;
+        #437, ADR 0066).
 
     Raises:
         StoreError: Si el store está bloqueado.
@@ -118,7 +125,7 @@ def run_status(
 
     total = sum(counts.values())
 
-    # Transiciones disponibles desde el dominio (cicle.py); incluye reseed
+    # Transiciones disponibles desde el dominio (cycle.py); re-sembrar = seed
     # cuando hay estado previo.
     transitions = available_transitions(loop_state)
     prov = Provider(provider)
@@ -144,6 +151,10 @@ def run_status(
     action = next_best_action(loop_state)
     if action == "chain" and not can_chain:
         action = "build"
+    # C-7: un build sobre un carril vacío deja el lazo en BUILT sin nada que
+    # leer; el paso útil es sembrar (ni "read" ni "build" mueven la aguja).
+    if action == "read" and total == 0:
+        action = "seed"
 
     build_prev = predict_build_preview(
         corpus,
@@ -199,8 +210,8 @@ def run_status(
                 "ready": False,
                 "reason": (
                     f"0/{total_seeds_count} seeds tienen source_id: "
-                    "ejecutá 'b2g seed --resolve' para obtener IDs de OpenAlex "
-                    "necesarios para el forrajeo."
+                    "ejecutá 'b2g hydrate' (busca cada paper por DOI en OpenAlex "
+                    "y le pone source_id) para poder forrajear."
                 ),
             }
         else:
@@ -221,7 +232,74 @@ def run_status(
         "readiness": readiness,
         "build_preview": build_prev,
         "equations": equations,
+        # #437 / ADR 0066: panel de salud y cobertura (SQL agregado, aditivo).
+        "health": corpus_health(store.backend),
     }
+
+
+#: Idiomas que muestra el resumen humano (el JSON los trae todos).
+_HEALTH_TOP_LANGUAGES = 5
+
+
+def _preview_line(entry: dict[str, Any]) -> str:
+    """Línea humana de una red del ``build_preview`` (sin ``→ None``, S-15)."""
+    status_icon = "vacía" if entry["would_be_empty"] else "ok"
+    line = f"  [{status_icon}] {entry['kind']}"
+    if entry["would_be_empty"] and entry["reason"]:
+        line += f" — {entry['reason']}"
+        line += (
+            f" → {entry['fix_command']}"
+            if entry["fix_command"]
+            else " (el proveedor del carril no trae ese dato)"
+        )
+    return line
+
+
+def _emit_health(health: dict[str, Any]) -> None:
+    """Resumen humano del bloque ``health`` (#437, ADR 0066)."""
+    emit_human(f"Salud del corpus (scope {health['scope']}, {health['total']} papers):")
+    emit_human(
+        f"  con referencias {health['with_references']['pct']}% · "
+        f"con abstract {health['with_abstract']['pct']}% · "
+        f"con DOI {health['with_doi']['pct']}%"
+    )
+    dup = health["probable_duplicates"]
+    if dup["groups"]:
+        emit_human(
+            f"  versiones probables del mismo trabajo: {dup['papers']} papers en "
+            f"{dup['groups']} grupos ({dup['duplicates']} sobrantes) → revisalas con "
+            f"`{dup['fix_command']}` y resolvelas con `{dup['fix_command']} --apply`"
+        )
+    else:
+        emit_human("  versiones probables del mismo trabajo: ninguna")
+    nets = ", ".join(
+        f"{kind} {m['pct']}%" + (" de semillas" if m.get("base") == "seeds" else "")
+        for kind, m in health["networks"].items()
+    )
+    emit_human(f"  papers que aportan a cada red: {nets}")
+    langs = health["by_language"]
+    if langs:
+        shown = " · ".join(
+            f"{g['language'] or 'sin idioma'} {g['total']} "
+            f"(refs {g['with_references']['pct']}%, "
+            f"acoplamiento {g['in_bibliographic_coupling']['pct']}%)"
+            for g in langs[:_HEALTH_TOP_LANGUAGES]
+        )
+        more = (
+            f" · (+{len(langs) - _HEALTH_TOP_LANGUAGES} idiomas más)"
+            if len(langs) > _HEALTH_TOP_LANGUAGES
+            else ""
+        )
+        emit_human(f"  por idioma: {shown}{more}")
+
+
+def _has_networks(networks_dir: Path) -> bool:
+    """``True`` si ``networks/`` tiene al menos una red construida en disco."""
+    if not networks_dir.is_dir():
+        return False
+    return any(
+        (d / "network.graphml").exists() for d in networks_dir.iterdir() if d.is_dir()
+    )
 
 
 # Comando Click
@@ -242,7 +320,7 @@ def status_cmd(
     No transiciona el CycleState.
 
     El mapa del lazo incluye:
-    - Estado actual y transiciones disponibles (incluyendo reseed).
+    - Estado actual y transiciones disponibles (verbos reales del CLI).
     - accept/reject como acciones siempre-disponibles (curación transversal).
     - Contador de ronda.
     - ADR 0029: workspace resuelto (root y fuente de resolución).
@@ -279,6 +357,35 @@ def status_cmd(
         )
 
     data["networks_cache_stale"] = stale
+    # Carril de la red en disco (aditivo): networks/ guarda UN carril y el build
+    # de otro la pisa.  Si el consultado no es el sellado, sus redes no están.
+    data["networks_provider"] = sealed_lane.value if sealed_lane is not None else None
+    queried_lane = Provider(provider)
+    if (
+        sealed_lane is not None
+        and sealed_lane is not queried_lane
+        and data["total_papers"] > 0
+    ):
+        warnings.append(
+            f"networks/ tiene las redes del carril '{sealed_lane.value}' (el último "
+            f"build); el carril consultado ('{queried_lane.value}') no tiene redes "
+            "en disco (un build de otro carril las reemplaza). Corré "
+            f"'b2g build --source {queried_lane.value}' antes de leer o exportar "
+            "sus redes."
+        )
+
+    # #433: un workspace restaurado (o con networks/ borrado) puede quedar en
+    # BUILT sin redes en disco; "read" no tiene qué leer, el paso es build.
+    if (
+        data["next_best_action"] == "read"
+        and data["total_papers"] > 0
+        and not _has_networks(ws.networks_dir)
+    ):
+        data["next_best_action"] = "build"
+        warnings.append(
+            "El lazo está en BUILT pero networks/ no tiene redes (p. ej. tras "
+            "'b2g snapshot restore'): corré 'b2g build' para regenerarlas."
+        )
 
     # ADR 0054 D2 paso 7: conflictos de curación de la migración v3→v4 que nadie
     # re-decidió desde entonces.
@@ -335,6 +442,7 @@ def status_cmd(
         emit_human(
             f"Workspace: {data['workspace']['root']} (resuelto vía {data['workspace']['source']})"
         )
+        emit_human(f"Versión del store: {data['store_schema_version']}")
         ref_count = data.get("referenced_not_fetched", 0)
         if ref_count > 0:
             emit_human(f"Referenciados sin materializar: {ref_count}")
@@ -348,16 +456,13 @@ def status_cmd(
         if build_preview:
             emit_human("Preview de redes (si corrieras build ahora):")
             for entry in build_preview:
-                status_icon = "vacía" if entry["would_be_empty"] else "ok"
-                line = f"  [{status_icon}] {entry['kind']}"
-                if entry["would_be_empty"] and entry["reason"]:
-                    line += f" — {entry['reason']} → {entry['fix_command']}"
-                emit_human(line)
+                emit_human(_preview_line(entry))
         equations = data.get("equations", [])
         emit_human(f"Ecuaciones registradas ({len(equations)}):")
         for eq in equations:
             raw_query = str(eq["raw_query"])
             recortado = raw_query if len(raw_query) <= 60 else raw_query[:57] + "..."
             emit_human(f"  {eq['equation_id']} · {recortado} · {eq['engine']}")
+        _emit_health(data["health"])
         for w in warnings:
             print(f"AVISO: {w}", file=sys.stderr)

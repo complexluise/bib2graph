@@ -21,9 +21,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-import networkx as nx
-
 from bib2graph.constants import PAPER_NETWORK_KINDS
+from bib2graph.exporters.graphml import read_graphml
 from bib2graph.networks.spec import NetworkArtifact, NetworkSpec
 
 if TYPE_CHECKING:
@@ -60,7 +59,8 @@ def load_artifact_from_disk(
     if not graphml_path.exists():
         return None
 
-    g = nx.read_graphml(str(graphml_path))
+    # C-8: lector propio (mismo grafo que nx.read_graphml, varias veces más rápido).
+    g = read_graphml(graphml_path)
 
     # Spec desde metrics.json (con defaults sensatos si falta algún campo)
     clustering: str | None = None

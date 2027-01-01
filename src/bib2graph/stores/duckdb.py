@@ -15,9 +15,13 @@ Single-writer (ADR 0019): si el archivo está bloqueado por otro proceso,
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from pathlib import Path
+from typing import cast
 
-from bib2graph.backends.duckdb import DuckDBBackend, StoreLockedError
+import pyarrow as pa
+
+from bib2graph.backends.duckdb import _SEQ_SCHEMA, DuckDBBackend, StoreLockedError
 from bib2graph.constants import DEFAULT_PROVIDER, Col, Provider
 from bib2graph.corpus import Corpus
 from bib2graph.cycle import CycleState
@@ -87,6 +91,116 @@ class DuckDBStore:
             corpus: El ``Corpus`` completo y final a persistir.
         """
         self._backend.overwrite_corpus(corpus.to_arrow())
+
+    def transaction(self) -> AbstractContextManager[None]:
+        """Transacción sobre el store: todo lo escrito adentro se confirma junto.
+
+        Reentrante (ADR 0071): ``ingest`` y las escrituras del backend que abren
+        su propia transacción se pliegan a esta.  Ante cualquier excepción,
+        ROLLBACK de todo.
+        """
+        return self._backend._transaction()
+
+    def ingest(self, corpus: Corpus) -> bool:
+        """Merge + ``normalize_and_dedup`` + persistencia del lote, sin reescribir el carril.
+
+        ADR 0071 (#451).  Mismo estado final del carril (y de las tablas
+        laterales que dependen de él) que ``persist_replace(normalize_and_dedup(
+        load().merge(corpus)))``, pero en una sola transacción y tocando solo lo
+        necesario:
+
+        1. Merge D3 del lote en SQL (``_merge_batch``) + sincronización de
+           curación y equivalencias (``_after_write``), como el merge de hoy.
+        2. Si el carril es un **punto fijo** de la pipeline (su huella coincide
+           con la marca ``store_meta.ingest_fixpoint:<carril>`` que dejó la ingesta
+           anterior), solo se normalizan las filas del lote y el dedup fuzzy
+           compara las variantes nuevas contra las existentes
+           (``remap_plan``); las filas viejas se reescriben solo si el dedup
+           las remapea.  Si no (store nuevo, escrito por otro comando, otra
+           versión), se normaliza y deduplica el carril entero — el camino de
+           siempre — y queda marcado para la próxima.
+        3. Reescribe las filas cambiadas conservando su ``_seq`` (el orden D3),
+           vuelve a sincronizar y sella la marca.
+
+        Returns:
+            ``True`` si fue incremental; ``False`` si procesó el carril entero.
+        """
+        from bib2graph.constants import Col
+        from bib2graph.preprocessors.dedup import remap_plan, remap_rows, variant_freq
+        from bib2graph.preprocessors.pipeline import (
+            INGEST_STAMP_KEY,
+            THRESHOLD_AUTHORS,
+            THRESHOLD_KEYWORDS,
+            ingest_stamp,
+            normalize_rows,
+        )
+        from bib2graph.schemas import validate_table
+
+        backend = self._backend
+        stamp_key = f"{INGEST_STAMP_KEY}:{backend.provider.value}"
+        with backend._transaction():
+            stamp = backend.meta_get(stamp_key)
+            before = backend.ingest_fingerprint()
+            incremental = stamp is not None and stamp == ingest_stamp(before)
+            incoming = corpus.to_arrow()
+            batch_ids: list[str] = []
+            if len(incoming):
+                incoming_ids = cast("list[str]", incoming.column(Col.ID).to_pylist())
+                # Huella aditiva: se descuenta lo que el lote va a cambiar.
+                changed = [backend.ingest_fingerprint(incoming_ids)]
+                ids = backend._merge_batch(incoming)
+                backend._after_write(ids)
+                batch_ids = cast("list[str]", ids.to_pylist())
+            else:
+                changed = []
+            touched = backend.lane_ids(batch_ids) if incremental else backend.lane_ids()
+
+            rows = normalize_rows(backend.lane_rows(touched).to_pylist())
+            rewrite: dict[str, dict[str, object]] = {str(r[Col.ID]): r for r in rows}
+            extra_ids: list[str] = []
+            for col, threshold in (
+                (Col.AUTHORS_ID, THRESHOLD_AUTHORS),
+                (Col.KEYWORDS_ID, THRESHOLD_KEYWORDS),
+            ):
+                base = backend.lane_variant_freq(col, touched) if incremental else {}
+                touched_freq = variant_freq(rows, col)
+                if not base and not touched_freq:
+                    continue  # _deduplicate_col no hace nada sin variantes
+                remap = remap_plan(touched_freq, base, threshold=threshold)
+                if incremental:
+                    extra = backend.lane_rows_to_remap(
+                        col, sorted(remap), touched, unclean=True
+                    )
+                    for row in extra.to_pylist():
+                        if str(row[Col.ID]) not in rewrite:
+                            rewrite[str(row[Col.ID])] = row
+                            extra_ids.append(str(row[Col.ID]))
+                keys = list(rewrite)
+                remapped = remap_rows(list(rewrite.values()), col, remap)
+                rewrite = dict(zip(keys, remapped, strict=True))
+                # Las filas del lote siguen siendo ``rows`` para la frecuencia
+                # de la columna siguiente (las demás cuentan en ``base``).
+                rows = [rewrite[str(r[Col.ID])] for r in rows]
+
+            if extra_ids:
+                # Filas viejas que el dedup remapea: el merge no tocó sus
+                # columnas de la huella, así que su huella "antes" es la actual.
+                changed.append(backend.ingest_fingerprint(extra_ids))
+            if rewrite:
+                table = pa.Table.from_pylist(list(rewrite.values()), schema=_SEQ_SCHEMA)
+                validate_table(table.drop_columns(["_seq"]))
+                backend.rewrite_lane_rows(table)
+            backend._after_write(backend.lane_ids())
+            if incremental:
+                after = backend.ingest_fingerprint([*batch_ids, *extra_ids])
+                fingerprint = tuple(
+                    b - sum(c[i] for c in changed) + a
+                    for i, (b, a) in enumerate(zip(before, after, strict=True))
+                )
+            else:
+                fingerprint = backend.ingest_fingerprint()
+            backend.meta_set(stamp_key, ingest_stamp(fingerprint))
+        return incremental
 
     def register_external_ids(
         self, corpus: Corpus, engine: Provider | None = None
@@ -241,6 +355,7 @@ class DuckDBStore:
                         created_at=str(eq["created_at"])
                         if eq.get("created_at") is not None
                         else None,
+                        label=str(eq["label"]) if eq.get("label") else None,
                     )
                 )
             new_manifest = corpus.manifest.model_copy(
