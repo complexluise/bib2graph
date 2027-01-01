@@ -134,10 +134,17 @@ Elasticsearch/Lucene, p. ej. `bibjson.title:"pensamiento complejo"`) y los flags
   = papers **nuevos netos** en el carril (antes informaba lo traído); `papers_fetched` = lo que trajo el
   proveedor; `papers_existing` = traídos cuyo id ya estaba en el carril antes de sembrar; `papers_duplicated_in_batch` (aditivo) = traídos colapsados por dedup dentro del mismo lote; invariante `papers_fetched == papers_added + papers_existing + papers_duplicated_in_batch`; `skipped_entries` (solo `--from-bib`, aditivo) = entradas `.bib` descartadas por no tener título (no cuentan en `papers_fetched`; van a `data.warnings`/envelope `warnings`, sin `UserWarning` crudo por stderr); `untitled` = registros ingestados con título
   vacío (además, `warning`). Falta `bibtexparser`
-  (`[bibtex]`) → `DependencyError` exit 3; archivo inexistente / `.bib` mal formado → `DataError` exit 2.
+  (`[bibtex]`) → `DependencyError` exit 3 (el mensaje da el comando exacto por instalador: `uv tool
+  install`, `uv add` o `pip install` de `"bib2graph[bibtex]"`, #266); archivo inexistente / `.bib` mal
+  formado → `DataError` exit 2. **Sin `--resolve`** (y con ≥1 paper traído) emite un `warning` desde
+  el inicio: el corpus queda de solo metadata (sin `source_id`), así que `chain` trae 0 y `build` da
+  redes vacías hasta resolver los DOIs (#266).
   - **`--resolve`** (solo con `--from-bib`): tras cargar, encadena la resolución DOI→`source_id`
     (`service/resolve.py::resolve_dois`) reusando el store abierto; suma `data["resolve"]`.
     **`--email`** se permite con `--from-bib` solo junto a `--resolve` (se propaga al polite pool).
+    Si `resolve.total_with_doi == 0` (el `.bib` no trae `doi`) o si ningún DOI pendiente se resolvió,
+    emite un `warning` con la causa y el siguiente paso (#266). Los `warnings` son aditivos: la forma
+    de `data` no cambia.
 
 Flags OpenAlex (**solo con `--equation`/`--spec`**): **`--max-results INT`** (default del source 200;
 muestras chicas); **`--exclude TEXT`** (repetible) = negaciones quirúrgicas inyectadas **dentro** de la
@@ -574,7 +581,8 @@ scope **`--user`** (default) o **`--project`**:
 La transformación del contenido es **identidad** (mismo `SKILL.md` para todo provider; OpenCode ya lee
 `.claude/skills/` de todos modos — ADR 0046, fase 1). **Idempotente**; si el destino existe y difiere,
 falla accionable y **`--force`** pisa. **Funciona SIN workspace** y emite `--json` `schema="1"` **sin
-transición de FSM**. La skill es markdown sin dependencias Python (la IA está en el Claude Code / OpenCode
+transición de FSM**. La skill es **solo markdown** (sin código ejecutable, scripts ni hooks; `skill
+--help` lo declara para que un agente no tenga que auditarla a ciegas, #266) sin dependencias Python (la IA está en el Claude Code / OpenCode
 del usuario, no en el producto; ADR 0022). `data = {install_path, scope, provider, installed,
 already_present, skill_md, reference_dir, how_to}`.
 

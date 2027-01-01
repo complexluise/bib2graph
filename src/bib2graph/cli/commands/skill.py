@@ -321,6 +321,13 @@ def skill_grp(ctx: click.Context) -> None:
 
     Subcomandos: add, providers.
 
+    \b
+    Qué se instala: SOLO texto markdown (SKILL.md + reference/*.md) que le
+    enseña al agente a usar el CLI b2g. No hay código ejecutable, scripts,
+    hooks ni dependencias; add solo copia esos archivos (vendidos en el wheel,
+    sin descargas) al directorio de skills del cliente. Auditalos antes con:
+    python -c "import bib2graph,pathlib;print(pathlib.Path(bib2graph.__file__).parent/'skill')"
+
     Ejemplos:
         b2g skill add
         b2g skill add --project
@@ -385,6 +392,9 @@ def add_cmd(
 
     Es idempotente: si la versión vendida ya está instalada, no hace nada y lo
     reporta. Si el destino existe pero difiere, use --force para pisarlo.
+
+    La skill es solo markdown (SKILL.md + reference/*.md): sin código
+    ejecutable, scripts ni hooks. Se copia tal cual desde el wheel instalado.
     """
     data = run_skill_add(scope=scope, force=force, provider=provider)
 
