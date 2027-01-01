@@ -237,6 +237,20 @@ def run_status(
 _HEALTH_TOP_LANGUAGES = 5
 
 
+def _preview_line(entry: dict[str, Any]) -> str:
+    """Línea humana de una red del ``build_preview`` (sin ``→ None``, S-15)."""
+    status_icon = "vacía" if entry["would_be_empty"] else "ok"
+    line = f"  [{status_icon}] {entry['kind']}"
+    if entry["would_be_empty"] and entry["reason"]:
+        line += f" — {entry['reason']}"
+        line += (
+            f" → {entry['fix_command']}"
+            if entry["fix_command"]
+            else " (el proveedor del carril no trae ese dato)"
+        )
+    return line
+
+
 def _emit_health(health: dict[str, Any]) -> None:
     """Resumen humano del bloque ``health`` (#437, ADR 0066)."""
     emit_human(f"Salud del corpus (scope {health['scope']}, {health['total']} papers):")
@@ -246,9 +260,14 @@ def _emit_health(health: dict[str, Any]) -> None:
         f"con DOI {health['with_doi']['pct']}%"
     )
     dup = health["probable_duplicates"]
-    emit_human(
-        f"  duplicados probables: {dup['papers']} papers en {dup['groups']} grupos"
-    )
+    if dup["groups"]:
+        emit_human(
+            f"  versiones probables del mismo trabajo: {dup['papers']} papers en "
+            f"{dup['groups']} grupos ({dup['duplicates']} sobrantes) → revisalas con "
+            f"`{dup['fix_command']}` y resolvelas con `{dup['fix_command']} --apply`"
+        )
+    else:
+        emit_human("  versiones probables del mismo trabajo: ninguna")
     nets = ", ".join(
         f"{kind} {m['pct']}%" + (" de semillas" if m.get("base") == "seeds" else "")
         for kind, m in health["networks"].items()
@@ -433,11 +452,7 @@ def status_cmd(
         if build_preview:
             emit_human("Preview de redes (si corrieras build ahora):")
             for entry in build_preview:
-                status_icon = "vacía" if entry["would_be_empty"] else "ok"
-                line = f"  [{status_icon}] {entry['kind']}"
-                if entry["would_be_empty"] and entry["reason"]:
-                    line += f" — {entry['reason']} → {entry['fix_command']}"
-                emit_human(line)
+                emit_human(_preview_line(entry))
         equations = data.get("equations", [])
         emit_human(f"Ecuaciones registradas ({len(equations)}):")
         for eq in equations:

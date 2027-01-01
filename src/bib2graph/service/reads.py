@@ -45,6 +45,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bib2graph._text import text_contains
 from bib2graph.constants import (
     DEFAULT_PROVIDER,
     Col,
@@ -718,7 +719,7 @@ def list_papers(
     cargar campos pesados (abstract, referencias, autores).
 
     Filtros combinables (todos opcionales, se aplican con AND lógico):
-    - ``query``: substring case-insensitive sobre el título.
+    - ``query``: substring sobre el título, insensible a mayúsculas y acentos.
     - ``status``: valor exacto de ``curation_status``
       (``"candidate"``, ``"accepted"``, ``"rejected"``).
     - ``is_seed``: ``True`` → solo semillas; ``False`` → solo no-semillas.
@@ -735,7 +736,7 @@ def list_papers(
 
     Args:
         ws: Workspace resuelto.
-        query: Texto a buscar en el título (substring, case-insensitive).
+        query: Texto a buscar en el título (substring, insensible a mayúsculas y acentos).
         status: Valor exacto de ``curation_status``.
         is_seed: Filtro por campo is_seed.
         year: Año exacto de publicación.
@@ -782,7 +783,7 @@ def list_papers(
 
         if query is not None:
             title_val = str(row.get(Col.TITLE) or "")
-            if query.lower() not in title_val.lower():
+            if not text_contains(title_val, query):
                 continue
 
         if status is not None and str(row.get(Col.CURATION_STATUS)) != status:
@@ -847,7 +848,9 @@ _MULTI_GROUP_BY_COLS: dict[str, tuple[str, str | None]] = {
 }
 
 #: Dimensiones ordenadas por conteo desc (no por clave): las de alta cardinalidad.
-_BY_COUNT_GROUP_BY: frozenset[str] = frozenset({"venue", "type", *_MULTI_GROUP_BY_COLS})
+_BY_COUNT_GROUP_BY: frozenset[str] = frozenset(
+    {"language", "venue", "type", *_MULTI_GROUP_BY_COLS}
+)
 
 #: Dimensiones válidas de ``read stats --group-by`` (ADR 0057 + ADR 0065;
 #: ``label`` = etiqueta de la ecuación, ADR 0067 D5, también multivaluada).
@@ -916,8 +919,8 @@ def corpus_stats(
     ADR 0065 (#436) suma ``venue`` (``Col.SOURCE``) y tres dimensiones
     **multivaluadas** — ``author``, ``institution``, ``keyword`` — donde un
     paper cuenta una vez por cada valor (la suma de ``count`` puede superar a
-    ``total``).  Esas cuatro se ordenan por ``count`` desc (y clave asc); el
-    grupo ``key=None`` (papers sin valor) va al final.
+    ``total``).  Esas cuatro, ``type`` y ``language`` se ordenan por ``count``
+    desc (y clave asc); el grupo ``key=None`` (papers sin valor) va al final.
 
     Args:
         ws: Workspace resuelto.
@@ -1835,11 +1838,6 @@ def get_refs(
 
 # Panel de salud del corpus (#437, ADR 0066)
 
-#: Largo mínimo de la clave de título para contar un grupo como duplicado
-#: probable: por debajo, títulos genéricos ("Introduction", "Editorial") son
-#: obras distintas con el mismo nombre, no versiones de un mismo trabajo.
-HEALTH_DUP_MIN_KEY_LEN = 20
-
 # Alcance del panel = scope ``active`` del build por default (ADR 0056).
 _HEALTH_SCOPE_SQL = (
     f"SELECT * FROM corpus_lane WHERE COALESCE({Col.CURATION_STATUS.value}, '') "
@@ -1850,6 +1848,51 @@ _HEALTH_SCOPE_SQL = (
 def _metric(n: int, total: int) -> dict[str, Any]:
     """``{"n", "pct"}`` con el porcentaje redondeado a 1 decimal (0 si vacío)."""
     return {"n": n, "pct": round(100.0 * n / total, 1) if total else 0.0}
+
+
+def _probable_duplicates(backend: Any) -> dict[str, Any]:
+    """Versiones probables del mismo trabajo en el scope ``active`` (ADR 0077).
+
+    Usa ``preprocessors.dedup.group_work_versions`` con los defaults de
+    ``curate dedup`` sobre los papers no rechazados: el conteo es exactamente
+    lo que ``b2g curate dedup`` muestra y ``--apply`` resolvería.
+
+    Returns:
+        ``{groups, papers, duplicates, fix_command}``: ``papers`` = papers en
+        algún grupo; ``duplicates`` = los que ``curate dedup --apply``
+        rechazaría (todos menos el canónico de cada grupo); ``fix_command`` =
+        ``"b2g curate dedup"`` si hay grupos, si no ``None``.
+    """
+    from bib2graph.preprocessors.dedup import group_work_versions
+    from bib2graph.service.dedup import (
+        DEFAULT_DEDUP_THRESHOLD,
+        DEFAULT_DEDUP_YEAR_WINDOW,
+    )
+
+    cols = ", ".join(
+        c.value
+        for c in (
+            Col.ID,
+            Col.TITLE,
+            Col.YEAR,
+            Col.AUTHORS_RAW,
+            Col.DOI,
+            Col.ABSTRACT,
+            Col.SOURCE,
+            Col.CURATION_STATUS,
+        )
+    )
+    rows = backend.query(f"SELECT {cols} FROM ({_HEALTH_SCOPE_SQL}) s").to_pylist()
+    groups = group_work_versions(
+        rows, threshold=DEFAULT_DEDUP_THRESHOLD, year_window=DEFAULT_DEDUP_YEAR_WINDOW
+    )
+    duplicates = sum(len(g.duplicates) for g in groups)
+    return {
+        "groups": len(groups),
+        "papers": duplicates + len(groups),
+        "duplicates": duplicates,
+        "fix_command": "b2g curate dedup" if groups else None,
+    }
 
 
 def _shared_item_ids_sql(col: str, *, seeds_only: bool = False) -> str:
@@ -1900,9 +1943,9 @@ def corpus_health(backend: Any) -> dict[str, Any]:
         - ``scope``: ``"active"``.
         - ``total``: papers en el alcance.
         - ``with_references`` / ``with_abstract`` / ``with_doi``: ``{n, pct}``.
-        - ``probable_duplicates``: ``{groups, papers}`` — papers que comparten
-          la clave de título normalizada (sin acentos, solo letras y dígitos,
-          ≥ ``HEALTH_DUP_MIN_KEY_LEN`` caracteres) con otro paper del alcance.
+        - ``probable_duplicates``: ``{groups, papers, duplicates,
+          fix_command}`` — versiones del mismo trabajo con la misma definición
+          que ``curate dedup`` (ver ``_probable_duplicates``, ADR 0077).
         - ``networks``: por red, ``{n, pct}`` de papers que aportan ≥1 arista
           (co-citación sobre las semillas, con ``base = "seeds"``).
         - ``by_language``: lista por idioma (``language=None`` = sin idioma),
@@ -1947,18 +1990,10 @@ def corpus_health(backend: Any) -> dict[str, Any]:
         for r in lang_rows
     ]
 
-    # Duplicados probables: misma clave de título (sin acentos, solo letras y
-    # dígitos).  El dedup de la ingesta ya fundió los casos fuertes; lo que
-    # queda son versiones (preprint/publicada, año o DOI distinto).
-    title_key = (
-        f"regexp_replace(lower(strip_accents(COALESCE({Col.TITLE.value}, ''))), "
-        "'[^\\pL\\pN]+', '', 'g')"
-    )
-    dup = backend.query(
-        "SELECT COUNT(*) AS groups, COALESCE(SUM(cnt), 0) AS papers FROM ("
-        f"SELECT {title_key} AS k, COUNT(*) AS cnt FROM ({_HEALTH_SCOPE_SQL}) s "
-        f"GROUP BY 1 HAVING length(k) >= {HEALTH_DUP_MIN_KEY_LEN} AND COUNT(*) >= 2)"
-    ).to_pylist()[0]
+    # Duplicados probables (S-5, ADR 0077): la MISMA definición que ``curate
+    # dedup`` (``group_work_versions`` con sus defaults: título difuso + primer
+    # autor + año ±1), así el panel y el verbo que lo resuelve coinciden.
+    dup = _probable_duplicates(backend)
 
     n_seeds = int(
         backend.query(
@@ -1994,10 +2029,7 @@ def corpus_health(backend: Any) -> dict[str, Any]:
         "with_references": _metric(sums["with_references"], total),
         "with_abstract": _metric(sums["with_abstract"], total),
         "with_doi": _metric(sums["with_doi"], total),
-        "probable_duplicates": {
-            "groups": int(dup["groups"]),
-            "papers": int(dup["papers"]),
-        },
+        "probable_duplicates": dup,
         "networks": networks,
         "by_language": by_language,
     }

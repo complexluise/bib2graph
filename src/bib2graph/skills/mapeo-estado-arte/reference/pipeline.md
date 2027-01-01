@@ -32,7 +32,10 @@ listas coincidan.
    entre pares de semillas, nº de comunidades ≥ `min_tamano_cluster`, fracción del cluster mayor.
    Se elige el γ de **máxima Q mediana entre los que tienen ARI mediano ≥ `ari_min_mediano`**;
    la partición canónica es la **medoide** (mayor ARI medio con las demás semillas). Si ningún γ
-   es estable, la partición es inválida.
+   es estable, la partición es inválida. Un γ **degenerado** (todas las semillas dan una sola
+   comunidad, típico de γ bajos con acople normalizado) queda marcado `degenerada: true` en el
+   barrido y no es candidato ni cuenta para el "máximo observado" (entre dos particiones
+   triviales el ARI es 0/0: se toma 1 si son idénticas, como scikit-learn, nunca `nan`).
    Con `particion: b2g_louvain` se usa la columna `community` del build de b2g.
 4. **Q ponderada** siempre con `igraph.Graph.modularity(membership, weights="weight")` (γ = 1),
    comparable entre γ y entre particiones.
@@ -80,10 +83,39 @@ Marco analítico ADAPTADO (no la PID formal de Williams & Beer); declararlo. `d_
 que todo `paper_id` citado (redundancia, unicidad, sinergia, tensiones) esté en `fichas.jsonl` y
 que toda corriente citada tenga nombre; renderiza `pidt_narrativa.md`. El rótulo de la
 relevancia sale de `pidt.json → etiqueta_relevancia` o `metodo.yaml → proyecto.etiqueta_relevancia`.
+Si `pidt.json` no respeta el esquema, `d_pidt.py` lista **todos** los errores juntos (sin
+traceback) y no escribe nada.
+
+### Esquema de `pidt.json`
+
+Lo autora el LLM/investigador en `analisis/pidt.json`. Ejemplo completo y válido:
+`assets/pidt.ejemplo.json`. Las claves de corriente son los números de comunidad de
+`clusters.csv` **como texto** (`"0"`, `"1"`…); todo `papers` cita `paper_id` de
+`fichas.jsonl`.
+
+| Clave | Tipo | Obligatoria | Contenido |
+|---|---|---|---|
+| `corrientes` | `{k: str}` | **sí** | nombre de cada corriente (una por comunidad) |
+| `corrientes_cortas` | `{k: str}` | no | rótulo corto para leyendas de figuras |
+| `redundancia` | `[{tema, descripcion, corrientes, papers}]` | no (lista) | consenso entre corrientes; `tema` obligatorio |
+| `unicidad` | `{k: {aporte, papers}}` | no (objeto) | aporte distintivo de cada corriente; `aporte` obligatorio |
+| `sinergia` | `[{tema, descripcion, corrientes, papers}]` | no (lista) | lo que emerge de cruzar corrientes |
+| `tensiones` | `[{tension, polo_a, polo_b, relevancia}]` | no (lista) | `polo_a`/`polo_b` = `{tesis, corrientes, papers}`; `tension` y `tesis` obligatorias; `relevancia` opcional |
+| `vacios` | `[str]` | no | vacíos detectados |
+| `narrativa` | `str` | no | texto integrador |
+| `nodo`, `pregunta`, `mapa_campo` | `str` | no | título, pregunta orientadora y párrafo del mapa (si faltan, salen de `metodo.yaml`) |
+| `etiqueta_relevancia`, `advertencia_metodologica` | `str` | no | rótulos del reporte |
+
+Tolerancias (se normalizan solas): `unicidad` como lista `[{corriente, aporte, papers}]`;
+`idea` como sinónimo de `tema` (y de `aporte` en unicidad); `corrientes`/`papers` como un
+solo valor en vez de lista; números de corriente como enteros.
 
 ## Artefacto E — `e_reporte.py`
 
-Precondición: snapshot (si no, se niega; `--sin-snapshot` lo deja escrito). Figuras:
+Precondición: snapshot (si no, se niega; `--sin-snapshot` lo deja escrito) y los artefactos
+A–D (`clusters.csv`, `clustering_evidencia.json`, `muestra.csv`, `fichas.jsonl`, `pidt.json`
+y `pidt_narrativa.md` de `d_pidt.py`): si falta alguno, sale con un mensaje que dice qué
+script lo produce. Todos los scripts hacen lo mismo con sus entradas. Figuras:
 1. red por comunidad — paleta sin reciclar (tab10 ≤ 10, tab20 ≤ 20, HSV áureo > 20) y rótulo
    `Ck` sobre cada comunidad; leyenda con saltos de línea o `corrientes_cortas`;
 2. tamaño y muestreo (estratificado vs dirigido); 3. centralidad con muestreados;

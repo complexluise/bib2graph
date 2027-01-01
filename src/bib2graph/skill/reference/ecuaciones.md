@@ -47,7 +47,8 @@ soporta igual (`NEAR/n`, comodín `*`, tags de campo tipo `TS=`).
 
 `--max-results` (default 200) trae solo los primeros N: si el universo es de
 20 000, estás mirando el 1 %. El preview lo mide **sin sembrar ni escribir**
-(dos requests a OpenAlex; `--offline` solo traduce, sin red):
+(dos requests a OpenAlex, ~20 créditos de la cuota diaria; `--offline` solo
+traduce, sin red ni créditos):
 
 ```
 b2g seed --preview --equation '"minimum wage" AND informality' --min-year 2000

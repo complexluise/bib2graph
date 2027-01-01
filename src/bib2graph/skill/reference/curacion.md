@@ -15,7 +15,7 @@ usar `build`):
 | `with_references`, `with_abstract`, `with_doi` | `{n, pct}`. Sin referencias no hay acoplamiento; sin abstract no hay lectura |
 | `networks.<red>` | % de papers que aportan al menos una arista a cada red (la co-citación se mide sobre semillas) |
 | `by_language` | cobertura por idioma: si el español entra a la red mucho menos que el inglés, es una limitación del informe |
-| `probable_duplicates` | grupos con el mismo título normalizado: candidatos a `curate dedup` |
+| `probable_duplicates` | versiones del mismo trabajo, con la misma definición que `curate dedup` (`groups`, `duplicates` = sobrantes); se resuelven con `b2g curate dedup --apply` |
 
 No hay umbrales automáticos: leé los números con el usuario (✋) y anotalos en
 la bitácora. Lo que falte se reporta como limitación, no se esconde.

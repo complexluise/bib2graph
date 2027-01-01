@@ -20,7 +20,8 @@ Calibrar y sembrar:
   `--type article,review` · `--language es,pt` · `--native` (filtro crudo de
   OpenAlex; suma tipo/idioma/años) · `--max-results` (default 200; avisa si
   trunca) · `--label` (bloque de la ecuación) · `--email`. Calibrar:
-  `--preview` (universo, conteos por año, top 10 por citas; no escribe) ·
+  `--preview` (universo, conteos por año, top 10 por citas; no escribe pero
+  usa la red: ~20 créditos de OpenAlex por ecuación o fila de `--batch`) ·
   `--windows 2016,2022` (cortes "desde AÑO") · `--offline` (solo traduce).
 
 Salud y completar:

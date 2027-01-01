@@ -1,0 +1,47 @@
+{
+  "nodo": "Tema de ejemplo",
+  "pregunta": "¿Qué corrientes estudian el tema de ejemplo y en qué discrepan?",
+  "mapa_campo": "Tres corrientes estructuran la red: C0 (enfoque experimental), C1 (modelado) y C2 (políticas).",
+  "etiqueta_relevancia": "Relevancia para la pregunta de investigación",
+  "corrientes": {
+    "0": "Enfoque experimental en laboratorio",
+    "1": "Modelado computacional",
+    "2": "Evaluación de políticas"
+  },
+  "corrientes_cortas": {
+    "0": "experimental",
+    "1": "modelado",
+    "2": "políticas"
+  },
+  "redundancia": [
+    {
+      "tema": "El fenómeno depende de la escala temporal",
+      "descripcion": "Las tres corrientes lo asumen, con métodos distintos.",
+      "corrientes": ["0", "1", "2"],
+      "papers": ["W0001", "W0102"]
+    }
+  ],
+  "unicidad": {
+    "0": {"aporte": "Mediciones controladas del mecanismo.", "papers": ["W0001"]},
+    "1": {"aporte": "Escenarios contrafácticos a largo plazo.", "papers": ["W0102"]},
+    "2": {"aporte": "Costos y efectos distributivos.", "papers": ["W0203"]}
+  },
+  "sinergia": [
+    {
+      "tema": "Calibrar modelos con experimentos",
+      "descripcion": "Cruzar C0 y C1 permite validar los parámetros de los modelos.",
+      "corrientes": ["0", "1"],
+      "papers": ["W0001", "W0102"]
+    }
+  ],
+  "tensiones": [
+    {
+      "tension": "¿Intervenir a escala local o a escala global?",
+      "polo_a": {"tesis": "La intervención local es más efectiva.", "corrientes": ["0"], "papers": ["W0001"]},
+      "polo_b": {"tesis": "Solo la coordinación global cambia el resultado.", "corrientes": ["2"], "papers": ["W0203"]},
+      "relevancia": "Define qué escala priorizar en la pregunta."
+    }
+  ],
+  "vacios": ["Pocos trabajos en español o portugués en la muestra."],
+  "narrativa": "Texto integrador de uno a tres párrafos, escrito por el LLM/investigador."
+}

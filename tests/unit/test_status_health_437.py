@@ -157,27 +157,48 @@ def test_corpus_health_desglose_por_idioma(tmp_path: Path) -> None:
     assert none["total"] == 1
 
 
+def _with_author(row: dict[str, Any], author: str) -> dict[str, Any]:
+    return {**row, "authors_raw": [author]}
+
+
 def test_corpus_health_duplicados_probables(tmp_path: Path) -> None:
-    """Misma clave de título (acentos/puntuación/mayúsculas aparte) = probable."""
+    """S-5 / ADR 0077: misma definición que ``curate dedup`` (título difuso +
+    primer autor + año ±1); títulos genéricos de otros autores no cuentan."""
+    from bib2graph.service.dedup import dedup_versions
+
     store_path = tmp_path / "lib.duckdb"
     _seed(
         store_path,
         [
-            _row("D1", title="Complejidad económica en América Latina", year=2019),
-            _row(
-                "D2",
-                title="COMPLEJIDAD ECONOMICA EN AMERICA LATINA.",
-                year=2021,
-                doi="10.1/d2",
+            _with_author(
+                _row("D1", title="Complejidad económica en América Latina", year=2020),
+                "Ana Ejemplo",
             ),
-            # Títulos cortos genéricos: no cuentan como duplicado probable.
-            _row("I1", title="Introduction", year=2001),
-            _row("I2", title="Introduction", year=2005),
+            _with_author(
+                _row(
+                    "D2",
+                    title="COMPLEJIDAD ECONOMICA EN AMERICA LATINA.",
+                    year=2021,
+                    doi="10.1/d2",
+                ),
+                "A. Ejemplo",
+            ),
+            # Mismo título genérico, otros autores y años: obras distintas.
+            _with_author(_row("I1", title="Una introducción al tema", year=2001), "X"),
+            _with_author(_row("I2", title="Una introducción al tema", year=2015), "Y"),
             _row("U1", title="Un título completamente distinto del resto"),
         ],
     )
     dup = _health(store_path)["probable_duplicates"]
-    assert dup == {"groups": 1, "papers": 2}
+    assert dup == {
+        "groups": 1,
+        "papers": 2,
+        "duplicates": 1,
+        "fix_command": "b2g curate dedup",
+    }
+    report = dedup_versions(store_path)
+    assert dup["groups"] == report["groups_count"]
+    assert dup["duplicates"] == report["duplicates_count"]
 
 
 def test_corpus_health_store_vacio(tmp_path: Path) -> None:
@@ -187,7 +208,12 @@ def test_corpus_health_store_vacio(tmp_path: Path) -> None:
     assert h["total"] == 0
     assert h["with_references"] == {"n": 0, "pct": 0.0}
     assert h["by_language"] == []
-    assert h["probable_duplicates"] == {"groups": 0, "papers": 0}
+    assert h["probable_duplicates"] == {
+        "groups": 0,
+        "papers": 0,
+        "duplicates": 0,
+        "fix_command": None,
+    }
     assert h["networks"]["cocitation"] == {"n": 0, "pct": 0.0, "base": "seeds"}
 
 

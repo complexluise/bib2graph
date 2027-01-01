@@ -7,9 +7,11 @@
 """
 Artefacto D — Valida y renderiza la síntesis PID+T (autorada por el LLM/investigador).
 
+- Valida la FORMA de analisis/pidt.json (esquema en reference/pipeline.md y en
+  assets/pidt.ejemplo.json): si algo falta, lista todos los errores juntos, sin traceback.
 - Verifica que todo paper_id citado en pidt.json exista en fichas.jsonl (sin papers
   fantasma) y que toda corriente citada exista en `corrientes`.
-- Renderiza analisis/pidt_narrativa.md.
+- Renderiza analisis/pidt_narrativa.md (lo consume e_reporte.py).
 
 Textos configurables (nada fijo de otro proyecto):
   - título: pidt.json → nodo  (o metodo.yaml → proyecto.nombre)
@@ -23,12 +25,20 @@ Uso:
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _comun import cargar_metodo, utf8_stdio
+from _comun import (
+    PIDT_ESQUEMA,
+    cargar_metodo,
+    cargar_pidt,
+    leer_jsonl_requerido,
+    pidt_corrientes_citadas,
+    pidt_ids_citados,
+    requerir_workspace,
+    utf8_stdio,
+)
 
 ADVERTENCIA = (
     "PID+T es un marco analítico ADAPTADO (no la descomposición de información "
@@ -38,69 +48,17 @@ ADVERTENCIA = (
 
 
 def cargar_fichas(ana: Path) -> dict:
-    out = {}
-    for line in (ana / "fichas.jsonl").read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            f = json.loads(line)
-            out[f["paper_id"]] = f
-    return out
-
-
-def ids_citados(p: dict) -> set:
-    ids = set()
-    for r in p.get("redundancia", []):
-        ids |= set(r.get("papers", []))
-    for u in p.get("unicidad", {}).values():
-        ids |= set(u.get("papers", []))
-    for s in p.get("sinergia", []):
-        ids |= set(s.get("papers", []))
-    for t in p.get("tensiones", []):
-        ids |= set(t["polo_a"].get("papers", [])) | set(t["polo_b"].get("papers", []))
-    return ids
-
-
-def corrientes_citadas(p: dict) -> set:
-    cs = set()
-    for r in p.get("redundancia", []) + p.get("sinergia", []):
-        cs |= {str(c) for c in r.get("corrientes", [])}
-    cs |= {str(k) for k in p.get("unicidad", {})}
-    for t in p.get("tensiones", []):
-        cs |= {
-            str(c)
-            for c in t["polo_a"].get("corrientes", [])
-            + t["polo_b"].get("corrientes", [])
-        }
-    return cs
-
-
-def main():
-    utf8_stdio()
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
-    ap.add_argument("workspace", type=Path)
-    ap.add_argument("--metodo", type=Path)
-    args = ap.parse_args()
-    ana = args.workspace / "analisis"
-    cfg, _ = cargar_metodo(args.workspace, args.metodo)
-
-    pidt = json.loads((ana / "pidt.json").read_text(encoding="utf-8"))
-    fichas = cargar_fichas(ana)
-
-    fantasma = ids_citados(pidt) - set(fichas)
-    if fantasma:
-        raise SystemExit(
-            f"ERROR: pidt.json cita papers ausentes de fichas.jsonl: {sorted(fantasma)}"
-        )
-    sin_nombre = corrientes_citadas(pidt) - {str(k) for k in pidt["corrientes"]}
-    if sin_nombre:
-        raise SystemExit(
-            f"ERROR: pidt.json usa corrientes sin nombre en `corrientes`: {sorted(sin_nombre)}"
-        )
-    print(
-        f"Validación OK: {len(ids_citados(pidt))} papers citados, todos presentes en fichas."
+    fichas = leer_jsonl_requerido(
+        ana / "fichas.jsonl", "uv run scripts/c_extraccion.py .  (Artefacto C)"
     )
+    return {f["paper_id"]: f for f in fichas if isinstance(f, dict) and "paper_id" in f}
 
-    nodo = pidt.get("nodo") or cfg["proyecto"]["nombre"] or args.workspace.name
-    etiqueta = pidt.get("etiqueta_relevancia") or cfg["proyecto"]["etiqueta_relevancia"]
+
+def _cs(cs) -> str:
+    return ", ".join(f"C{c}" for c in cs) or "sin corriente"
+
+
+def renderizar(pidt: dict, nodo: str, etiqueta: str) -> str:
     L = [
         f"# Síntesis PID+T — {nodo}",
         "",
@@ -113,40 +71,69 @@ def main():
         L.append(f"- **C{k}** — {v}")
 
     L += ["", "## Redundancia (consenso entre corrientes)", ""]
-    for r in pidt.get("redundancia", []):
-        cs = ", ".join(f"C{c}" for c in r["corrientes"])
-        L.append(f"- **{r['tema']}** _(en {cs})_ — {r['descripcion']}")
+    for r in pidt["redundancia"]:
+        desc = f" — {r['descripcion']}" if r["descripcion"] else ""
+        L.append(f"- **{r['tema']}** _(en {_cs(r['corrientes'])})_{desc}")
 
     L += ["", "## Unicidad (aporte distintivo de cada corriente)", ""]
-    for k, u in pidt.get("unicidad", {}).items():
+    for k, u in pidt["unicidad"].items():
         L.append(f"- **C{k}** — {u['aporte']}")
 
     L += ["", "## Sinergia (lo que emerge de cruzar corrientes)", ""]
-    for s in pidt.get("sinergia", []):
-        cs = ", ".join(f"C{c}" for c in s["corrientes"])
-        L.append(f"- _({cs})_ {s['descripcion']}")
+    for s in pidt["sinergia"]:
+        texto = " — ".join(x for x in (s["tema"], s["descripcion"]) if x)
+        L.append(f"- _({_cs(s['corrientes'])})_ {texto}")
 
     L += ["", "## Tensiones (debates abiertos)", ""]
-    for i, t in enumerate(pidt.get("tensiones", []), 1):
+    for i, t in enumerate(pidt["tensiones"], 1):
         a, b = t["polo_a"], t["polo_b"]
         rel = t.get("relevancia")
         L.append(f"### T{i}. {t['tension']}")
-        L.append(
-            f"- **Polo A** _(C{','.join(map(str, a['corrientes']))})_: {a['tesis']}"
-        )
-        L.append(
-            f"- **Polo B** _(C{','.join(map(str, b['corrientes']))})_: {b['tesis']}"
-        )
+        L.append(f"- **Polo A** _({_cs(a['corrientes'])})_: {a['tesis']}")
+        L.append(f"- **Polo B** _({_cs(b['corrientes'])})_: {b['tesis']}")
         if rel:
             L.append(f"- _{etiqueta}:_ {rel}")
         L.append("")
 
     L += ["## Vacíos detectados", ""]
-    for v in pidt.get("vacios", []):
+    for v in pidt["vacios"]:
         L.append(f"- {v}")
-    L += ["", "## Narrativa integradora", "", pidt.get("narrativa", ""), ""]
+    L += ["", "## Narrativa integradora", "", pidt["narrativa"], ""]
+    return "\n".join(L)
 
-    (ana / "pidt_narrativa.md").write_text("\n".join(L), encoding="utf-8")
+
+def main():
+    utf8_stdio()
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
+    ap.add_argument("workspace", type=Path)
+    ap.add_argument("--metodo", type=Path)
+    args = ap.parse_args()
+    ws = requerir_workspace(args.workspace)
+    ana = ws / "analisis"
+    cfg, _ = cargar_metodo(ws, args.metodo)
+
+    pidt = cargar_pidt(ana)
+    fichas = cargar_fichas(ana)
+
+    citados = pidt_ids_citados(pidt)
+    fantasma = citados - set(fichas)
+    if fantasma:
+        raise SystemExit(
+            f"ERROR: pidt.json cita papers ausentes de fichas.jsonl: {sorted(fantasma)}"
+        )
+    sin_nombre = pidt_corrientes_citadas(pidt) - set(pidt["corrientes"])
+    if sin_nombre:
+        raise SystemExit(
+            "ERROR: pidt.json usa corrientes sin nombre en `corrientes`: "
+            f"{sorted(sin_nombre)}\nEsquema: {PIDT_ESQUEMA}"
+        )
+    print(f"Validación OK: {len(citados)} papers citados, todos presentes en fichas.")
+
+    nodo = pidt.get("nodo") or cfg["proyecto"]["nombre"] or ws.resolve().name
+    etiqueta = pidt.get("etiqueta_relevancia") or cfg["proyecto"]["etiqueta_relevancia"]
+    (ana / "pidt_narrativa.md").write_text(
+        renderizar(pidt, nodo, etiqueta), encoding="utf-8"
+    )
     print(f"OK -> {ana / 'pidt_narrativa.md'}")
     print(
         "CHECKPOINT: revisá la síntesis con el usuario (corrientes, tensiones) antes del reporte."
