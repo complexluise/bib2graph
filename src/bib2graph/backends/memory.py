@@ -255,8 +255,11 @@ def _merge_list_field(a: object, b: object) -> list[str] | None:
     """
     if not isinstance(a, list) and not isinstance(b, list):
         return None
-    set_a: set[str] = set(a) if isinstance(a, list) else set()
-    set_b: set[str] = set(b) if isinstance(b, list) else set()
+    # Los None internos (p. ej. ``references_doi`` de una ref sin DOI) se
+    # descartan, igual que ``list_distinct`` en DuckDBBackend: sin esto
+    # ``sorted`` falla con None vs str (regresión 0.17.0 en chain forward).
+    set_a: set[str] = {v for v in a if v is not None} if isinstance(a, list) else set()
+    set_b: set[str] = {v for v in b if v is not None} if isinstance(b, list) else set()
     return sorted(set_a | set_b)
 
 

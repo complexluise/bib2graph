@@ -11,6 +11,13 @@ desde los Conventional Commits y bumpea `pyproject.toml`. Al mergear ese PR se c
 `vX.Y.Z` y el GitHub Release. Las secciones por debajo de `[0.3.0]` son el historial previo a
 la conexión del tooling (se mantuvieron a mano); de acá en adelante las gestiona el bot.
 
+## [0.17.1](https://github.com/complexluise/bib2graph/compare/v0.17.0...v0.17.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **chain:** el forward ya no se cae tras una pasada refs→DOI ([#430](https://github.com/complexluise/bib2graph/issues/430)) ([94e6f26](https://github.com/complexluise/bib2graph/commit/94e6f2681edd5346a2b5ee3e181413002e6783b7))
+
 ## [0.17.0](https://github.com/complexluise/bib2graph/compare/v0.16.0...v0.17.0) (2027-01-01)
 
 
