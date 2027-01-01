@@ -11,6 +11,56 @@ desde los Conventional Commits y bumpea `pyproject.toml`. Al mergear ese PR se c
 `vX.Y.Z` y el GitHub Release. Las secciones por debajo de `[0.3.0]` son el historial previo a
 la conexión del tooling (se mantuvieron a mano); de acá en adelante las gestiona el bot.
 
+## [0.18.0](https://github.com/complexluise/bib2graph/compare/v0.17.1...v0.18.0) (2027-01-01)
+
+
+### Actualizar desde 0.17.x
+
+* Al abrir un workspace, bib2graph guarda primero un respaldo `<store>.schema-vN.pre-v5.bak` y después migra el store a schema v5. Si el respaldo falla, no migra. bib2graph 0.17.x no abre un store v5, pero sí el respaldo.
+* `work_type` y `cited_by_count` quedan vacíos en los stores existentes hasta re-hidratar (`b2g hydrate`) o volver a sembrar.
+* `curate dump` escribe el CSV con BOM UTF-8 para Excel: los scripts que lo lean deben usar `utf-8-sig`.
+
+### ⚠ BREAKING CHANGES
+
+* **corpus:** los stores se migran a schema_version "5" al abrirse y una bib2graph anterior ya no los abre. El Arrow del corpus y curate dump suman columnas, y cited_by_count en curate dump y en los nodos de red pasa a ser el conteo global del proveedor (el anterior es cited_by_in_corpus).
+
+### Features
+
+* **corpus:** guardar work_type y cited_by_count en el corpus canónico (schema v5) ([#460](https://github.com/complexluise/bib2graph/issues/460)) ([8f92350](https://github.com/complexluise/bib2graph/commit/8f923500f42a2754860d0a88d3e26e6ce2f56681))
+* **curate:** dedup de versiones del mismo trabajo ([#441](https://github.com/complexluise/bib2graph/issues/441)) ([#448](https://github.com/complexluise/bib2graph/issues/448)) ([75f3437](https://github.com/complexluise/bib2graph/commit/75f343711aa306fb466d8e6fef3b68b4399eda83))
+* **curate:** etiquetas/capas, filtro por tópico, apply en lote y snapshot sin pisar ([#450](https://github.com/complexluise/bib2graph/issues/450)) ([d1a89f9](https://github.com/complexluise/bib2graph/commit/d1a89f9f931f10ced818f85fe3d03c1421f3786b)), refs [#440](https://github.com/complexluise/bib2graph/issues/440)
+* **export,read:** comunidad y metadatos por nodo, read top --by-community, export --fields y más --group-by ([#445](https://github.com/complexluise/bib2graph/issues/445)) ([be0bb95](https://github.com/complexluise/bib2graph/commit/be0bb953f67edf6d4be848957caaf4528bf4faa1)), refs [#436](https://github.com/complexluise/bib2graph/issues/436)
+* **read:** leer e incorporar la base intelectual (read refs y chain --materialize) ([#449](https://github.com/complexluise/bib2graph/issues/449)) ([6195044](https://github.com/complexluise/bib2graph/commit/61950441ae0aef8cdcb30d077e50995deba75b9a)), refs [#435](https://github.com/complexluise/bib2graph/issues/435)
+* **seed:** calibrar antes de sembrar — preview con universo, lote, tipo/idioma y etiquetas ([#446](https://github.com/complexluise/bib2graph/issues/446)) ([874f050](https://github.com/complexluise/bib2graph/commit/874f050729fc60e93a43ffca1879445b4b5295a2)), refs [#438](https://github.com/complexluise/bib2graph/issues/438)
+* **seed:** sembrar desde listas, autores o institución e hidratar faltantes ([#452](https://github.com/complexluise/bib2graph/issues/452)) ([9138782](https://github.com/complexluise/bib2graph/commit/9138782eca64231af0ff98f215675e7daaad6538))
+* **skill:** vender mapeo-estado-arte en el wheel e instalarla con skill add --skill ([#459](https://github.com/complexluise/bib2graph/issues/459)) ([9b9bd98](https://github.com/complexluise/bib2graph/commit/9b9bd987d6f30c8c9467f7cd113f8cdaa605ec8b)), refs [#454](https://github.com/complexluise/bib2graph/issues/454)
+* **status:** panel de salud y cobertura del corpus (bloque health) ([#443](https://github.com/complexluise/bib2graph/issues/443)) ([7f6b7dd](https://github.com/complexluise/bib2graph/commit/7f6b7dd5d9d48b965adab660af635364ee25e2e0)), refs [#437](https://github.com/complexluise/bib2graph/issues/437)
+
+
+### Bug Fixes
+
+* carril vacío no deja la cache stale (C-7) y export arrow más rápido en redes densas (C-8) ([#470](https://github.com/complexluise/bib2graph/issues/470)) ([f71cc8d](https://github.com/complexluise/bib2graph/commit/f71cc8dd9d2bc965a1d8b365586e7b16de07d7c8))
+* **cli:** pulido de mensajes y salidas, envelope ante errores inesperados y UTF-8 en la ingesta ([#447](https://github.com/complexluise/bib2graph/issues/447)) ([706aac0](https://github.com/complexluise/bib2graph/commit/706aac00a91d1d6452c4bbb24a0d34d8b63e3ee9)), refs [#433](https://github.com/complexluise/bib2graph/issues/433)
+* **curate:** selector sin acentos, duplicados coherentes, CSV de Excel y etiquetas en exports ([#467](https://github.com/complexluise/bib2graph/issues/467)) ([5498f31](https://github.com/complexluise/bib2graph/commit/5498f31ee69daff41f73cda0608b509e5cca5cd0))
+* export con red desactualizada, cache falsa tras migrar, .bib con llaves rotas y mensajes de store y validate ([#456](https://github.com/complexluise/bib2graph/issues/456)) ([#457](https://github.com/complexluise/bib2graph/issues/457)) ([f0d11d4](https://github.com/complexluise/bib2graph/commit/f0d11d455883aafc429f4e1085d29aa677a67504))
+* hallazgos de la verificación pre-release 0.18 (BibTeX, seed --authors, aviso de migración) ([#471](https://github.com/complexluise/bib2graph/issues/471)) ([67c0091](https://github.com/complexluise/bib2graph/commit/67c00913bfef638ad9bd0bc41cbda2af2f23b797))
+* **merge:** conserva references_doi alineado a references_id y avisa el corte del forward por --budget ([#442](https://github.com/complexluise/bib2graph/issues/442)) ([2646cbf](https://github.com/complexluise/bib2graph/commit/2646cbf02d10f5e2c72dd150be3c1002f25e76c0)), refs [#431](https://github.com/complexluise/bib2graph/issues/431) [#432](https://github.com/complexluise/bib2graph/issues/432)
+* respaldo antes de migrar, export con redes desactualizadas, BibTeX, schema y mensajes (simulaciones 0.18) ([#468](https://github.com/complexluise/bib2graph/issues/468)) ([4815f3b](https://github.com/complexluise/bib2graph/commit/4815f3b8361c41e199dcb011f01c97f8a8682fe0))
+* **seed,chain,hydrate:** reanudar forward con --budget, hydrate --budget y avisos de siembra (ADR 0076) ([#469](https://github.com/complexluise/bib2graph/issues/469)) ([9787f5e](https://github.com/complexluise/bib2graph/commit/9787f5e7bdf01cfe9b6de336222ed18431453329))
+* **skill:** scripts de mapeo-estado-arte sin tracebacks, esquema de pidt.json y preview con costo ([#466](https://github.com/complexluise/bib2graph/issues/466)) ([9cda368](https://github.com/complexluise/bib2graph/commit/9cda36820b0990bbd742227f39060da9fce2cc70))
+
+
+### Performance Improvements
+
+* **networks:** build y read top terminan en redes densas ([#455](https://github.com/complexluise/bib2graph/issues/455)) ([#461](https://github.com/complexluise/bib2graph/issues/461)) ([d6012d9](https://github.com/complexluise/bib2graph/commit/d6012d9d27c77150a108fa2d697928fe3794b08b))
+* **seed:** ingesta incremental sin reescribir el carril ([#451](https://github.com/complexluise/bib2graph/issues/451)) ([#458](https://github.com/complexluise/bib2graph/issues/458)) ([554f1ec](https://github.com/complexluise/bib2graph/commit/554f1ecab23d111756ca5d354a059824fb53ba88))
+
+
+### Documentation
+
+* **skill:** actualiza la skill bib2graph con lo aprendido en el uso real ([#444](https://github.com/complexluise/bib2graph/issues/444)) ([da0d70d](https://github.com/complexluise/bib2graph/commit/da0d70df9c0f469a854acae2d2ba0a131d165960))
+* **skill:** cubrir en las skills todas las funciones de 0.18 ([#465](https://github.com/complexluise/bib2graph/issues/465)) ([6ca1a71](https://github.com/complexluise/bib2graph/commit/6ca1a71529d03f680b44fd6a26aa49f450f1fe5c))
+
 ## [0.17.1](https://github.com/complexluise/bib2graph/compare/v0.17.0...v0.17.1) (2027-01-01)
 
 
