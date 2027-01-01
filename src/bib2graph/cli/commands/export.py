@@ -775,7 +775,8 @@ def run_export(
         "Solo --format csv|graphml (ADR 0065). Campos por nodo separados por "
         "coma, en el orden de las columnas de nodos.csv (id va siempre "
         "primero; en GraphML se conserva label). Válidos: label, title, year, "
-        "authors, keywords, abstract, n_references, cited_by_count, venue, doi, "
+        "authors, keywords, abstract, n_references, work_type, cited_by_count, "
+        "cited_by_in_corpus, venue, doi, "
         "url, is_seed, curation_status, community, degree_centrality, "
         "intra_community_pagerank. Sin --fields salen todos menos abstract."
     ),

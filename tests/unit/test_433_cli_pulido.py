@@ -152,7 +152,7 @@ def test_status_texto_muestra_store_schema_version(tmp_path: Path) -> None:
     _put(ws, OA, [_row("a", "openalex")])
     result = _run(ws, "status")
     assert result.exit_code == 0, result.output
-    assert "Versión del store: 4" in result.stdout
+    assert "Versión del store: 5" in result.stdout
 
 
 # 8. Workspace en BUILT sin redes en disco: el próximo paso es build.

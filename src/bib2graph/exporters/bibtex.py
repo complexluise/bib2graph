@@ -3,9 +3,8 @@
 Implementa ``BibtexExporter`` según ADR 0050 D4 (defaults congelados por el
 PO, resolución 2026-07-25, punto 6):
 
-- **entry-type inferido**, con ``@article`` como default cuando no hay señal
-  para inferir otro tipo (heurística mínima: si hay ``booktitle``/no hay
-  ``journal`` → ``@inproceedings``, si no → ``@article``).
+- **entry-type** desde ``work_type`` (ADR 0072), con ``@article`` como
+  default cuando no hay señal para inferir otro tipo.
 - **citekey = el ``id`` interno del paper** (``doi:…``/``src:…``/``tt:…``,
   D1 de ADR 0013): estable y sin colisiones. El DOI va como campo, no como
   citekey.
@@ -30,24 +29,38 @@ import pyarrow as pa
 
 from bib2graph.constants import Col
 
+#: ADR 0072: ``work_type`` -> ``@tipo`` BibTeX.  Sin ``work_type`` o con uno que
+#: no está acá, ``@article`` (default congelado de ADR 0050 D4).
+WORK_TYPE_TO_BIBTEX: dict[str, str] = {
+    "article": "article",
+    "review": "article",
+    "letter": "article",
+    "editorial": "article",
+    "book": "book",
+    "book-chapter": "incollection",
+    "dissertation": "phdthesis",
+    "report": "techreport",
+    "preprint": "misc",
+    "dataset": "misc",
+    "other": "misc",
+}
+
 
 def _infer_entry_type(row: dict[str, Any]) -> str:
     """Infiere el ``ENTRYTYPE`` BibTeX de una fila del corpus.
 
-    Default congelado (ADR 0050 D4): ``article`` cuando no hay señal para
-    inferir otro tipo. Única señal disponible en el MVP: si el venue vino
-    de un ``booktitle`` (proceedings) en vez de ``journal`` no se puede
-    distinguir en el schema canónico (ambos colapsan a ``source``), así que
-    se usa siempre ``article`` — el schema no trae hoy un campo que permita
-    diferenciar de forma confiable.
+    ADR 0072: sale de ``work_type`` (``WORK_TYPE_TO_BIBTEX``).  Sin
+    ``work_type`` (store previo a v5 sin hidratar, fuente que no lo da) o con
+    un tipo sin equivalente, el default congelado de ADR 0050 D4: ``article``.
 
     Args:
         row: Fila del corpus (dict, una entrada de ``table.to_pylist()``).
 
     Returns:
-        ``"article"`` (default del MVP; ver ADR 0050 D4 punto 6a).
+        El ``ENTRYTYPE`` (``"article"`` si no hay señal).
     """
-    return "article"
+    work_type = row.get(Col.WORK_TYPE)
+    return WORK_TYPE_TO_BIBTEX.get(str(work_type or ""), "article")
 
 
 def _row_to_entry(row: dict[str, Any]) -> dict[str, str]:

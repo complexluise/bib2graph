@@ -88,7 +88,27 @@ _SEARCH_FIELDS = ",".join(
         "s2FieldsOfStudy",
         "referenceCount",
         "citationCount",
+        "publicationTypes",
     ]
+)
+
+# ADR 0072: ``publicationTypes`` de S2 -> vocabulario de ``type`` de OpenAlex.
+# S2 da una lista; gana el primer tipo de esta prioridad presente en ella (un
+# ``Review`` que además es ``JournalArticle`` es ``review``, como en OpenAlex).
+_S2_TYPE_PRIORITY: tuple[tuple[str, str], ...] = (
+    ("Review", "review"),
+    ("MetaAnalysis", "review"),
+    ("Book", "book"),
+    ("BookSection", "book-chapter"),
+    ("Dataset", "dataset"),
+    ("Editorial", "editorial"),
+    ("LettersAndComments", "letter"),
+    ("JournalArticle", "article"),
+    ("Conference", "article"),
+    ("CaseReport", "article"),
+    ("ClinicalTrial", "article"),
+    ("Study", "article"),
+    ("News", "other"),
 )
 
 # Fields para fetch_works_by_ids / fetch_citing_*: agrega referencias (con DOI)
@@ -274,7 +294,29 @@ def _paper_to_row(
         Col.REFERENCES_ID: references_id or None,
         Col.REFERENCES_DOI: references_doi or None,
         Col.CITED_BY_ID: [],
+        Col.WORK_TYPE: _s2_work_type(paper.get("publicationTypes")),
+        Col.CITED_BY_COUNT: _count_or_none(paper.get("citationCount")),
     }
+
+
+def _s2_work_type(types: Any) -> str | None:
+    """``publicationTypes`` de S2 -> tipo de obra (ADR 0072); ``None`` si no vino."""
+    if not isinstance(types, list):
+        return None
+    present = {str(t) for t in types if t}
+    if not present:
+        return None
+    for s2_type, work_type in _S2_TYPE_PRIORITY:
+        if s2_type in present:
+            return work_type
+    return "other"
+
+
+def _count_or_none(raw: Any) -> int | None:
+    """Conteo entero no negativo del proveedor, o ``None`` si no vino o no es entero."""
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return raw
 
 
 def _empty_corpus_table() -> pa.Table:

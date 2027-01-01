@@ -194,6 +194,9 @@ def _article_to_row(
         Col.REFERENCES_ID: None,
         Col.REFERENCES_DOI: None,
         Col.CITED_BY_ID: [],
+        # ADR 0072: DOAJ indexa solo artículos de revista; no da conteo de citas.
+        Col.WORK_TYPE: "article",
+        Col.CITED_BY_COUNT: None,
     }
 
 

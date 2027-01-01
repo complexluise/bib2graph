@@ -183,7 +183,7 @@ class TestBackendTags:
         path = _store(tmp_path)
         store = DuckDBStore(path)
         try:
-            assert store.backend.store_schema_version() == "4"
+            assert store.backend.store_schema_version() == "5"
         finally:
             store.close()
 

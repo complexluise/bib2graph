@@ -61,10 +61,12 @@ CSV_COLUMNS = [
     "year",
     "authors",
     "venue",
+    "work_type",
     "doi",
     "keywords",
     "topics",
     "cited_by_count",
+    "cited_by_in_corpus",
     "references_count",
     "is_seed",
     "openalex_url",
@@ -190,14 +192,21 @@ def _list_len_display(value: Any) -> str:
     return str(len(value)) if isinstance(value, list) and value else ""
 
 
+def _count_display(value: Any) -> str:
+    """Conteo entero como texto (``"0"`` incluido); ``""`` si es nulo."""
+    return "" if value is None else str(value)
+
+
 def _row_to_csv_dict(
     row: dict[str, Any], tags: list[str] | None = None
 ) -> dict[str, str]:
     """Convierte una fila del corpus al dict para el CSV de curación.
 
-    ``cited_by_count``/``references_count`` son los largos de ``cited_by_id``/
-    ``references_id`` (los citantes/referencias que el store conoce; misma
-    medida que ``--min-citations``).  ``topics`` = ``research_areas`` (para
+    ``cited_by_count`` = citas globales que informa el proveedor (columna
+    ``cited_by_count``, ADR 0072; vacío si no vino: ``b2g hydrate --missing
+    cited_by_count``).  ``cited_by_in_corpus``/``references_count`` son los
+    largos de ``cited_by_id``/``references_id`` (los citantes/referencias que
+    el store conoce; misma medida que ``--min-citations``).  ``topics`` = ``research_areas`` (para
     OpenAlex: tópico primario, subfield, field y dominio; ADR 0069 D2).
     """
     from bib2graph.tags import format_tags_cell
@@ -216,10 +225,12 @@ def _row_to_csv_dict(
         "year": str(row.get(Col.YEAR) or ""),
         "authors": _authors_display(row),
         "venue": str(row.get(Col.SOURCE) or ""),
+        "work_type": str(row.get(Col.WORK_TYPE) or ""),
         "doi": str(row.get(Col.DOI) or ""),
         "keywords": _keywords_display(row),
         "topics": topics,
-        "cited_by_count": _list_len_display(row.get(Col.CITED_BY_ID)),
+        "cited_by_count": _count_display(row.get(Col.CITED_BY_COUNT)),
+        "cited_by_in_corpus": _list_len_display(row.get(Col.CITED_BY_ID)),
         "references_count": _list_len_display(row.get(Col.REFERENCES_ID)),
         "is_seed": is_seed_str,
         "openalex_url": _openalex_url(row),

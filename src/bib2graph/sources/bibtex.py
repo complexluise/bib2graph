@@ -153,7 +153,36 @@ def _entry_to_row(
         Col.REFERENCES_ID: None,
         Col.REFERENCES_DOI: None,
         Col.CITED_BY_ID: None,
+        Col.WORK_TYPE: bibtex_entry_work_type(entry.get("ENTRYTYPE")),
+        Col.CITED_BY_COUNT: None,
     }
+
+
+#: ADR 0072: ``@tipo`` de BibTeX -> vocabulario de ``type`` de OpenAlex.  Un tipo
+#: que no está acá (``@misc``, ``@online``…) queda como ``other``.
+BIBTEX_TO_WORK_TYPE: dict[str, str] = {
+    "article": "article",
+    "inproceedings": "article",
+    "conference": "article",
+    "book": "book",
+    "inbook": "book-chapter",
+    "incollection": "book-chapter",
+    "phdthesis": "dissertation",
+    "mastersthesis": "dissertation",
+    "thesis": "dissertation",
+    "techreport": "report",
+    "report": "report",
+    "unpublished": "preprint",
+    "dataset": "dataset",
+}
+
+
+def bibtex_entry_work_type(entry_type: Any) -> str | None:
+    """``ENTRYTYPE`` de una entrada BibTeX -> ``work_type`` (ADR 0072)."""
+    key = str(entry_type or "").strip().lower()
+    if not key:
+        return None
+    return BIBTEX_TO_WORK_TYPE.get(key, "other")
 
 
 def _parse_bib_entries(

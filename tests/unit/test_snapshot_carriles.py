@@ -213,6 +213,6 @@ def test_status_informa_la_version_del_store_y_no_la_del_workspace(
 ) -> None:
     ws = Workspace.init(tmp_path / "w", "w")
     data = _run(ws, "status")["data"]
-    assert data["store_schema_version"] == "4"
+    assert data["store_schema_version"] == "5"
     manifest = json.loads((ws.root / "workspace.json").read_text(encoding="utf-8"))
     assert manifest["schema_version"] == "1"  # versiona el formato de workspace.json
