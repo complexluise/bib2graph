@@ -9,13 +9,14 @@ la skill. Modela el ciclo **iterativo y no-lineal** de exploración bibliográfi
 | Paso | Qué pasa | Verbo bib2graph | Quién |
 |---|---|---|---|
 | 0 | Idea / pregunta difusa (Kuhlthau: alta incertidumbre) | — *(la entrevista asiste)* | **Humano** |
-| 1 | Semillas (el "grano", pearl growing) | `seed --equation` / `seed --from-bib` | mixto |
-| 2 | Chaining / forrajeo (snowballing back/forward) | `chain --depth --direction` | **Herramienta** |
-| 3 | Browsing / diferenciar | `read top/show`, `build` | mixto |
+| 1 | Semillas (el "grano", pearl growing) | `seed --preview` (calibrar) → `seed --equation` / `--from-bib` / `--from-list` / `--authors` | mixto |
+| 1b | Salud del corpus (cobertura, duplicados) | `status`, `curate dedup`, `hydrate` | mixto |
+| 2 | Chaining / forrajeo (snowballing back/forward) | `chain --depth --direction`, `read refs` + `chain --materialize` | **Herramienta** |
+| 3 | Browsing / diferenciar | `read top/show` (`--by-community`), `build` | mixto |
 | 4 | La query y la idea **mutan** (Bates: berrypicking) | refinar `--equation` / re-`seed` | **Humano** |
 | 5 | Organizar en evidencia (concept matrix) | `build` + `read` | Herramienta |
 | 6 | Sensemaking / tensiones | leer las redes | **Humano** |
-| 7 | Curar la biblioteca (berry *growing*) | `curate accept/reject/filter`, `snapshot create` | **Humano** decide |
+| 7 | Curar la biblioteca (berry *growing*) | `curate dump/apply/accept/reject/filter/tag`, `snapshot create` | **Humano** decide |
 | 8 | Monitorear (alertas de lo nuevo) | `chain --since` | Herramienta |
 
 ## El punto clave

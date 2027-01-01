@@ -80,4 +80,8 @@ python -c "import urllib.request as u;print(u.urlopen('https://api.openalex.org/
   la misma cuota. Si hay varias ecuaciones, sembralas en serie.
 - Antes de un forward o de un build con semillas aceptadas, `chain --preview`
   y `--budget N` (ver `forrajeo.md`).
+- `seed --preview` **usa la red** (2 requests por ecuación; `--batch`, 2 por
+  fila): también puede dar 429/401. Para razonar la query sin gastar cuota,
+  `--offline` (solo traduce). `hydrate` y `read refs` (sin `--no-network`)
+  también consultan OpenAlex.
 - Ante un 429, no reintentes en loop: cada reintento gasta más cuota.

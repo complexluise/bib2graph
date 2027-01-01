@@ -834,6 +834,82 @@ def test_skill_anti_drift_flags_detecta_flag_inventado() -> None:
     assert "--from-zotero" not in seed_opts
 
 
+#: Opciones transversales que ``comandos.md`` documenta una sola vez arriba.
+_OPTS_TRANSVERSALES = {"--json", "--source", "--help"}
+_ENTRADA_VERBO = re.compile(r"`b2g ([a-z]+)(?: ([a-z]+))?(?: [^`a-z][^`]*)?`")
+
+
+def _entradas_comandos_md() -> dict[tuple[str, str], set[str]]:
+    """Parsea ``## Verbos`` de ``reference/comandos.md``: ``(cmd, sub) → flags``.
+
+    Cada entrada es un bullet ``- `b2g <cmd> [<sub>]` [/ `b2g …`] — …`` con sus
+    líneas de continuación; los flags de la entrada valen para todos los verbos
+    de su encabezado (antes del ``—``).
+    """
+    text = (_skill_dir() / "reference" / "comandos.md").read_text(encoding="utf-8")
+    seccion = text.split("## Verbos", 1)[1].split("\n## ", 1)[0]
+    entradas: dict[tuple[str, str], set[str]] = {}
+    bullets = re.split(r"\n(?=- `b2g )", seccion)
+    for bullet in bullets:
+        if not bullet.startswith("- `b2g "):
+            continue
+        cabeza, _, cuerpo = bullet.partition(" — ")
+        flags = set(_FLAG.findall(cuerpo))
+        for cmd, sub in _ENTRADA_VERBO.findall(cabeza):
+            entradas[(cmd, sub)] = flags
+    return entradas
+
+
+def _verbos_cli() -> dict[tuple[str, str], set[str]]:
+    """``(cmd, sub) → flags largos`` de cada verbo hoja del CLI (introspección)."""
+    out: dict[tuple[str, str], set[str]] = {}
+    for name, obj in b2g.commands.items():  # type: ignore[attr-defined]
+        hojas = getattr(obj, "commands", None)
+        pares = [(sub, o) for sub, o in hojas.items()] if hojas else [("", obj)]
+        for sub, hoja in pares:
+            out[(name, sub)] = {
+                o
+                for p in hoja.params
+                for o in (*p.opts, *p.secondary_opts)
+                if o.startswith("--")
+            }
+    return out
+
+
+@pytest.mark.unit
+def test_comandos_md_cubre_todo_el_cli_y_nada_mas() -> None:
+    """``reference/comandos.md`` es el mapa completo de la CLI (0.18, #465).
+
+    - Cada verbo hoja del CLI tiene su entrada, y cada flag suyo (menos los
+      transversales ``--json``/``--source``) aparece en ella: una función nueva
+      no puede quedar fuera de la skill.
+    - Cada flag citado en una entrada existe en ese verbo (sin flags inventados
+      ni de otro verbo).
+    """
+    entradas = _entradas_comandos_md()
+    cli = _verbos_cli()
+    assert len(entradas) > 20, "¿Se rompió el parser de comandos.md?"
+
+    faltan_verbos = sorted(" ".join(k).strip() for k in cli.keys() - entradas.keys())
+    sobran_verbos = sorted(" ".join(k).strip() for k in entradas.keys() - cli.keys())
+    assert not faltan_verbos, (
+        f"Verbos del CLI sin entrada en comandos.md: {faltan_verbos}"
+    )
+    assert not sobran_verbos, (
+        f"Entradas de comandos.md que el CLI no tiene: {sobran_verbos}"
+    )
+
+    errores: list[str] = []
+    for key, flags_cli in sorted(cli.items()):
+        verbo = " ".join(key).strip()
+        citados = entradas[key]
+        for flag in sorted(flags_cli - _OPTS_TRANSVERSALES - citados):
+            errores.append(f"falta en comandos.md: b2g {verbo} {flag}")
+        for flag in sorted(citados - flags_cli):
+            errores.append(f"no existe en el CLI: b2g {verbo} {flag}")
+    assert not errores, "comandos.md desalineado con el CLI:\n" + "\n".join(errores)
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("skill", sorted(_VENDORED_SKILLS))
 def test_skill_referencias_citadas_existen_y_estan_indexadas(skill: str) -> None:

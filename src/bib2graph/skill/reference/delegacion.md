@@ -47,18 +47,20 @@ Entregable: <archivo y formato, p. ej. lotes/decision_lote_3.csv con columnas id
 
 Para corpus de cientos de candidatos:
 
-1. Orquestador: `b2g curate dump --scope candidates --out exports/curacion.csv`
-   y, con un script, agregá el abstract desde `exports/corpus.arrow`
-   (`b2g export --format arrow --no-network`) y partí en lotes
-   `lotes/lote_N.csv`.
+1. Orquestador: primero `b2g curate dedup` (y `--apply` con el OK del
+   usuario) para no repartir versiones duplicadas; después
+   `b2g curate dump --scope candidates --out exports/curacion.csv` (ya trae
+   `abstract`, `topics`, `work_type` y citas) y, con un script, partilo en
+   lotes `lotes/lote_N.csv`.
 2. Escribí los criterios de inclusión/exclusión con el usuario
    (`lotes/criterios.md`) antes de repartir.
 3. Cada subagente lee su lote y escribe `lotes/decision_lote_N.csv` con
    `id,decision,note` (`decision` ∈ `accepted|rejected|undecided`). No corre `b2g`.
-4. Orquestador: consolidá, marcá duplicados entre versiones (working paper vs
-   artículo, ES vs EN) y revisá con el usuario los dudosos.
+4. Orquestador: consolidá, marcá los duplicados que `curate dedup` no agrupa
+   (p. ej. la misma obra en ES y en EN) y revisá con el usuario los dudosos.
 5. Un solo `b2g curate apply lotes/decision_final.csv --by <curador>`: aplica
    en lote y muestra el progreso por fase.
 
 Capas extra (núcleo/contraste): columna `tags` del CSV (`nucleo | contraste`) o
 `b2g curate tag --tag nucleo --ids …`; después `b2g build --tag nucleo`.
+Detalle de selectores y etiquetas en `curacion.md`.

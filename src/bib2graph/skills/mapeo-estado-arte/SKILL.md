@@ -55,8 +55,9 @@ Tres compromisos (= qué hace a esto "riguroso"):
 - **uv** para todo (`uv tool install`, `uv run`). No uses el instalador de pip.
 - **OpenAlex**: configurá `OPENALEX_API_KEY` (sin key la cuota se agota y los seeds se
   truncan); no lances seeds/chains en paralelo (429 de cuenta con `Retry-After` de horas).
-  Solo `seed`, `chain`, `read refs` (sin `--no-network`) y la pasada cited_by de `build` (si
-  hay semillas aceptadas) tocan la red; todo lo demás corre offline del store.
+  Solo `seed` (también `--preview`, salvo con `--offline`), `chain`, `hydrate`, `read refs`
+  (sin `--no-network`) y la pasada cited_by de `build` (si hay semillas aceptadas) tocan la
+  red; todo lo demás corre offline del store.
 
 ## Cuándo esta skill y cuándo solo bib2graph
 
@@ -90,6 +91,9 @@ cada nodo (`pendiente | sembrado | particion-valida | muestreado | reportado`).
    bib2graph` y refrescá la skill con `b2g skill add --skill mapeo-estado-arte --force`
    (la skill viaja en el wheel: skill y CLI van siempre en la misma versión). Registrá la
    versión en `metodo.yaml → bib2graph_version`.
+   Una investigación de una versión anterior se migra sola al abrir el store (schema v5, sin
+   tocar la curación); completá las columnas nuevas que usan C y E con
+   `b2g hydrate --missing type,cited_by_count` y corré `b2g validate`.
 2. Verificá que `OPENALEX_API_KEY` esté definida (no la imprimas).
 3. Copiá `assets/metodo.yaml` y `assets/esquema-extraccion.yaml` a `config/` y **`scripts/*.py`
    a `<investigación>/scripts/`** (los scripts se corren desde ahí; el reporte registra su hash
@@ -117,10 +121,19 @@ Guardá las respuestas en `config/metodo.yaml` **antes** de ver resultados (pre-
 
 Seguí la guía de la skill `bib2graph`. Frases entre comillas, evitá términos polisémicos,
 ≤ 2–3 bloques AND. Conceptos genéricos AND-eados inundan con el dominio que más produce la
-palabra: usá **frases ancladas** o **anclas distintivas** del subcampo. Calibrá con
-`b2g seed --equation "…" --preview` (no gasta llamadas) y en un workspace desechable
-(`_test-…`) con `--max-results 50` → `b2g read list` → juzgar → refinar (2–4 iteraciones,
-todas en la bitácora). **Checkpoint 1**: la ecuación final la aprueba el usuario.
+palabra: usá **frases ancladas** o **anclas distintivas** del subcampo. Calibrá **sin
+sembrar**:
+
+- `b2g seed --preview --equation "…" --min-year 2010 --type article,review --language en,es`
+  → query traducida, **universo**, conteos por año y **top 10 por citas** (2 requests;
+  `--offline` solo traduce).
+- Variantes lado a lado: `b2g seed --preview --batch config/variantes.tsv --json` (TSV con
+  `label`, `query`, `types`, `languages`, `min_year`…; listas con `|`).
+- Juzgar → refinar (2–4 iteraciones, todas en la bitácora con su universo). Si el universo
+  supera `--max-results`, la siembra va a ser una muestra: subí el tope o acotá, y registralo.
+
+**Checkpoint 1**: la ecuación final (y su universo) la aprueba el usuario. Guardala en
+`config/` y registrá tipos, idiomas y años en `metodo.yaml`.
 
 ## El pipeline (por nodo)
 
@@ -129,11 +142,16 @@ Todo se corre **parado en la investigación** (`cd <investigación>`).
 ```bash
 # 1-4  corpus y red (bib2graph nativo)
 b2g init <investigación> && cd <investigación>          # o, en una carpeta existente: b2g init .
-b2g seed --equation "<v-final>" --email <email-del-usuario> --max-results 400
+b2g seed --equation "<v-final>" --label v-final --type article,review --email <email-del-usuario> --max-results 400
+#   varias ecuaciones (ES/PT, pilares): una seed por ecuación, en serie, cada una con su --label
+b2g status                                       # salud: % con refs/abstract/DOI, % en la red, idiomas, duplicados
+#   (opc.) completar faltantes: b2g hydrate --preview → b2g hydrate --missing abstract,references
 #   (opc.) versiones del mismo trabajo (preprint vs publicado): revisar y aplicar
 b2g curate dedup --preview
 b2g curate dedup --apply
-#   (opc.) curación: b2g curate dump → editar → b2g curate apply | accept/reject/filter
+#   (opc.) base intelectual que falta: b2g read refs --top 30 → candidatos al estrato dirigido
+#   (opc.) curación: b2g curate dump (trae abstract, topics, tags) → editar → b2g curate apply
+#          o por regla: b2g curate reject --query … | b2g curate filter --exclude-type "<tópico>"
 #   (opc.) capas: b2g curate tag --tag nucleo --ids <id> … (o un selector: --query, --year-gte…)
 #   (opc.) chaining: b2g chain --direction forward --budget 200
 b2g build --scope active --min-weight 1          # scope/min-weight = metodo.yaml (corpus.*)
@@ -277,18 +295,21 @@ el reporte. Solo si el usuario lo decide explícitamente: `uv run scripts/b_mues
 | Comando | Para qué |
 |---|---|
 | `b2g init <dir>` / `b2g init .` | crear/adoptar la investigación |
-| `b2g seed --equation … [--preview] [--native] [--email] [--max-results] [--min-year] [--max-year] [--exclude]` | sembrar / calibrar |
+| `b2g seed --equation … [--preview] [--offline] [--native] [--email] [--max-results] [--min-year] [--max-year] [--exclude] [--type] [--language] [--label]` | sembrar / calibrar (universo y top 10) |
+| `b2g seed --preview --batch variantes.tsv [--windows 2016,2022]` | comparar variantes de la ecuación |
 | `b2g seed --from-bib x.bib --resolve` | sembrar desde BibTeX |
 | `b2g chain --direction forward\|backward\|both [--preview] [--budget] [--scope]` | chaining (reemplaza al viejo `enrich`) |
 | `b2g chain --direction backward --materialize --min-scent N` | incorporar el canon citado como candidatos |
-| `b2g curate dump\|apply\|accept\|reject\|filter` | curación |
+| `b2g status` / `b2g validate` | salud del corpus (`health`) / consistencia del store |
+| `b2g hydrate --missing abstract,references [--preview]` | completar faltantes (también `type,cited_by_count` en stores migrados) |
+| `b2g curate dump\|apply\|accept\|reject\|filter` | curación (dump con abstract y tópicos; `--exclude-type` por tópico) |
 | `b2g curate dedup --preview` / `b2g curate dedup --apply` | versiones del mismo trabajo |
 | `b2g curate tag --tag X --ids … [--remove]` | capas y estrato dirigido |
 | `b2g build --scope active\|accepted\|all\|seeds --min-weight N [--tag X]` | redes |
 | `b2g export --format csv --fields …` | red con comunidad y metadatos por nodo → `exports/<red>/` |
 | `b2g export --format arrow --scope active --no-network --out-dir … [--tag X]` | corpus completo para los scripts |
 | `b2g status --json` | ecuaciones, conteos y bloque `health` |
-| `b2g read top --by-community --k N`, `b2g read refs --top N`, `b2g read list\|show\|stats` | lectura |
+| `b2g read top --by-community --k N`, `b2g read refs --top N`, `b2g read list\|show\|stats` | lectura (`read stats --group-by label\|type\|venue\|language`) |
 | `b2g snapshot create --label <nombre>` | congelar el corpus antes del informe (nunca pisa) |
 | `b2g skill add --skill mapeo-estado-arte [--force]` | instalar/refrescar esta skill |
 
