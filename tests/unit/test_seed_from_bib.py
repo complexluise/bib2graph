@@ -343,8 +343,6 @@ def test_run_seed_from_bib_sin_bibtexparser_lanza_dependency_error(
 
     # Simular ausencia de bibtexparser
     monkeypatch.setitem(sys.modules, "bibtexparser", None)  # type: ignore[call-overload]
-    monkeypatch.setitem(sys.modules, "bibtexparser.bparser", None)  # type: ignore[call-overload]
-    monkeypatch.setitem(sys.modules, "bibtexparser.customization", None)  # type: ignore[call-overload]
 
     with pytest.raises(DependencyError) as exc_info:
         run_seed_from_bib(store_path, bib_file)
@@ -368,8 +366,6 @@ def test_seed_from_bib_cli_sin_bibtexparser_emite_exit_3(
     bib_file = _make_bib_file(tmp_path, BIB_COMPLETO)
 
     monkeypatch.setitem(sys.modules, "bibtexparser", None)  # type: ignore[call-overload]
-    monkeypatch.setitem(sys.modules, "bibtexparser.bparser", None)  # type: ignore[call-overload]
-    monkeypatch.setitem(sys.modules, "bibtexparser.customization", None)  # type: ignore[call-overload]
 
     runner = CliRunner()
     result = runner.invoke(
