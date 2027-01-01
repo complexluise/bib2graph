@@ -33,7 +33,9 @@ Salud y completar:
   copiar.
 - `b2g hydrate` — completa lo vacío desde OpenAlex: `--missing
   abstract,references,type,cited_by_count,…` (default todo) · `--scope`
-  (default `active`) · `--preview` (cuenta sin red) · `--email`.
+  (default `active`) · `--preview` (cuenta sin red y estima requests) ·
+  `--budget N` (tope de requests; lo que no entra sigue en la próxima corrida) ·
+  `--email`.
 - `b2g curate dedup` — versiones del mismo trabajo (preprint/publicado, v1/v2):
   `--preview` (default) · `--apply` (rechaza las no canónicas con
   `duplicado_de:<id>`) · `--threshold` (0.90) · `--year-window` (1) · `--by`.
@@ -62,7 +64,8 @@ Redes:
 - `b2g chain` — `--direction backward|forward|both` (default `both`) ·
   `--depth 1` · `--max-citing` (default 50) · `--max-candidates` · `--preview` ·
   `--since 6m` (monitoreo) · origen acotado (excluyentes): `--ids` | `--top N` |
-  `--scope` · `--budget N` (avisa dónde cortó) · `--materialize` con
+  `--scope` · `--budget N` (la próxima corrida sigue por las semillas que
+  faltaban) · `--restart` (descarta ese avance) · `--materialize` con
   `--min-scent N` y/o `--max-candidates N` (el backward incorpora las
   referencias como candidatas) · `--email`.
 - `b2g build` — `--scope active|all|accepted|seeds` (default `active`) · `--tag`

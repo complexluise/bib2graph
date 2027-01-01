@@ -657,6 +657,7 @@ def run_seed_from_list(
             )
         resolved = [r for r in resolved if r["openalex_id"] in found]
         unresolved.sort(key=lambda u: int(u["line"]))
+    distinct = len({r["openalex_id"] for r in resolved})
 
     by_method: dict[str, int] = {}
     for r in resolved:
@@ -666,6 +667,7 @@ def run_seed_from_list(
             "path": str(list_path),
             "entries": len(entries),
             "resolved": len(resolved),
+            "distinct": distinct,
             "unresolved": len(unresolved),
             "by_method": by_method,
             "min_confidence": min_confidence,
@@ -754,6 +756,7 @@ def _preview_from_list(
     summary.update(
         {
             "resolved": len(resolution["resolved"]),
+            "distinct": len({r["openalex_id"] for r in resolution["resolved"]}),
             "unresolved": len(resolution["unresolved"]),
             "by_method": by_method,
         }
@@ -1077,7 +1080,7 @@ def _seed_preview_cmd(
         )
     else:
         render_authors_human(authors_block)
-        render_preview_human(data)
+        render_preview_human(data, equation=authors_path is None and not institutions)
 
 
 # Comando Click
@@ -1372,6 +1375,14 @@ def seed_cmd(
             "Debés especificar un modo: --equation '<texto>', --spec <equation.yaml>, "
             "--from-bib <archivo.bib>, --from-list <refs.txt>, --authors <roster.csv> "
             "o --institution <ROR> (o --batch <ecuaciones.tsv> con --preview)."
+        )
+    if anchored and (equation is not None or spec_path is not None):
+        raise UsageError(
+            "--authors/--institution siembran por un filtro nativo y no se "
+            "combinan con --equation/--spec. Para acotar una ecuación a una "
+            "institución, escribí el filtro nativo completo: b2g seed --native "
+            "--equation 'title_and_abstract.search:(…),"
+            "authorships.institutions.ror:https://ror.org/<ROR>'."
         )
     if len(active) > 1:
         raise UsageError(

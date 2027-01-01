@@ -26,6 +26,7 @@ __all__ = [
     "load_author_roster",
     "normalize_author_id",
     "normalize_orcid",
+    "parse_institutions",
     "parse_roster_csv",
     "parse_roster_text",
 ]
@@ -178,12 +179,8 @@ def authors_filter(author_ids: list[str]) -> str:
     return "authorships.author.id:" + "|".join(ids)
 
 
-def institution_filter(values: list[str]) -> str:
-    """Filtro de institución desde ROR (con o sin URL) o id ``I…`` de OpenAlex.
-
-    ROR → ``authorships.institutions.ror:https://ror.org/<ror>``; ``I…`` →
-    ``authorships.institutions.id:I…``. No se mezclan en un mismo ``seed``
-    (serían dos filtros en AND, no un OR).
+def parse_institutions(values: list[str]) -> tuple[str, list[str]]:
+    """``("ror", ["https://ror.org/…"])`` o ``("id", ["I…"])``, sin repetidos.
 
     Raises:
         ValueError: Si un valor no es ROR ni ``I…``, si se mezclan ambos tipos o
@@ -217,7 +214,22 @@ def institution_filter(values: list[str]) -> str:
     if rors:
         rors = list(dict.fromkeys(rors))
         _check_size(rors, "instituciones")
-        return "authorships.institutions.ror:" + "|".join(rors)
+        return "ror", rors
     inst_ids = list(dict.fromkeys(inst_ids))
     _check_size(inst_ids, "instituciones")
-    return "authorships.institutions.id:" + "|".join(inst_ids)
+    return "id", inst_ids
+
+
+def institution_filter(values: list[str]) -> str:
+    """Filtro de institución desde ROR (con o sin URL) o id ``I…`` de OpenAlex.
+
+    ROR → ``authorships.institutions.ror:https://ror.org/<ror>``; ``I…`` →
+    ``authorships.institutions.id:I…``. No se mezclan en un mismo ``seed``
+    (serían dos filtros en AND, no un OR).
+
+    Raises:
+        ValueError: Si un valor no es ROR ni ``I…``, si se mezclan ambos tipos o
+            si se supera ``MAX_FILTER_VALUES``.
+    """
+    kind, parsed = parse_institutions(values)
+    return f"authorships.institutions.{kind}:" + "|".join(parsed)
