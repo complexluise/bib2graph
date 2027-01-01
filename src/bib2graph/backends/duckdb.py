@@ -661,9 +661,9 @@ def _backup_before_migration(path: Path, from_version: str) -> Path:
 
 
 def _migration_notice(path: str, from_version: str, backup: Path) -> str:
-    """Aviso (una vez, en stderr) de la migración automática (ADR 0078)."""
+    """Aviso (una vez) de la migración automática (ADR 0078)."""
     return (
-        f"bib2graph: el store '{path}' se migró de schema v{from_version} a "
+        f"El store '{path}' se migró de schema v{from_version} a "
         f"v{_STORE_SCHEMA_VERSION}. Respaldo del original: '{backup}'. Versiones "
         "anteriores de bib2graph ya no abren el store migrado; para volver a una, "
         "usá el respaldo (renombralo al nombre del store)."
@@ -1088,12 +1088,15 @@ class DuckDBBackend:
         self._setup_or_close()
         if self.migration_backup is not None and from_version is not None:
             # ADR 0078: un solo aviso, en la apertura que migra (la próxima ve v5).
-            import sys
+            # Desde el CLI va a ``warnings`` del envelope (--json) o a stderr;
+            # usado como biblioteca, directo a stderr.
+            from bib2graph.service.notices import publish
 
-            print(
-                _migration_notice(self._path, from_version, self.migration_backup),
-                file=sys.stderr,
-            )
+            notice = _migration_notice(self._path, from_version, self.migration_backup)
+            if not publish(notice):
+                import sys
+
+                print(f"bib2graph: {notice}", file=sys.stderr)
         if table is not None:
             self._upsert_table(table)
 

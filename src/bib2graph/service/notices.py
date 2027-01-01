@@ -12,8 +12,11 @@ from __future__ import annotations
 
 __all__ = [
     "ANONYMOUS_OPENALEX",
+    "begin_run",
     "drain_notices",
+    "end_run",
     "note",
+    "publish",
     "reset_notices",
 ]
 
@@ -29,6 +32,8 @@ ENABLED = True
 
 _pending: list[str] = []
 _seen: set[str] = set()
+#: Corridas de un adaptador (CLI) en curso que publican los avisos al terminar.
+_depth = 0
 
 
 def note(text: str) -> None:
@@ -37,6 +42,38 @@ def note(text: str) -> None:
         return
     _seen.add(text)
     _pending.append(text)
+
+
+def publish(text: str) -> bool:
+    """Registra un aviso que **no** se puede perder (p. ej. la migración, ADR 0078).
+
+    A diferencia de :func:`note`, ignora ``ENABLED``.  Solo lo registra si hay
+    un adaptador publicando (:func:`begin_run`); si no (uso como biblioteca),
+    devuelve ``False`` y el llamador lo emite por su cuenta.
+
+    Returns:
+        ``True`` si el adaptador lo publicará (envelope o stderr).
+    """
+    if _depth == 0:
+        return False
+    if text not in _seen:
+        _seen.add(text)
+        _pending.append(text)
+    return True
+
+
+def begin_run() -> None:
+    """Un adaptador empieza a publicar avisos (anidable; la externa los reinicia)."""
+    global _depth
+    if _depth == 0:
+        reset_notices()
+    _depth += 1
+
+
+def end_run() -> None:
+    """Cierra la corrida abierta por :func:`begin_run`."""
+    global _depth
+    _depth = max(0, _depth - 1)
 
 
 def drain_notices() -> list[str]:

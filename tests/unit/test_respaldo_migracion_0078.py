@@ -186,8 +186,12 @@ def test_status_migra_con_respaldo_y_aviso_en_stderr(tmp_path: Path) -> None:
     assert res.exit_code == 0, res.output
     env = json.loads(res.stdout.strip().splitlines()[-1])
     assert env["data"]["store_schema_version"] == "5"
-    assert "se migró de schema v4 a v5" in res.stderr
-    assert res.stderr.count("se migró de schema") == 1
+    # Verificación pre-release 0.18 (V-4): con --json el aviso va al envelope,
+    # una sola vez, y no se repite en stderr.
+    avisos = [w for w in env["warnings"] if "se migró de schema v4 a v5" in w]
+    assert len(avisos) == 1
+    assert ".schema-v4.pre-v5.bak" in avisos[0]
+    assert "se migró de schema" not in res.stderr
     assert ws.library_path.with_name(
         ws.library_path.name + ".schema-v4.pre-v5.bak"
     ).is_file()
@@ -200,3 +204,26 @@ def test_archivo_invalido_falla_sin_respaldo(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         DuckDBStore(path)
     assert not any(".bak" in p.name for p in tmp_path.iterdir())
+
+
+def test_status_humano_avisa_la_migracion_en_stderr(tmp_path: Path) -> None:
+    from bib2graph.workspace import Workspace
+
+    ws = Workspace.init(tmp_path / "ws", "ws")
+    _v4_store(ws.library_path)
+
+    res = CliRunner().invoke(b2g, ["--workspace", str(ws.root), "status"])
+    assert res.exit_code == 0, res.output
+    assert res.stderr.count("se migró de schema v4 a v5") == 1
+    assert "se migró de schema" not in res.stdout
+
+
+def test_como_biblioteca_el_aviso_va_a_stderr(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "library.duckdb"
+    _v4_store(path)
+    capsys.readouterr()
+    DuckDBStore(path).close()
+    captured = capsys.readouterr()
+    assert captured.err.count("se migró de schema v4 a v5") == 1

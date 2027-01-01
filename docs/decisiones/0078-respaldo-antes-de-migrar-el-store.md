@@ -38,6 +38,9 @@ actualizar, pero nada lo recordaba en el momento de migrar.
   dónde quedó el respaldo y que versiones anteriores de bib2graph no abren el store migrado (para
   volver a una, se usa el respaldo con el nombre del store). Va a stderr para no romper el envelope
   `--json` de stdout, y sale una sola vez porque la apertura siguiente ya ve `"5"`.
+  *Precisión (verificación pre-release 0.18):* desde el CLI el aviso va por `service.notices`
+  (ADR 0076) — con `--json` sale en `warnings` del envelope (y no se repite en stderr); en modo
+  humano, por stderr como `Aviso: …`. Usado como biblioteca (sin CLI), sigue yendo a stderr.
 
 ## Consecuencias
 
