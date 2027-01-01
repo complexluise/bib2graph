@@ -63,6 +63,7 @@ _FIELDS = ",".join(
         "referenced_works",
         "primary_location",
         "type",
+        "primary_topic",
     ]
 )
 
@@ -336,6 +337,30 @@ def _oa_id_short(url: str | None) -> str | None:
     return url.rsplit("/", 1)[-1] or None
 
 
+def _primary_topic_areas(primary_topic: dict[str, Any] | None) -> list[str] | None:
+    """``research_areas`` desde el ``primary_topic`` de OpenAlex (ADR 0069 D2).
+
+    Devuelve los nombres del tópico primario y su jerarquía —``subfield``,
+    ``field`` y ``domain``— sin repetidos y en ese orden, para que
+    ``curate filter --type/--exclude-type`` pueda filtrar a cualquier nivel.
+    ``None`` si el work no trae tópico.
+    """
+    if not isinstance(primary_topic, dict):
+        return None
+    names: list[str] = []
+    levels: list[Any] = [
+        primary_topic,
+        primary_topic.get("subfield"),
+        primary_topic.get("field"),
+        primary_topic.get("domain"),
+    ]
+    for level in levels:
+        name = level.get("display_name") if isinstance(level, dict) else None
+        if name and name not in names:
+            names.append(str(name))
+    return names or None
+
+
 def _work_to_row(
     work: dict[str, Any],
     *,
@@ -457,7 +482,7 @@ def _work_to_row(
         Col.SOURCE: venue,
         Col.LANGUAGE: work.get("language"),
         Col.PUBLISHER: None,
-        Col.RESEARCH_AREAS: None,
+        Col.RESEARCH_AREAS: _primary_topic_areas(work.get("primary_topic")),
         Col.IS_SEED: is_seed,
         Col.CURATION_STATUS: CurationStatus.CANDIDATE,
         Col.PROVENANCE: ProvenanceEvent.dump_list([provenance_event]),

@@ -21,6 +21,10 @@ Selector declarativo (#308 — curación masiva sin enumerar ids):
     el selector (si no se da ningún criterio de selector, se usa solo
     ``ids``, comportamiento previo sin cambios).
 
+Etiquetas/capas de curación (ADR 0069, #440):
+  - ``tag_papers`` — agrega o quita etiquetas (tabla lateral ``paper_tags``)
+    con el mismo direccionamiento que ``accept_papers`` (ids + selector).
+
 Operaciones en lote (subidas desde cli/ en #155):
   - ``run_curate_dump`` — exporta corpus a CSV para revisión offline.
   - ``run_curate_from_csv`` — reimporta decisiones desde CSV.
@@ -35,6 +39,7 @@ son shims delgados que inyectan el reloj e invocan estas funciones.
 from __future__ import annotations
 
 import csv
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -56,15 +61,23 @@ CSV_COLUMNS = [
     "venue",
     "doi",
     "keywords",
+    "topics",
     "cited_by_count",
     "references_count",
     "is_seed",
     "openalex_url",
     "scent_score",
     "cluster",
+    "tags",
     "decision",
     "note",
+    "abstract",
 ]
+
+#: Columnas del dump que el usuario edita y que un re-dump sobre el mismo
+#: archivo conserva por id (ADR 0069 D3).  ``decision`` y ``tags`` no: salen
+#: del store (``curate apply`` ya las persistió).
+_USER_COLUMNS: frozenset[str] = frozenset({"note"})
 
 CSV_REQUIRED_COLUMNS: frozenset[str] = frozenset({"id", "decision"})
 
@@ -170,12 +183,29 @@ def _scent_score_display(row: dict[str, Any]) -> str:
     return ""
 
 
-def _row_to_csv_dict(row: dict[str, Any]) -> dict[str, str]:
-    """Convierte una fila del corpus al dict para el CSV de curación."""
+def _list_len_display(value: Any) -> str:
+    """Largo de una columna lista como texto; ``""`` si está vacía o es nula."""
+    return str(len(value)) if isinstance(value, list) and value else ""
+
+
+def _row_to_csv_dict(
+    row: dict[str, Any], tags: list[str] | None = None
+) -> dict[str, str]:
+    """Convierte una fila del corpus al dict para el CSV de curación.
+
+    ``cited_by_count``/``references_count`` son los largos de ``cited_by_id``/
+    ``references_id`` (los citantes/referencias que el store conoce; misma
+    medida que ``--min-citations``).  ``topics`` = ``research_areas`` (para
+    OpenAlex: tópico primario, subfield, field y dominio; ADR 0069 D2).
+    """
+    from bib2graph.tags import format_tags_cell
+
     status = str(row.get(Col.CURATION_STATUS, CurationStatus.CANDIDATE))
     decision = _STATUS_TO_DECISION.get(status, "undecided")
     is_seed_val = row.get(Col.IS_SEED)
     is_seed_str = str(is_seed_val) if is_seed_val is not None else ""
+    areas = row.get(Col.RESEARCH_AREAS)
+    topics = " | ".join(str(a) for a in areas if a) if isinstance(areas, list) else ""
 
     return {
         "id": str(row.get(Col.ID) or ""),
@@ -186,15 +216,48 @@ def _row_to_csv_dict(row: dict[str, Any]) -> dict[str, str]:
         "venue": str(row.get(Col.SOURCE) or ""),
         "doi": str(row.get(Col.DOI) or ""),
         "keywords": _keywords_display(row),
-        "cited_by_count": "",  # no en el schema canónico
-        "references_count": "",  # no en el schema canónico
+        "topics": topics,
+        "cited_by_count": _list_len_display(row.get(Col.CITED_BY_ID)),
+        "references_count": _list_len_display(row.get(Col.REFERENCES_ID)),
         "is_seed": is_seed_str,
         "openalex_url": _openalex_url(row),
         "scent_score": _scent_score_display(row),
         "cluster": "",  # reservado para integración con redes
+        "tags": format_tags_cell(tags or []),
         "decision": decision,
         "note": "",
+        "abstract": str(row.get(Col.ABSTRACT) or ""),
     }
+
+
+def _read_user_columns(
+    csv_path: Path,
+) -> tuple[list[str], dict[str, dict[str, str]]]:
+    """Columnas del usuario de un CSV de curación previo (ADR 0069 D3).
+
+    Devuelve ``(extras, valores_por_id)``: ``extras`` son las columnas que no
+    son de ``CSV_COLUMNS`` (en el orden del archivo) y ``valores_por_id`` las
+    celdas de ``extras`` + ``note`` de cada id.  Archivo ausente o ilegible →
+    ``([], {})`` (un re-dump nunca falla por el archivo viejo).
+    """
+    if not csv_path.exists():
+        return [], {}
+    try:
+        with open(csv_path, newline="", encoding="utf-8-sig") as f:
+            reader = csv.DictReader(f)
+            fields = list(reader.fieldnames or [])
+            if "id" not in fields:
+                return [], {}
+            extras = [c for c in fields if c and c not in CSV_COLUMNS]
+            keep = [*extras, *(c for c in fields if c in _USER_COLUMNS)]
+            values = {
+                str(r.get("id") or ""): {c: r.get(c) or "" for c in keep}
+                for r in reader
+                if r.get("id")
+            }
+    except (OSError, csv.Error, UnicodeDecodeError):
+        return [], {}
+    return extras, values
 
 
 def _filter_table_by_scope(table: Any, scope: str) -> Any:
@@ -267,6 +330,7 @@ def run_curate_dump(
         all_table = corpus.to_arrow()
         table = _filter_table_by_scope(all_table, effective_scope)
         rows = table.to_pylist()
+        tags_by_id = store.backend.load_tags()
     finally:
         store.close()
 
@@ -283,16 +347,24 @@ def run_curate_dump(
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
+    # ADR 0069 D3: re-dumpear sobre el mismo archivo conserva, por id, la
+    # ``note`` y las columnas libres que el usuario agregó (su matriz propia).
+    extras, user_values = _read_user_columns(out_path)
+    columns = [*CSV_COLUMNS, *extras]
+
     with open(out_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=CSV_COLUMNS)
+        writer = csv.DictWriter(f, fieldnames=columns)
         writer.writeheader()
         for row in rows:
-            writer.writerow(_row_to_csv_dict(row))
+            record = _row_to_csv_dict(row, tags_by_id.get(str(row.get(Col.ID))))
+            record.update(user_values.get(record["id"], {}))
+            writer.writerow(record)
 
     return {
         "csv_path": str(out_path),
         "papers_exported": len(rows),
-        "columns": CSV_COLUMNS,
+        "columns": columns,
+        "user_columns_kept": extras,
     }
 
 
@@ -304,6 +376,7 @@ def run_curate_from_csv(
     legacy_provider: Provider | str | None = None,
     by: str = "cli",
     decided_at: datetime | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Reimporta decisiones de curación desde un CSV al corpus.
 
@@ -315,6 +388,14 @@ def run_curate_from_csv(
       - ``accepted``  → ``Corpus.accept``
       - ``rejected``  → ``Corpus.reject``
       - ``undecided`` → no-op
+
+    Columna ``tags`` (opcional, ADR 0069 D1): si el CSV la trae, las etiquetas
+    de cada id encontrado quedan **exactamente** como dice su celda
+    (``"nucleo | contraste"``; vacía = sin etiquetas).  Sin la columna, las
+    etiquetas no se tocan.
+
+    Lote (ADR 0069 D4): cada decisión es un único UPDATE set-based en una
+    transacción; ``progress`` (opcional) recibe un mensaje por fase.
 
     Idempotente: reimportar el mismo CSV produce el mismo estado final.
 
@@ -365,6 +446,19 @@ def run_curate_from_csv(
                 )
             rows.append(row)
 
+    # ADR 0069 D1: la columna ``tags`` es opcional; si está, se valida antes de
+    # abrir el store (un error de formato no deja el apply a medias).
+    has_tags = "tags" in fieldnames
+    wanted_tags: dict[str, list[str]] = {}
+    if has_tags:
+        from bib2graph.tags import parse_tags_cell
+
+        for i, row in enumerate(rows, start=2):
+            try:
+                wanted_tags[row["id"]] = parse_tags_cell(row.get("tags"))
+            except ValueError as exc:
+                raise DataError(f"Línea {i}: columna 'tags' inválida: {exc}") from exc
+
     if not rows:
         return {
             "accepted_count": 0,
@@ -372,13 +466,23 @@ def run_curate_from_csv(
             "skipped_count": 0,
             "not_found_count": 0,
             "total_rows": 0,
+            "tags_updated_count": 0,
         }
+
+    def _report(msg: str) -> None:
+        if progress is not None:
+            progress(msg)
 
     to_accept = [r["id"] for r in rows if r["decision"].strip().lower() == "accepted"]
     to_reject = [r["id"] for r in rows if r["decision"].strip().lower() == "rejected"]
     skipped = len(rows) - len(to_accept) - len(to_reject)
+    _report(
+        f"CSV leído: {len(rows)} filas ({len(to_accept)} accepted, "
+        f"{len(to_reject)} rejected, {skipped} undecided)."
+    )
 
     curated_backend_close = None
+    tags_updated = 0
     path = Path(store_path)
     store = _open_writable(path, provider, legacy_provider)
     try:
@@ -392,12 +496,23 @@ def run_curate_from_csv(
         not_found = [id_ for id_ in (to_accept + to_reject) if id_ not in existing_ids]
 
         if to_accept_found:
+            _report(f"Aplicando {len(to_accept_found)} aceptados en lote…")
             corpus = corpus.accept(to_accept_found, by=by, decided_at=decided_at)
         if to_reject_found:
+            _report(f"Aplicando {len(to_reject_found)} rechazados en lote…")
             corpus = corpus.reject(to_reject_found, by=by, decided_at=decided_at)
 
+        _report("Persistiendo en la biblioteca…")
         curated_backend_close = getattr(corpus._backend, "close", None)
         store.persist(corpus)
+
+        if has_tags:
+            _report("Actualizando etiquetas…")
+            tags_updated = store.backend.set_tags(
+                {k: v for k, v in wanted_tags.items() if k in existing_ids},
+                by=by,
+                tagged_at=decided_at.isoformat() if decided_at is not None else None,
+            )
     finally:
         if curated_backend_close is not None:
             curated_backend_close()
@@ -409,7 +524,43 @@ def run_curate_from_csv(
         "skipped_count": skipped,
         "not_found_count": len(not_found),
         "total_rows": len(rows),
+        "tags_updated_count": tags_updated,
     }
+
+
+def _build_criteria(
+    *,
+    year_gte: int | None = None,
+    year_lte: int | None = None,
+    language: list[str] | None = None,
+    type_in: list[str] | None = None,
+    exclude_type: list[str] | None = None,
+    min_citations: int | None = None,
+) -> list[Any]:
+    """Criterios PRISMA de los flags de ``curate`` (fuente única filter/selector).
+
+    ``type_in``/``exclude_type`` operan sobre ``research_areas`` (``in`` /
+    ``not_in``); para OpenAlex es el tópico primario con su subfield, field y
+    dominio (ADR 0069 D2).  ``exclude_type`` conserva los papers sin tópico.
+    """
+    from bib2graph.filters.prisma import FilterCriterion
+
+    criteria: list[FilterCriterion] = []
+    if year_gte is not None:
+        criteria.append(FilterCriterion(field="year", op="gte", value=year_gte))
+    if year_lte is not None:
+        criteria.append(FilterCriterion(field="year", op="lte", value=year_lte))
+    if language:
+        criteria.append(FilterCriterion(field="language", op="in", value=language))
+    if type_in:
+        criteria.append(FilterCriterion(field="type", op="in", value=type_in))
+    if exclude_type:
+        criteria.append(FilterCriterion(field="type", op="not_in", value=exclude_type))
+    if min_citations is not None:
+        criteria.append(
+            FilterCriterion(field="min_citations", op="gte", value=min_citations)
+        )
+    return criteria
 
 
 def filter_corpus(
@@ -421,6 +572,7 @@ def filter_corpus(
     year_lte: int | None = None,
     language: list[str] | None = None,
     type_in: list[str] | None = None,
+    exclude_type: list[str] | None = None,
     min_citations: int | None = None,
     decided_at: datetime | None = None,
 ) -> dict[str, Any]:
@@ -454,27 +606,22 @@ def filter_corpus(
         StoreError: Si el store está bloqueado.
     """
     from bib2graph.cycle import apply_transition
-    from bib2graph.filters.prisma import FilterCriterion, apply_filters
+    from bib2graph.filters.prisma import apply_filters
 
-    criteria: list[FilterCriterion] = []
-
-    if year_gte is not None:
-        criteria.append(FilterCriterion(field="year", op="gte", value=year_gte))
-    if year_lte is not None:
-        criteria.append(FilterCriterion(field="year", op="lte", value=year_lte))
-    if language:
-        criteria.append(FilterCriterion(field="language", op="in", value=language))
-    if type_in:
-        criteria.append(FilterCriterion(field="type", op="in", value=type_in))
-    if min_citations is not None:
-        criteria.append(
-            FilterCriterion(field="min_citations", op="gte", value=min_citations)
-        )
+    criteria = _build_criteria(
+        year_gte=year_gte,
+        year_lte=year_lte,
+        language=language,
+        type_in=type_in,
+        exclude_type=exclude_type,
+        min_citations=min_citations,
+    )
 
     if not criteria:
         raise DataError(
             "Debés especificar al menos un criterio de filtro: "
-            "--year-gte, --year-lte, --language, --type, o --min-citations."
+            "--year-gte, --year-lte, --language, --type, --exclude-type o "
+            "--min-citations."
         )
 
     path = Path(store_path)
@@ -524,6 +671,7 @@ def select_ids_by_predicate(
     year_lte: int | None = None,
     language: list[str] | None = None,
     type_in: list[str] | None = None,
+    exclude_type: list[str] | None = None,
     min_citations: int | None = None,
 ) -> list[str]:
     """Resuelve los ids del corpus que matchean un selector declarativo (#308).
@@ -548,21 +696,16 @@ def select_ids_by_predicate(
         criterios dados. Si no se da ningún criterio, devuelve ``[]`` (un
         selector vacío no selecciona todo el corpus implícitamente).
     """
-    from bib2graph.filters.prisma import FilterCriterion, passes_all
+    from bib2graph.filters.prisma import passes_all
 
-    criteria: list[FilterCriterion] = []
-    if year_gte is not None:
-        criteria.append(FilterCriterion(field="year", op="gte", value=year_gte))
-    if year_lte is not None:
-        criteria.append(FilterCriterion(field="year", op="lte", value=year_lte))
-    if language:
-        criteria.append(FilterCriterion(field="language", op="in", value=language))
-    if type_in:
-        criteria.append(FilterCriterion(field="type", op="in", value=type_in))
-    if min_citations is not None:
-        criteria.append(
-            FilterCriterion(field="min_citations", op="gte", value=min_citations)
-        )
+    criteria = _build_criteria(
+        year_gte=year_gte,
+        year_lte=year_lte,
+        language=language,
+        type_in=type_in,
+        exclude_type=exclude_type,
+        min_citations=min_citations,
+    )
 
     if query is None and not criteria:
         return []
@@ -588,6 +731,7 @@ def _has_selector(
     language: list[str] | None,
     type_in: list[str] | None,
     min_citations: int | None,
+    exclude_type: list[str] | None = None,
 ) -> bool:
     """``True`` si al menos un criterio de selector fue provisto."""
     return not (
@@ -596,6 +740,7 @@ def _has_selector(
         and year_lte is None
         and not language
         and not type_in
+        and not exclude_type
         and min_citations is None
     )
 
@@ -613,6 +758,7 @@ def accept_papers(
     year_lte: int | None = None,
     language: list[str] | None = None,
     type_in: list[str] | None = None,
+    exclude_type: list[str] | None = None,
     min_citations: int | None = None,
 ) -> dict[str, Any]:
     """Marca los papers dados como ``accepted`` y persiste.
@@ -654,13 +800,14 @@ def accept_papers(
         year_lte=year_lte,
         language=language,
         type_in=type_in,
+        exclude_type=exclude_type,
         min_citations=min_citations,
     )
     if not ids and not selector_active:
         raise DataError(
             "Debés especificar al menos un ID (--ids) o un criterio de "
             "selector (--query, --year-gte, --year-lte, --language, --type, "
-            "--min-citations)."
+            "--exclude-type, --min-citations)."
         )
 
     path = Path(store_path)
@@ -690,6 +837,7 @@ def accept_papers(
                 year_lte=year_lte,
                 language=language,
                 type_in=type_in,
+                exclude_type=exclude_type,
                 min_citations=min_citations,
             )
 
@@ -723,6 +871,7 @@ def reject_papers(
     year_lte: int | None = None,
     language: list[str] | None = None,
     type_in: list[str] | None = None,
+    exclude_type: list[str] | None = None,
     min_citations: int | None = None,
 ) -> dict[str, Any]:
     """Marca los papers dados como ``rejected`` y persiste.
@@ -760,13 +909,14 @@ def reject_papers(
         year_lte=year_lte,
         language=language,
         type_in=type_in,
+        exclude_type=exclude_type,
         min_citations=min_citations,
     )
     if not ids and not selector_active:
         raise DataError(
             "Debés especificar al menos un ID (--ids) o un criterio de "
             "selector (--query, --year-gte, --year-lte, --language, --type, "
-            "--min-citations)."
+            "--exclude-type, --min-citations)."
         )
 
     path = Path(store_path)
@@ -796,6 +946,7 @@ def reject_papers(
                 year_lte=year_lte,
                 language=language,
                 type_in=type_in,
+                exclude_type=exclude_type,
                 min_citations=min_citations,
             )
 
@@ -812,6 +963,123 @@ def reject_papers(
     return {
         "rejected_count": len(all_ids),
         "ids": all_ids,
+        "selector_matched_count": len(selector_ids),
+    }
+
+
+def tag_papers(
+    store_path: str | Path,
+    ids: list[str],
+    *,
+    tags: list[str],
+    remove: bool = False,
+    provider: Provider | str = DEFAULT_PROVIDER,
+    legacy_provider: Provider | str | None = None,
+    by: str = "api",
+    tagged_at: datetime | None = None,
+    query: str | None = None,
+    year_gte: int | None = None,
+    year_lte: int | None = None,
+    language: list[str] | None = None,
+    type_in: list[str] | None = None,
+    exclude_type: list[str] | None = None,
+    min_citations: int | None = None,
+) -> dict[str, Any]:
+    """Agrega (o quita, con ``remove``) etiquetas a papers (ADR 0069 D1).
+
+    Mismo direccionamiento que ``accept_papers``: la UNIÓN de ``ids``
+    explícitos (id interno, DOI o source_id) y lo que matchea el selector.
+    Las etiquetas son ortogonales a la decisión: no cambian el
+    ``curation_status`` ni transicionan el CycleState.  Idempotente.
+
+    Args:
+        store_path: Ruta al archivo ``.duckdb``.
+        ids: Ids a etiquetar (puede ser vacía si se usa selector).
+        tags: Etiquetas (se normalizan: minúsculas, sin espacios extremos).
+        remove: ``True`` = quitar las etiquetas en vez de agregarlas.
+        by: Quién etiqueta.
+        tagged_at: Timestamp inyectado por el llamador (R2/ADR 0017).
+        query, year_gte, year_lte, language, type_in, exclude_type,
+            min_citations: Selector (ver ``select_ids_by_predicate``).
+
+    Returns:
+        Dict con ``tags``, ``ids`` (afectados, ordenados), ``papers_count``,
+        ``changed_count`` (pares id-etiqueta agregados o quitados),
+        ``selector_matched_count`` y ``action`` (``"add"``/``"remove"``).
+
+    Raises:
+        DataError: Sin etiquetas válidas, sin ``ids`` ni selector, o algún id
+            explícito inexistente.
+        StoreError: Si el store está bloqueado.
+    """
+    from bib2graph.tags import normalize_tags
+
+    try:
+        norm_tags = normalize_tags(tags)
+    except ValueError as exc:
+        raise DataError(f"Etiqueta inválida: {exc}") from exc
+    if not norm_tags:
+        raise DataError("Debés especificar al menos una etiqueta (--tag).")
+
+    selector_active = _has_selector(
+        query=query,
+        year_gte=year_gte,
+        year_lte=year_lte,
+        language=language,
+        type_in=type_in,
+        exclude_type=exclude_type,
+        min_citations=min_citations,
+    )
+    if not ids and not selector_active:
+        raise DataError(
+            "Debés especificar al menos un ID (--ids) o un criterio de "
+            "selector (--query, --year-gte, --year-lte, --language, --type, "
+            "--exclude-type, --min-citations)."
+        )
+
+    store = _open_writable(Path(store_path), provider, legacy_provider)
+    try:
+        rows = store.load().to_arrow().to_pylist()
+        resolved_ids: list[str] = []
+        if ids:
+            resolved_ids, missing = resolve_idents(rows, ids)
+            if missing:
+                raise DataError(
+                    f"IDs no encontrados en el corpus: {missing}. "
+                    "Verificá los ids con 'b2g read list' o 'b2g status'. "
+                    "curate acepta id interno, DOI o source_id (igual que 'read show')."
+                )
+        selector_ids: list[str] = []
+        if selector_active:
+            selector_ids = select_ids_by_predicate(
+                rows,
+                query=query,
+                year_gte=year_gte,
+                year_lte=year_lte,
+                language=language,
+                type_in=type_in,
+                exclude_type=exclude_type,
+                min_citations=min_citations,
+            )
+        all_ids = sorted(set(resolved_ids) | set(selector_ids))
+        if remove:
+            changed = store.backend.remove_tags(all_ids, norm_tags)
+        else:
+            changed = store.backend.add_tags(
+                all_ids,
+                norm_tags,
+                by=by,
+                tagged_at=tagged_at.isoformat() if tagged_at is not None else None,
+            )
+    finally:
+        store.close()
+
+    return {
+        "action": "remove" if remove else "add",
+        "tags": norm_tags,
+        "ids": all_ids,
+        "papers_count": len(all_ids),
+        "changed_count": changed,
         "selector_matched_count": len(selector_ids),
     }
 

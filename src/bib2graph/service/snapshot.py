@@ -20,7 +20,8 @@ el shim ``b2g restore`` también delega acá (fuente única — ADR 0038 §163).
 from __future__ import annotations
 
 import json
-from datetime import datetime
+import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -201,12 +202,80 @@ def _load_lanes(
     return Corpus(InMemoryBackend(table), manifest), []
 
 
+#: Archivo hermano del snapshot con las etiquetas de curación (ADR 0069 D5).
+TAGS_FILENAME = "tags.parquet"
+
+_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+def _validate_label(label: str) -> str:
+    """Valida ``--label``: nombre de carpeta portable (sin separadores ni ``..``)."""
+    if not _LABEL_RE.match(label) or ".." in label:
+        raise DataError(
+            f"--label inválido: {label!r}. Usá letras, dígitos, '.', '_' o '-' "
+            "(hasta 100 caracteres, sin '/' ni '..'), p. ej. 'ronda-2-curada'."
+        )
+    return label
+
+
+def _resolve_snapshot_dir(
+    *,
+    out_dir: Path | None,
+    snapshots_dir: Path | None,
+    label: str | None,
+    created_at: datetime | None,
+    corpus_hash: str,
+) -> Path:
+    """Carpeta destino de ``snapshot create`` (ADR 0069 D5).
+
+    - ``out_dir`` sin ``label``: esa carpeta tal cual (pedido explícito).
+    - Si no: subcarpeta de ``out_dir`` (o ``snapshots_dir``) llamada ``label``
+      o, sin label, ``<AAAAMMDD-HHMMSS>-<hash8>`` — nunca pisa un snapshot
+      previo: un ``label`` ocupado es error; un nombre automático ocupado
+      suma sufijo ``-2``, ``-3``…
+    """
+    if out_dir is not None and label is None:
+        return out_dir
+    base = out_dir if out_dir is not None else snapshots_dir
+    if base is None:
+        raise DataError("snapshot create necesita --out-dir o un workspace.")
+    if label is not None:
+        target = base / _validate_label(label)
+        if (target / "corpus.parquet").exists():
+            raise DataError(
+                f"Ya existe un snapshot con --label {label!r} en '{target}'. "
+                "Elegí otro --label: snapshot create nunca pisa uno anterior."
+            )
+        return target
+    stamp = (created_at or datetime.now(UTC)).strftime("%Y%m%d-%H%M%S")
+    name = f"{stamp}-{corpus_hash[:8]}"
+    target = base / name
+    n = 2
+    while (target / "corpus.parquet").exists():
+        target = base / f"{name}-{n}"
+        n += 1
+    return target
+
+
+def _tags_snapshot_table(store_path: Path, legacy: Provider) -> pa.Table:
+    """Tabla ``paper_tags`` del store (las etiquetas son del paper, no del carril)."""
+    store = _open_store(store_path, legacy, legacy)
+    try:
+        table: pa.Table = store.backend.tags_table()
+        return table
+    finally:
+        store.close()
+
+
 def run_snapshot(
     store_path: str | Path,
     *,
-    out_dir: str | Path,
+    out_dir: str | Path | None = None,
     provider: Provider | None = None,
     legacy_provider: Provider | None = None,
+    snapshots_dir: str | Path | None = None,
+    label: str | None = None,
+    created_at: datetime | None = None,
 ) -> dict[str, Any]:
     """Exporta una foto sellada del workspace (o de un carril).
 
@@ -216,43 +285,95 @@ def run_snapshot(
     ADR 0059 D1: sin ``provider`` el snapshot lleva **todos** los carriles
     (la columna ``provider`` distingue cada fila; PK ``(id, provider)``).
 
+    ADR 0069 D5: cada snapshot va a su propia carpeta y nunca pisa uno
+    anterior (ver ``_resolve_snapshot_dir``); si el store tiene etiquetas de
+    curación, viajan en ``tags.parquet`` junto al corpus.
+
     Args:
         store_path: Ruta al archivo ``.duckdb``.
-        out_dir: Directorio destino del snapshot.
+        out_dir: Carpeta exacta del snapshot (sin ``label``) o base donde crear
+            la subcarpeta ``label``.
         provider: Carril a fotografiar solo.  ``None`` = todos los carriles.
         legacy_provider: Carril con el que se etiqueta un store v1 si abrirlo
             lo migra (``workspace.json.source``; D2.4).  ``None`` = ``provider``
             o, si tampoco hay, ``openalex``.
+        snapshots_dir: Base por defecto (``<workspace>/snapshots/``) cuando no
+            hay ``out_dir``.
+        label: Nombre de la subcarpeta del snapshot (error si ya existe).
+        created_at: Instante inyectado por el llamador (R2) para el nombre
+            automático ``<AAAAMMDD-HHMMSS>-<hash8>``.
 
     Returns:
-        Dict con ``snapshot_dir``, ``corpus_hash``, ``total_papers``,
-        ``schema_version``, ``maturity`` y ``providers`` (``{carril: papers}``).
+        Dict con ``snapshot_dir``, ``label``, ``corpus_hash``, ``total_papers``,
+        ``tags_count``, ``schema_version``, ``maturity`` y ``providers``
+        (``{carril: papers}``).
 
     Raises:
+        DataError: ``label`` inválido u ocupado, o sin destino.
         StoreError: Si el store está bloqueado o no se puede abrir.
     """
+    import pyarrow.parquet as pq
+
     from bib2graph.service.maturity import compute_maturity
 
     path = Path(store_path)
     legacy = legacy_provider or provider or DEFAULT_PROVIDER
+    if label is not None:
+        _validate_label(label)
     lanes = [provider] if provider is not None else _store_lanes(path, legacy)
     corpus, stores = _load_lanes(path, lanes or [legacy], legacy)
     try:
-        snap = corpus.snapshot(Path(out_dir))
+        target = _resolve_snapshot_dir(
+            out_dir=Path(out_dir) if out_dir is not None else None,
+            snapshots_dir=Path(snapshots_dir) if snapshots_dir is not None else None,
+            label=label,
+            created_at=created_at,
+            corpus_hash=_hash_of(corpus),
+        )
+        snap = corpus.snapshot(target)
         maturity = compute_maturity(corpus, scope="all", empty_network_kinds=[])
         providers = _lane_counts(corpus.to_arrow())
         total = len(corpus)
     finally:
         for store in stores:
             store.close()
+    tags = _tags_snapshot_table(path, legacy)
+    if len(tags) > 0:
+        pq.write_table(tags, snap.path / TAGS_FILENAME)
     return {
         "snapshot_dir": str(snap.path),
+        "label": label,
         "corpus_hash": snap.manifest.corpus_hash,
         "total_papers": total,
+        "tags_count": len(tags),
         "schema_version": snap.manifest.schema_version,
         "maturity": maturity,
         "providers": providers,
     }
+
+
+def _hash_of(corpus: Corpus) -> str:
+    """``corpus_hash`` del contenido (para nombrar la carpeta antes de escribir)."""
+    from bib2graph.backends.memory import compute_corpus_hash
+
+    return compute_corpus_hash(corpus.to_arrow())
+
+
+def _restore_tags_from_sibling(store: DuckDBStore, corpus_path: Path) -> int:
+    """Re-persiste ``tags.parquet`` hermano del parquet restaurado (ADR 0069 D5).
+
+    Graceful: sin archivo (snapshot anterior o parquet suelto) no hace nada.
+    Suma etiquetas (no borra las que el workspace destino ya tenga).
+
+    Returns:
+        Pares ``(id, etiqueta)`` nuevos.
+    """
+    import pyarrow.parquet as pq
+
+    tags_path = corpus_path.parent / TAGS_FILENAME
+    if not tags_path.exists():
+        return 0
+    return store.backend.import_tags(pq.read_table(tags_path).to_pylist())
 
 
 def run_restore(
@@ -368,6 +489,7 @@ def run_restore(
     new_state: CycleState | None = None
     new_round = 0
     total_papers = 0
+    tags_restored = 0
     for lane, incoming in incoming_by_lane.items():
         store = _open_store(Path(store_path), lane, provider)
         try:
@@ -398,6 +520,8 @@ def run_restore(
                 _restore_equations_from_sibling_manifest(
                     store, resolved, lane if len(lanes) == 1 else provider
                 )
+                # ADR 0069 D5: las etiquetas son del paper (no del carril): una vez.
+                tags_restored = _restore_tags_from_sibling(store, resolved)
             # ADR 0053 Corte 2: source_id → external_ids[engine]. Idempotente y al
             # final: si algo falla antes, la próxima ingesta lo rellena.
             store.register_external_ids(merged_deduped)
@@ -412,6 +536,7 @@ def run_restore(
         "total_papers": total_papers,
         "state": str(new_state),
         "round": new_round,
+        "tags_restored": tags_restored,
         "providers": {
             lane.value: len(incoming) for lane, incoming in incoming_by_lane.items()
         },

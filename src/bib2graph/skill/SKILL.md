@@ -228,18 +228,23 @@ los verbos de trabajo: `seed`, `chain`, `curate`, `build`, `read`, `export`,
   · origen acotado (excluyentes): `--ids` | `--top N` |
   `--scope active|all|accepted|seeds` · `--budget N` (tope de llamadas HTTP)
 - `curate dump` (`--scope candidates|seeds|all`, `--out`; escribe
-  `exports/curacion.csv`) · `curate apply <csv>` · `curate accept|reject`
-  (`--ids`, `--query`, `--year-gte/--year-lte`, `--language`, `--type`,
-  `--min-citations`) · `curate filter` (los mismos filtros, sin `--ids`/`--query`)
-- `build` — `--scope active|all|accepted|seeds` (default `active`) · `--spec` ·
-  `--min-weight` · `--max-citing` · `--thesaurus` · `--out-dir`
-- `read list` (`--query`, `--status`, `--seeds|--candidates`, `--year`) ·
+  `exports/curacion.csv` con `abstract`, `topics`, `tags`; re-dumpear conserva
+  tus columnas y `note`) · `curate apply <csv>` (también aplica la columna `tags`)
+  · `curate accept|reject` (`--ids`, `--query`, `--year-gte/--year-lte`,
+  `--language`, `--type`, `--exclude-type`, `--min-citations`) · `curate tag
+  --tag nucleo` (capas propias; mismo direccionamiento, `--remove` las quita) ·
+  `curate filter` (los mismos filtros, sin `--ids`/`--query`; `--exclude-type`
+  saca un tópico/subfield de OpenAlex)
+- `build` — `--scope active|all|accepted|seeds` (default `active`) · `--tag` ·
+  `--spec` · `--min-weight` · `--max-citing` · `--thesaurus` · `--out-dir`
+- `read list` (`--query`, `--status`, `--seeds|--candidates`, `--year`, `--tag`) ·
   `read stats --group-by status|year|is_seed|language|provider` (`provider` cuenta
   todos los carriles) · `read show --id` · `read top` (`--top N`, `--kind`,
   `--scope`, default `active`)
-- `export` — `--format graphml|csv|arrow|bibtex` · `--scope` · `--network-type` ·
-  `--no-network` · `--out-dir`
-- `snapshot create` · `snapshot restore --from-corpus` · `status` · `validate` ·
+- `export` — `--format graphml|csv|arrow|bibtex` · `--scope` · `--tag` ·
+  `--network-type` · `--no-network` · `--out-dir`
+- `snapshot create` (`--label`; nunca pisa uno anterior) · `snapshot restore
+  --from-corpus` · `status` · `validate` ·
   `schema` · `skill add`
 
 Para cualquier flag, `b2g <verbo> --help` es la fuente autoritativa.

@@ -24,7 +24,7 @@
   no existen, un `.duckdb` legacy se adopta con `b2g init .`).
 - **Superficie CLI (verificable con `b2g --help`):** verbos del ciclo `init`, `seed`, `chain`,
   `build`, `export`, `status`, `validate` + grupos noun-verb `read {list,stats,show,top}`,
-  `curate {dump,apply,accept,reject,filter}`, `snapshot {create,restore}` + meta `skill add`
+  `curate {dump,apply,accept,reject,tag,filter}`, `snapshot {create,restore}` + meta `skill add`
   (ADR 0039/0046) y `schema` (contrato del envelope, ADR 0045). **No quedan aliases deprecados**:
   los verbos sueltos (`accept`/`reject`/`filter`/`inspect`/`monitor`/`networks`/`enrich`/`restore`/
   `resolve`) y `--corpus-scope` se retiraron en 0.11.0. Flags: `docs/API.md` §Convenciones CLI.
@@ -56,8 +56,10 @@
   forward o de la pasada `cited_by` de `build` (ADR 0048). Normalize + dedup fuzzy corren
   automáticos en la ingesta (ADR 0031); el thesaurus es `build --thesaurus`. Curación a escala por
   CSV (`curate dump` → `exports/curacion.csv` → `curate apply`) o por selector
-  (`curate accept|reject --query/--year-gte/…`). Export de redes (GraphML/CSV) y del corpus (Arrow
-  con red tipada, BibTeX; ADR 0050/0052).
+  (`curate accept|reject --query/--year-gte/…`); etiquetas/capas con `curate tag` y `--tag` en
+  `build`/`read list`/`export` (tabla lateral `paper_tags`, ADR
+  [0069](docs/decisiones/0069-curacion-rica-etiquetas-topicos-lote-snapshot.md)). Export de redes
+  (GraphML/CSV) y del corpus (Arrow con red tipada, BibTeX; ADR 0050/0052).
 - **GUI local fuera de la librería** (ADR [0040](docs/decisiones/0040-retiro-gui-local.md)): no
   existen `b2g gui`, `api/`, `frontend/` ni el extra `[gui]`; la capa `service/` se conserva (la usa
   el CLI).

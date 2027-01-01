@@ -322,6 +322,27 @@ def _enrich_failure_warning(exc: BaseException) -> str:
     )
 
 
+def _normalize_build_tags(tags: list[str] | None) -> list[str]:
+    """Normaliza ``--tag`` de build (``DataError`` si alguna es inválida)."""
+    if not tags:
+        return []
+    from bib2graph.tags import normalize_tags
+
+    try:
+        return normalize_tags(tags)
+    except ValueError as exc:
+        raise DataError(f"--tag inválido: {exc}") from exc
+
+
+def _seal_tags(artifacts_dir: Path, tags: list[str]) -> None:
+    """Sella ``networks/.tags`` (ADR 0069 D6); sin etiquetas, borra el sello."""
+    seal = artifacts_dir / ".tags"
+    if tags:
+        seal.write_text("\n".join(tags), encoding="utf-8")
+    elif seal.exists():
+        seal.unlink()
+
+
 def run_build(
     store_path: str | Path,
     *,
@@ -336,6 +357,7 @@ def run_build(
     thesaurus_path: str | Path | None = None,
     provider: Provider = DEFAULT_PROVIDER,
     workspace_provider: Provider | None = None,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Computa redes bibliométricas y escribe artefactos a disco.
 
@@ -383,6 +405,9 @@ def run_build(
         workspace_provider: Proveedor de la investigación (``workspace.json.source``):
             es el carril legacy con el que se etiqueta un store v1 si abrirlo
             dispara la migración (ADR 0053 D2.4); ``None`` = ``provider``.
+        tags: Etiquetas de curación (ADR 0069): si se dan, el corpus scopeado
+            se recorta a los papers con AL MENOS UNA de ellas.  Se sella en
+            ``networks/.tags`` para que la staleness compare el mismo recorte.
 
     Returns:
         Dict con ``networks_built``, ``artifacts_dir``, ``corpus_hash``,
@@ -497,6 +522,12 @@ def run_build(
         # El corpus filtrado también es el que se pasa a _write_artifacts para que
         # clusters.csv cuadre con los nodos del grafo (sin drift).
         corpus = corpus_full.scoped(corpus_scope)
+        # ADR 0069 D6: recorte por etiquetas DESPUÉS del scope (intersección).
+        norm_tags = _normalize_build_tags(tags)
+        if norm_tags:
+            from bib2graph.tags import restrict_to_ids
+
+            corpus = restrict_to_ids(corpus, store.backend.ids_with_tags(norm_tags))
 
         build_warnings: list[str] = []
         if not has(provider, Capability.BACKWARD) and not has(
@@ -519,6 +550,9 @@ def run_build(
             msg = (
                 f"scope='{corpus_scope}' dejó 0 papers; "
                 "corré `b2g curate` para aceptar papers o usá `--scope=all`."
+                if not norm_tags
+                else f"scope='{corpus_scope}' con --tag {', '.join(norm_tags)} dejó "
+                "0 papers; etiquetá con `b2g curate tag` o revisá las etiquetas."
             )
             _warnings.warn(msg, stacklevel=2)
             build_warnings.append(msg)
@@ -526,6 +560,7 @@ def run_build(
             (artifacts_dir / ".corpus_hash").write_text("", encoding="utf-8")
             (artifacts_dir / ".provider").write_text(provider.value, encoding="utf-8")
             (artifacts_dir / ".scope").write_text(corpus_scope, encoding="utf-8")
+            _seal_tags(artifacts_dir, norm_tags)
             store.backend.set_loop_state(new_state, cycle_round=new_round)
             _scope_display_empty = (
                 scope_cli_token if scope_cli_token is not None else corpus_scope
@@ -543,6 +578,7 @@ def run_build(
                 "corpus_hash": "",
                 "corpus_scope": corpus_scope,
                 "scope": _scope_display_empty,
+                "tags": norm_tags,
                 "networks": [],
                 "warnings": build_warnings,
                 "empty_networks": [],
@@ -686,6 +722,8 @@ def run_build(
         (artifacts_dir / ".provider").write_text(provider.value, encoding="utf-8")
         # ADR 0056 D2: sellar el scope; status compara contra ese subconjunto.
         (artifacts_dir / ".scope").write_text(corpus_scope, encoding="utf-8")
+        # ADR 0069 D6: sellar el recorte por etiquetas (sin --tag se borra).
+        _seal_tags(artifacts_dir, norm_tags)
 
         store.backend.set_loop_state(new_state, cycle_round=new_round)
 
@@ -716,6 +754,7 @@ def run_build(
         "corpus_hash": corpus_hash,
         "corpus_scope": corpus_scope,
         "scope": scope_display,
+        "tags": norm_tags,
         "networks": networks_info,
         "warnings": build_warnings,
         "empty_networks": empty_networks,
@@ -799,6 +838,16 @@ def run_build(
         "Absorbe la capacidad del verbo retirado b2g thesaurus (#164)."
     ),
 )
+@click.option(
+    "--tag",
+    "tags",
+    multiple=True,
+    help=(
+        "Construye solo con los papers que tienen esta etiqueta de curación "
+        "(repetible = cualquiera de ellas; se intersecta con --scope). "
+        "Las etiquetas se ponen con 'b2g curate tag'."
+    ),
+)
 @source_option
 @json_option
 @click.pass_context
@@ -812,6 +861,7 @@ def build_cmd(
     max_citing: int | None,
     email: str | None,
     thesaurus_path: str | None,
+    tags: tuple[str, ...],
     source: str | None,
     json_output: bool,
 ) -> None:
@@ -855,6 +905,7 @@ def build_cmd(
         thesaurus_path=thesaurus_path,
         provider=provider,
         workspace_provider=ws.provider,
+        tags=list(tags) if tags else None,
     )
 
     # ADR 0045 (#259): eco de workspace + warning accionable en walk-up.

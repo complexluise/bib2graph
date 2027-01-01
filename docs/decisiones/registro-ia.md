@@ -539,3 +539,17 @@ Hallazgos O1/O3 de la e2e de 0.16.0 (#385, #384). Diseño concreto propuesto por
 | 0058.1 | **Caché como tabla lateral `ref_doi_cache` por carril, sin subir `schema_version`** | Es derivada (perderla solo cuesta requests), como `paper_equivalences` (0055.4); una migración sería BREAKING sin datos que migrar | Alta: borrar la tabla no pierde información | Pendiente |
 | 0058.2 | **El caché guarda solo lo de filas incompletas** y se poda al completarse cada fila | Lo de filas completas ya está en `references_doi`; así el caché queda acotado al trabajo pendiente | Alta | Pendiente |
 | 0058.3 | **`chain` hace el merge sobre una copia en memoria** (#399): solo `persist_replace` escribe el carril | El merge sobre el corpus del store escribía en el `.duckdb` antes de dedup/refs→DOI; una corrida abortada dejaba el carril crecido y el reintento daba el ranking forward vacío | Alta | Pendiente |
+
+## 2026-12-31 — Curación rica: etiquetas, tópicos, apply en lote y snapshot sin pisar (ADR 0069)
+
+Hallazgos G4-5, G1-7, G2-17, G4-11, G4-9 y G4-3 del inventario de uso real (#440). Forma concreta propuesta por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0069.1 | **Etiquetas en tabla lateral `paper_tags`, por `id` (sin carril), sin bump de `schema_version`** | Una columna en `corpus` entraría en el `corpus_hash` y exigiría migración v5 y merge entre carriles; la tabla no rompe a bib2graph anteriores ni a DuckDB 1.x | Alta: migrarla a columna después es posible | Pendiente |
+| 0069.2 | **La columna `tags` de `curate apply` reemplaza** las etiquetas de cada id del CSV (vacía = ninguna); sin la columna no se tocan | El dump escribe las etiquetas actuales, así que reemplazar es lo que el usuario ve en la planilla; sumar impediría quitar | Media | Pendiente |
+| 0069.3 | **`research_areas` de OpenAlex = `[tópico, subfield, field, domain]`** y un solo `--exclude-type` (no `--exclude-subfield`/`--exclude-topic`) | Los nombres de cada nivel son distintos, así que un filtro por igualdad sobre la lista alcanza para cualquier nivel; simétrico al `--type` existente | Alta | Pendiente |
+| 0069.4 | **`cited_by_count` = largo de `cited_by_id`** (citantes que el store conoce), no el conteo global de OpenAlex | Es la misma medida que `--min-citations`; el conteo global pediría otro campo en el schema | Alta | Pendiente |
+| 0069.5 | **Re-dump conserva `note` y columnas extra por id** leyendo el CSV previo en la misma ruta | La matriz del investigador vive en esa planilla; persistir columnas libres en el store es otra decisión | Alta | Pendiente |
+| 0069.6 | **`snapshot create` por defecto en `snapshots/<AAAAMMDD-HHMMSS>-<hash8>/`; `--label` ocupado = error; `--out-dir` sin label = carpeta exacta** | Nunca pisar es el pedido; `list_snapshots`/`read` ya esperaban subcarpetas; el `--out-dir` explícito conserva su contrato | Media: cambia dónde queda el snapshot por defecto | Pendiente |
+| 0069.7 | **`build --tag` recorta después del scope y sella `networks/.tags`** (staleness con el mismo recorte) | Sin sello, un build recortado quedaría *stale* para siempre (mismo problema que resolvió 0056.2) | Alta | Pendiente |
