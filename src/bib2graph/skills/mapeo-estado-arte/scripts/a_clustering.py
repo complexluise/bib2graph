@@ -337,7 +337,11 @@ def diagnostico_remedios(nodos_todos, nodos_ok, aristas, cfg, n_refs):
         g = g.subgraph([v.index for v in g.vs if v.degree() > 0])
         if g.vcount() < 10 or g.ecount() == 0:
             out.append(
-                {"remedio": nombre, "nodos": g.vcount(), "nota": "red demasiado chica"}
+                {
+                    "remedio": nombre,
+                    "nodos": g.vcount(),
+                    "nota": "red demasiado pequeña",
+                }
             )
             return
         g, _ = normalizar(g, norm, n_refs)
@@ -409,7 +413,7 @@ Protocolo (en orden; cada intento = nueva corrida de a_clustering.py, queda en l
      descriptivos (sin muestreo estratificado). Es un resultado, no un fracaso.
 Diagnóstico rápido de remedios (sin nulo; ver clustering_evidencia.json → diagnostico):
 {diag}
-CHECKPOINT: mostrale esto al usuario y decidan juntos el remedio antes de seguir.
+CHECKPOINT: muéstrale esto al usuario y decidan juntos el remedio antes de seguir.
 =====================================================================
 """
 
@@ -477,7 +481,7 @@ def main():
         raise SystemExit(
             f"ERROR: la red queda vacía ({g.vcount()} nodos, {g.ecount()} aristas) tras "
             f"filtrar curación (scope {cfg['corpus']['scope']}) y min_weight "
-            f"{cfg['corpus']['min_weight']}. Revisá el build/export:\n  {cmd_build(cfg)}"
+            f"{cfg['corpus']['min_weight']}. Revisa el build/export:\n  {cmd_build(cfg)}"
         )
     g, norm_usada = normalizar(g, cfg["red"]["normalizacion"], n_refs)
     comps = g.connected_components(mode="weak")
@@ -708,8 +712,8 @@ def main():
         print(PROTOCOLO.format(fallas="; ".join(ver["fallas"]), diag=diag))
         sys.exit(3)
     print(
-        "\nVeredicto: partición VÁLIDA. CHECKPOINT: leé comunidades_resumen.json, "
-        "interpretá cada corriente y validalo con el usuario antes de muestrear."
+        "\nVeredicto: partición VÁLIDA. CHECKPOINT: lee comunidades_resumen.json, "
+        "interpreta cada corriente y valídalo con el usuario antes de muestrear."
     )
 
 

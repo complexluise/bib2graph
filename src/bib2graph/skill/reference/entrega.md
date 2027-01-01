@@ -3,7 +3,7 @@
 ## Estructura de la carpeta de la investigación
 
 Todo vive dentro de la carpeta creada con `b2g init <nombre>` (o `b2g init .`).
-Lo que crea bib2graph y lo que agregás vos:
+Lo que crea bib2graph y lo que agregas tú:
 
 ```
 <investigación>/
@@ -21,7 +21,7 @@ Lo que crea bib2graph y lo que agregás vos:
 ```
 
 No crees archivos en temporales, en el home ni en otra investigación. Si te
-equivocaste de carpeta al hacer `b2g init`, avisá y borrá el workspace vacío
+equivocaste de carpeta al hacer `b2g init`, avisa y borra el workspace vacío
 (no dejes `_vacio/`, `nul` ni copias sueltas).
 
 ## Bibliografía para escribir: BibTeX → Zotero / Pandoc
@@ -55,7 +55,7 @@ b2g snapshot create --label ronda-01
 - Nunca pisa uno anterior: con `--label` queda en `snapshots/<label>/` (un label
   repetido es error); sin él, en una carpeta con fecha y hash. Un label por ronda
   da la trazabilidad tipo PRISMA. Las etiquetas de curación viajan en `tags.parquet`.
-- Anotá el hash y la ruta en la bitácora. Si el informe cita scripts o
+- Anota el hash y la ruta en la bitácora. Si el informe cita scripts o
   figuras, tienen que estar en `scripts/` e `informes/` al momento del snapshot.
 - Para retomar en otra máquina o consolidar: `b2g snapshot restore --from-corpus snapshots/ronda-01/corpus.parquet`.
 
@@ -71,7 +71,7 @@ b2g export --format arrow --scope accepted  # corpus completo con abstract y red
   primero; en GraphML se conserva `label`). Sin `--fields` salen todas menos
   `abstract`, que hay que pedir explícitamente.
 - `community` coincide con la de `read top --by-community` y la del Arrow si el
-  build está al día. Si el export avisa que la red está desactualizada, rehacé
+  build está al día. Si el export avisa que la red está desactualizada, rehaz
   `b2g build` antes de entregar.
 
 ## Entregables
@@ -79,14 +79,14 @@ b2g export --format arrow --scope accepted  # corpus completo con abstract y red
 - Markdown o HTML autónomo (que abra con doble clic) en `informes/`.
 - Figuras como PNG/SVG en `informes/figuras/`, generadas por scripts en `scripts/`.
 - No publiques en servicios externos salvo pedido explícito del usuario.
-- Incluí siempre una sección de **método y limitaciones**: versión de
+- Incluye siempre una sección de **método y limitaciones**: versión de
   bib2graph, ecuaciones, fechas, tamaño del corpus por etapa, cobertura (idioma,
   tipos de fuente ausentes), modularidad de la partición y decisiones de curación.
 
 ## Bitácora viva
 
-Abrila al empezar (`bitacora_bib2graph.md` en la raíz de la investigación) y
-anotá mientras trabajás, no al final. Sirve para el método del informe y como
+Ábrela al empezar (`bitacora_bib2graph.md` en la raíz de la investigación) y
+anota mientras trabajas, no al final. Sirve para el método del informe y como
 insumo del feedback.
 
 ```markdown
@@ -116,8 +116,8 @@ insumo del feedback.
 
 ## Feedback
 
-Si el usuario aceptó contar cómo le fue, rellená este bloque (sin datos
-personales) y mostralo en un fence para copiar y pegar en
+Si el usuario aceptó contar cómo le fue, rellena este bloque (sin datos
+personales) y muéstralo en un fence para copiar y pegar en
 https://github.com/complexluise/bib2graph/issues/new :
 
 ```
@@ -142,5 +142,5 @@ Label sugerida: enhancement (idea) | bug (algo falló)
 seed ... / chain ... / build / read ...
 ```
 
-Si el cuerpo es corto, ofrecé además el link prellenado:
+Si el cuerpo es corto, ofrece además el link prellenado:
 `https://github.com/complexluise/bib2graph/issues/new?title=feedback(skill):%20<...>&labels=enhancement&body=<cuerpo-url-encoded>`

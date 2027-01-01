@@ -32,16 +32,16 @@ soporta igual (`NEAR/n`, comodín `*`, tags de campo tipo `TS=`).
    **lente de lectura**: filtrarlo después con `curate` o leerlo en las
    comunidades, en vez de exigirlo en el título/abstract.
 4. **Polisemia.** Términos como "GUI", "menu", "latency", "notification",
-   "proximity", "exchange" traen cardiología, redes 5G o finanzas. Anclalos en
-   una frase ("menu navigation") o agregá un bloque de dominio.
+   "proximity", "exchange" traen cardiología, redes 5G o finanzas. Ánclalos en
+   una frase ("menu navigation") o agrega un bloque de dominio.
 5. **Términos que también son unidades o muletillas.** "Salario mínimo" se usa
    como unidad de ingreso ("hasta 2 salarios mínimos") en cientos de estudios
-   de salud brasileños; lo mismo pasa con "dosis", "escala", "índice". Usá
-   `--exclude` con el término del dominio ruidoso o preparate para rechazarlos
+   de salud brasileños; lo mismo pasa con "dosis", "escala", "índice". Usa
+   `--exclude` con el término del dominio ruidoso o prepárate para rechazarlos
    en la curación.
 6. **Años:** `--min-year/--max-year` (o `from_publication_date` en `--native`).
 7. **No uses `*` ni `NEAR/n`.** OpenAlex no los interpreta como Scopus/WoS;
-   escribí las variantes con OR (`"labor market" OR "labour market"`).
+   escribe las variantes con OR (`"labor market" OR "labour market"`).
 
 ## Medir el universo y el top 10 (antes de sembrar)
 
@@ -61,8 +61,8 @@ b2g seed --preview --equation '"minimum wage" AND informality' --windows 2010,20
   hace 10 y hace 5 años; `--windows` elige los cortes).
 - `data.top`: el **top 10 por citas** (¿están los clásicos?).
 
-Leé el top 10 con el usuario: si la mitad es de otro campo, la ecuación no está
-lista. Anotá cada versión (ecuación, universo, juicio) en la bitácora y guardá
+Lee el top 10 con el usuario: si la mitad es de otro campo, la ecuación no está
+lista. Anota cada versión (ecuación, universo, juicio) en la bitácora y guarda
 la ecuación final en `ecuaciones/` dentro de la investigación.
 
 ### Comparar variantes en una corrida: `--batch`
@@ -70,7 +70,7 @@ la ecuación final en `ecuaciones/` dentro de la investigación.
 Un TSV con encabezado; columnas de `equation.yaml` (`query` obligatoria;
 `label`, `types`, `languages`, `min_year`, `max_year`, `exclude`, `native`,
 `max_results` opcionales; listas con `|`; `#` comenta; celda vacía o `-` = usar
-el flag). Guardalo en `ecuaciones/variantes.tsv`:
+el flag). Guárdalo en `ecuaciones/variantes.tsv`:
 
 ```
 label	query	types	min_year
@@ -82,12 +82,12 @@ amplia	("minimum wage" OR "salario mínimo") AND (employment OR informality)	art
 b2g seed --preview --batch ecuaciones/variantes.tsv --json   # data.batch = [un preview por fila]
 ```
 
-`--batch` solo compara: para sembrar, corré cada ecuación elegida con su
+`--batch` solo compara: para sembrar, ejecuta cada ecuación elegida con su
 `--label` (en serie).
 
 Orientación: un one-shot rinde bien con universos de cientos a pocos miles.
-Con decenas de miles, acotá (frase más precisa, años, `--type`) o asumí que
-`--max-results` es una muestra y decilo. Si la siembra llega al tope, el
+Con decenas de miles, acota (frase más precisa, años, `--type`) o asume que
+`--max-results` es una muestra y dilo. Si la siembra llega al tope, el
 envelope trae `data.truncated: true` y un warning: no lo calles.
 
 ## `--native`: el filtro completo de OpenAlex
@@ -108,7 +108,7 @@ b2g seed --native --max-results 1000 --min-year 1995 --type article,preprint --e
   (`type:!dataset`).
 - Con `--native`, `--type`, `--language`, `--min-year` y `--max-year` se
   **agregan** al filtro como predicados aparte. `--exclude` es **error**
-  (exit 1): las exclusiones van dentro del `.search` que escribís
+  (exit 1): las exclusiones van dentro del `.search` que escribes
   (`title_and_abstract.search:(… AND NOT "health")`).
 - Otros filtros útiles: `openalex:W…|W…` (obras puntuales), `doi:10.…|10.…`,
   `authorships.author.id:A…|A…`, `authorships.institutions.ror:https://ror.org/…`,
@@ -125,9 +125,9 @@ b2g seed --native --max-results 1000 --min-year 1995 --type article,preprint --e
 | `PUBYEAR > 2010` | `--min-year 2011` |
 | `DOCTYPE(ar)` / `DT=Article` | `--type article` |
 | `LANGUAGE(spanish)` / `LA=Spanish` | `--language es` |
-| `SUBJAREA`, `WC=` | sin equivalente directo; usá un bloque de dominio o curá después |
+| `SUBJAREA`, `WC=` | sin equivalente directo; usa un bloque de dominio o cura después |
 
-Avisale al usuario que los conteos no van a coincidir con Scopus/WoS (bases
+Avísale al usuario que los conteos no van a coincidir con Scopus/WoS (bases
 distintas) y que conviene comparar por el top 10, no por el total.
 
 ## Idioma y región (ES/PT)
@@ -135,16 +135,16 @@ distintas) y que conviene comparar por el top 10, no por el total.
 Sin intervención, los corpus salieron 95–97 % en inglés aun en temas
 latinoamericanos. "Ausencia en el mapeo ≠ ausencia en el mundo."
 
-- Escribí la ecuación también en español y portugués (bloques OR trilingües o
+- Escribe la ecuación también en español y portugués (bloques OR trilingües o
   ecuaciones separadas en el mismo workspace).
-- Medí el sesgo: `b2g read stats --group-by language`.
+- Mide el sesgo: `b2g read stats --group-by language`.
 - Carril DOAJ (revistas de acceso abierto, fuerte en ES/PT, sin key):
   `b2g seed --source doaj --equation 'bibjson.title:"salario mínimo"'`. Es
   **solo siembra**: sin citas (`chain --source doaj` falla con exit 3 y las
   redes de acoplamiento y co-citación quedan vacías), y muchos artículos sin
   DOI no se unen con el carril `openalex`. Sirve como estrato de lectura
   aparte, no para el grafo de citas.
-- Reportá el sesgo de idioma como limitación en la entrega.
+- Reporta el sesgo de idioma como limitación en la entrega.
 
 ## Tipos de fuente con poca cobertura
 
@@ -152,10 +152,10 @@ Libros, normas, jurisprudencia, informes de organismos y literatura gris están
 poco indexados (una tesis de Derecho con 46 referencias tenía 0 DOI). Si el
 campo vive de eso:
 
-- Avisalo en la entrevista; bib2graph va a mapear solo la parte indexada.
-- Probá `--type book,book-chapter,report` y medí con `--preview` cuánto suma.
-- Si el usuario tiene una lista propia, exportala de su gestor a `.bib` y
-  sembrá con `seed --from-bib refs.bib --resolve` (o pasá las citas por
+- Avísalo en la entrevista; bib2graph va a mapear solo la parte indexada.
+- Prueba `--type book,book-chapter,report` y mide con `--preview` cuánto suma.
+- Si el usuario tiene una lista propia, expórtala de su gestor a `.bib` y
+  siembra con `seed --from-bib refs.bib --resolve` (o pasa las citas por
   `seed --from-list`, que resuelve también por título): entra lo que tenga DOI; el
   resto queda como metadata sin red.
 
@@ -168,14 +168,14 @@ campo vive de eso:
   Las siembras sucesivas son incrementales: no reescriben el carril, así que
   sumar la décima ecuación cuesta casi lo mismo que la primera.
 - **Sondeos desechables** para calibrar → `seed --preview` (o `--batch`) en vez
-  de crear workspaces. Si igual querés sembrar muestras chicas
-  (`--max-results 40`), hacelo en `sondeos/<n>/` dentro de la investigación y
-  borrala al terminar.
+  de crear workspaces. Si aun así quieres sembrar muestras pequeñas
+  (`--max-results 40`), hazlo en `sondeos/<n>/` dentro de la investigación y
+  bórrala al terminar.
 - **Preguntas distintas → workspaces distintos** (cada uno con su
   `b2g init`). No hay fusión automática: para consolidar, `b2g snapshot create`
   en uno y `b2g snapshot restore --from-corpus <ruta>/corpus.parquet` en el
   otro (hace merge).
-- Sembrá las ecuaciones **en serie**, nunca en paralelo.
+- Siembra las ecuaciones **en serie**, nunca en paralelo.
 
 ## Modo anclado en autores o institución
 
@@ -194,15 +194,15 @@ b2g seed --authors roster.csv --institution 0abcdef12   # autores EN esa institu
 - **Un nombre sin id no se siembra**: aparece en `data.authors.pending` con
   candidatos (id, ORCID, obras, institución). Mostráselos al usuario, que elija
   (hay homónimos y perfiles partidos; un autor puede tener dos ids válidos) y
-  escribí el id en el roster. Nunca elijas vos.
-- Hasta 100 ids o instituciones por `seed`; con más, partí el roster y sembrá en
+  escribe el id en el roster. Nunca elijas tú.
+- Hasta 100 ids o instituciones por `seed`; con más, parte el roster y siembra en
   serie en el mismo workspace.
 - Para combinar con tema, el filtro nativo sigue disponible:
   `b2g seed --native --equation 'authorships.institutions.ror:https://ror.org/<ror>,title_and_abstract.search:(…)'`.
 
 ## Sembrar obras puntuales
 
-Para una lista de papers conocidos (p. ej. referencias que querés traer al
+Para una lista de papers conocidos (p. ej. referencias que quieres traer al
 corpus, ver `forrajeo.md`, o las semillas que propuso una búsqueda previa), una
 por línea en un `.txt`: DOI, arXiv (`arXiv:1004.2515`), id `W…` o la cita en
 texto libre. También sirve un CSV con columnas `doi`, `title`, `year`, `author`.

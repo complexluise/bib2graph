@@ -13,7 +13,7 @@ en:
   analisis/fichas.jsonl        (una ficha estructurada por paper muestreado)
 
 Valida: que todo paper muestreado tenga extracción; que no haya extracciones de papers
-fuera de la muestra (si agregaste lecturas, agregalas a la muestra como estrato
+fuera de la muestra (si agregaste lecturas, agrégalas a la muestra como estrato
 "dirigido" en b_muestreo.py, no por fuera); que `confianza_extraccion` esté en [0,1];
 y que las fichas SIN abstract no declaren evidencia (no inventar).
 
@@ -56,7 +56,7 @@ def main():
     )
     extr = leer_json_requerido(
         ana / "extracciones.json",
-        "AUTORÁ analisis/extracciones.json: {paper_id: {campos de "
+        "REDACTA analisis/extracciones.json: {paper_id: {campos de "
         "config/esquema-extraccion.yaml}} leyendo cada abstract de muestra_datos.json",
     )
     if not isinstance(datos, list) or not isinstance(extr, dict):
@@ -68,7 +68,7 @@ def main():
     if malas:
         raise SystemExit(
             f"ERROR: extracciones.json: cada valor debe ser un objeto con los campos del "
-            f"esquema; revisá {malas[:5]}"
+            f"esquema; revisa {malas[:5]}"
         )
 
     ids = {d["id"] for d in datos}
@@ -82,7 +82,7 @@ def main():
     if sobrantes:
         avisos.append(
             f"{len(sobrantes)} extracciones de papers FUERA de la muestra (se ignoran; "
-            f"si son lecturas deliberadas, declaralas como estrato dirigido): {sobrantes[:5]}"
+            f"si son lecturas deliberadas, decláralas como estrato dirigido): {sobrantes[:5]}"
         )
 
     fichas = []
@@ -103,7 +103,7 @@ def main():
         tiene_abs = bool((d.get("abstract") or "").strip())
         if not tiene_abs and e.get("evidencia"):
             avisos.append(
-                f"{d['id']}: sin abstract pero declara evidencia — revisá (¿inventada?)"
+                f"{d['id']}: sin abstract pero declara evidencia — revisa (¿inventada?)"
             )
         fichas.append(
             {

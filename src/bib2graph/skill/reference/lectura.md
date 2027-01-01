@@ -44,19 +44,19 @@ El `corpus.arrow` trae por paper `title`, `abstract`, `year`, `authors_raw`,
 `language`, `references_id`, `cited_by_id`, `work_type`, `cited_by_count`,
 `curation_status` y, con red,
 `community_id`, `degree_weighted` e `intra_community_pagerank`. El envelope
-`--json` del export trae `network_modularity` y `network_communities`. Leelo
+`--json` del export trae `network_modularity` y `network_communities`. Léelo
 con un script guardado en `scripts/` (ver `forrajeo.md` para un ejemplo con
 `pyarrow`).
 
 Para leer abstracts en lote sin saturar el contexto:
 `b2g export --format csv --fields title,year,community,intra_community_pagerank,abstract`
-y, con un script en `scripts/`, partí `nodos.csv` por comunidad en `lecturas/`;
-leé comunidad por comunidad, empezando por el top que da `read top --by-community`.
+y, con un script en `scripts/`, parte `nodos.csv` por comunidad en `lecturas/`;
+lee comunidad por comunidad, empezando por el top que da `read top --by-community`.
 
 **Una sola partición:** `read top --by-community` usa la partición del último
 `b2g build` si está al día (`partition.source: "build"`), la misma del
 `nodos.csv`, el GraphML y el Arrow. Si dice `"recomputed"`, el build quedó
-viejo o con otro `--scope`: rehacé `b2g build` antes de citar comunidades.
+viejo o con otro `--scope`: rehaz `b2g build` antes de citar comunidades.
 
 ## Partición mala: qué hacer antes de interpretar
 
@@ -72,38 +72,38 @@ Señales de partición mala (en el export arrow de la red de acoplamiento):
 
 Protocolo (✋ con el usuario en cada paso):
 
-1. **Sacá el ruido:** fundí versiones (`b2g curate dedup --apply`), curá y
-   construí solo con lo aceptado (`b2g build --scope accepted`) o con una capa
+1. **Saca el ruido:** funde versiones (`b2g curate dedup --apply`), cura y
+   construye solo con lo aceptado (`b2g build --scope accepted`) o con una capa
    (`b2g build --scope accepted --tag nucleo`).
-2. **Subí el umbral de aristas:** `b2g build --scope accepted --min-weight 2`
-   (probá 2 y 3) y volvé a exportar para comparar `network_modularity`.
-3. **Revisá la deriva** del forward (`forrajeo.md`): si el corpus mezcla
+2. **Sube el umbral de aristas:** `b2g build --scope accepted --min-weight 2`
+   (prueba 2 y 3) y vuelve a exportar para comparar `network_modularity`.
+3. **Revisa la deriva** del forward (`forrajeo.md`): si el corpus mezcla
    campos, la partición lo refleja.
 4. **Aislados:** papers sin referencias (p. ej. sembrados desde `.bib` sin
    resolver, o de DOAJ) quedan fuera de la red de acoplamiento. `b2g status`
-   dice qué % entra a cada red y por idioma; completá con `b2g hydrate
-   --missing references` si se puede, y si no, decilo: no los fuerces a una
+   dice qué % entra a cada red y por idioma; completa con `b2g hydrate
+   --missing references` si se puede, y si no, dilo: no los fuerces a una
    comunidad.
-5. Si nada de eso alcanza, **decilo con honestidad**: el campo no tiene
-   estructura modular con estos datos. Organizá la lectura por centralidad,
+5. Si nada de eso alcanza, **dilo con honestidad**: el campo no tiene
+   estructura modular con estos datos. Organiza la lectura por centralidad,
    por período (`read stats --group-by year`) o por faceta de la ecuación, y
    no presentes comunidades como si fueran corrientes.
 
-Usá **una sola partición canónica**: la que exporta bib2graph (`community_id`
+Usa **una sola partición canónica**: la que exporta bib2graph (`community_id`
 del Arrow, atributo `community` del GraphML), citando algoritmo y resolución de
-`metrics.json`. Si recalculás otra (Leiden, otra semilla), reportá cuál usás y
+`metrics.json`. Si recalculas otra (Leiden, otra semilla), reporta cuál usas y
 no mezcles las dos en el mismo informe.
 
 ## Redes densas (miles de nodos, cientos de miles de aristas)
 
 - `read top` no calcula métricas que no muestra y, con `--by-community`, reusa
-  la partición del build: es la lectura barata. Preferila a re-exportar GraphML
+  la partición del build: es la lectura barata. Prefiérela a re-exportar GraphML
   grandes solo para mirar el top.
 - En `networks/<red>/metrics.json`, `avg_clustering_method` dice si el
   clustering promedio es `"exact"` o `"approx"` (estimado por muestreo con
   semilla fija, error estándar ≤ 0,0023; `avg_clustering_trials` dice cuántas muestras). Si es aproximado,
-  reportalo así. La partición (Louvain) y el PageRank son exactos.
-- `build` de redes grandes puede tardar minutos: corrélo en segundo plano con
+  repórtalo así. La partición (Louvain) y el PageRank son exactos.
+- `build` de redes grandes puede tardar minutos: ejecútalo en segundo plano con
   log en `logs/` y no lances otro `b2g` mientras tanto.
 
 ## Checkpoints de interpretación (✋)
@@ -113,12 +113,12 @@ no mezcles las dos en el mismo informe.
    comunidad, **antes** de leer a fondo.
 3. Tras leer: caracterización de cada comunidad con 2–3 papers de evidencia.
 4. Antes de escribir la síntesis: esquema (secciones, tensiones, recomendaciones).
-5. Si la lectura sugiere un término mejor o un subcampo: proponé mutar la
+5. Si la lectura sugiere un término mejor o un subcampo: propón mutar la
    ecuación y volver a `seed` (es buen forrajeo, no un error).
 
 ## No inventar
 
 Autores, afiliaciones, años, venues y DOIs salen de `read show` o del export.
 Si un campo falta, "sin dato". No completes de memoria ni "corrijas" nombres.
-Si citás un paper en la síntesis, tiene que estar en el corpus y su `id` tiene
+Si citas un paper en la síntesis, tiene que estar en el corpus y su `id` tiene
 que poder buscarse con `read show`.

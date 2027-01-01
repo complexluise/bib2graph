@@ -11,7 +11,7 @@
 | Riesgo | esperar que crezca el corpus y ver `new_candidates: 0` | **deriva** hacia otros campos (abajo) |
 
 El `chain` por defecto es `both`. Que el backward sin `--materialize` no crezca
-el corpus **es por diseño**, no un error: explicáselo al usuario antes de que lo vea.
+el corpus **es por diseño**, no un error: explícaselo al usuario antes de que lo vea.
 
 La salida del backward dice cuántas referencias quedaron registradas
 (`registered_refs_total`) y trae en `next_commands` cómo verlas e incorporarlas.
@@ -28,11 +28,11 @@ La salida del backward dice cuántas referencias quedaron registradas
 - **Traerlas:** `b2g chain --direction backward --materialize --min-scent N`
   (o `--max-candidates N` para las N más citadas) las incorpora como
   **candidatas** con procedencia `chaining:backward` (no como semillas).
-  Probá antes con `--preview` (`materialize_estimate`, `materialize_calls`) y
-  usá el mismo `--scope` que en `read refs`; `read refs` da el comando exacto en
-  `fix_command`. Anotá en la bitácora el umbral usado.
+  Prueba antes con `--preview` (`materialize_estimate`, `materialize_calls`) y
+  usa el mismo `--scope` que en `read refs`; `read refs` da el comando exacto en
+  `fix_command`. Anota en la bitácora el umbral usado.
 - **Como semillas** (cuando el usuario decide que son parte del núcleo, no
-  candidatas): escribí los `W…` en un `.txt` y `b2g seed --from-list refs.txt
+  candidatas): escribe los `W…` en un `.txt` y `b2g seed --from-list refs.txt
   --label base-intelectual`.
 
 ## Qué red necesita qué pasada
@@ -47,7 +47,7 @@ La salida del backward dice cuántas referencias quedaron registradas
 - Si la co-citación sale vacía, `build` lo dice en `data.empty_networks` con su
   `fix_command`. Con el carril `doaj` las redes de citas quedan vacías siempre.
 - `build` **usa la red** en el caso de semillas aceptadas: con corpus grandes
-  acotalo con `--max-citing` y tené la key puesta.
+  acótalo con `--max-citing` y ten la key puesta.
 - `read top` recomputa en lectura y no necesita `build` previo.
 
 ## Costos, `--preview` y `--budget`
@@ -65,27 +65,27 @@ Referencias de uso real (varían con la red y la cuota):
 Antes de un forward:
 
 1. `b2g chain --preview --direction forward` (exacto si ya hay `cited_by_id`).
-2. Acotá el origen: `--scope accepted`, `--top N` (las N semillas con más
+2. Acota el origen: `--scope accepted`, `--top N` (las N semillas con más
    referencias) o `--ids ID1 --ids ID2`.
-3. Bajá `--max-citing` (25 suele alcanzar) y poné tope de llamadas con
+3. Baja `--max-citing` (25 suele alcanzar) y pon tope de llamadas con
    `--budget N`: al agotarse **para limpio** y reporta lo parcial; la pasada
    refs→DOI retoma en la próxima corrida. Si el corte pasó en el forward, los
    `warnings` dicen la dirección, las llamadas usadas, cuántos candidatos llegó
    a traer y cómo retomar (más `--budget`, o acotar con `--ids/--top/--scope`):
-   contáselo al usuario, el corpus quedó parcial.
+   cuéntaselo al usuario, el corpus quedó parcial.
 4. Una pasada forward no vuelve a pedir los DOIs de referencias que ya
    resolvió un backward anterior: alternar direcciones no duplica el costo.
 
 **Procesos largos en segundo plano.** Si el forward puede pasar del timeout de
-tu herramienta (p. ej. 5–10 min), lanzalo en segundo plano con la opción de
-ejecución en background de tu entorno y redirigí la salida a un log dentro de
+tu herramienta (p. ej. 5–10 min), lánzalo en segundo plano con la opción de
+ejecución en background de tu entorno y redirige la salida a un log dentro de
 la investigación (`logs/chain-forward-01.log`). No lances otro `b2g` mientras
 corre: **un proceso a la vez** (cupo compartido y archivo del store).
-Avisale al usuario que está corriendo y cuánto puede tardar.
+Avísale al usuario que está corriendo y cuánto puede tardar.
 
 ## Deriva del forward
 
-Desde semillas chicas o muy específicas, el forward trae todo lo que las cita,
+Desde semillas pequeñas o muy específicas, el forward trae todo lo que las cita,
 y los citantes suelen ser de otros campos. Caso real: 65 semillas sobre
 complejidad en educación → 540 papers, de los cuales solo ~4,5 % trataba
 complejidad.
@@ -94,14 +94,14 @@ Control después de cada forward (✋ checkpoint):
 
 - `b2g read stats --group-by status` y `b2g read top --top 20`: ¿los centrales
   siguen siendo del tema?
-- Muestreá títulos de los candidatos nuevos: `b2g read list --candidates`.
-- Si derivó: rechazá por selector (`b2g curate reject --query "<término ajeno>"`
+- Muestrea títulos de los candidatos nuevos: `b2g read list --candidates`.
+- Si derivó: rechaza por selector (`b2g curate reject --query "<término ajeno>"`
   o por tópico: `b2g curate filter --exclude-type "<tópico ajeno>"`, ver
-  `curacion.md`), curá con el usuario y construí solo con lo aceptado
+  `curacion.md`), cura con el usuario y construye solo con lo aceptado
   (`build --scope accepted`).
-- Subí el umbral de aristas: `b2g build --min-weight 2` (o 3) descarta
+- Sube el umbral de aristas: `b2g build --min-weight 2` (o 3) descarta
   acoplamientos débiles; en el caso real la modularidad pasó de 0,46 a 0,57.
-- Para la próxima vuelta, forrajeá desde el núcleo curado
+- Para la próxima vuelta, forrajea desde el núcleo curado
   (`chain --scope accepted`), no desde todo el corpus.
 
 ## Monitoreo

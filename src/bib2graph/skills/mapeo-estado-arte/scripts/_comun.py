@@ -135,7 +135,7 @@ def cargar_metodo(
         ruta = SKILL_DIR / "assets" / "metodo.yaml"
         aviso = (
             "No hay config/metodo.yaml en la investigación: se usan los defaults de la "
-            "skill. Copiá assets/metodo.yaml a <investigación>/config/ y ajustalo."
+            "skill. Copia assets/metodo.yaml a <investigación>/config/ y ajústalo."
         )
         print(f"AVISO: {aviso}", file=sys.stderr)
         if not ruta.is_file():
@@ -173,8 +173,8 @@ def b2g_cmd() -> list[str]:
     exe = shutil.which("b2g")
     if not exe:
         raise SystemExit(
-            "ERROR: no encuentro 'b2g' en el PATH. Instalalo con "
-            "`uv tool install bib2graph` o definí B2G_CMD."
+            "ERROR: no encuentro 'b2g' en el PATH. Instálalo con "
+            "`uv tool install bib2graph` o define B2G_CMD."
         )
     return [exe]
 
@@ -204,7 +204,7 @@ def leer_nodos(ws: Path, tipo: str) -> tuple[Any, Any]:
     for f in ("nodos.csv", "aristas.csv"):
         if not (base / f).is_file():
             raise SystemExit(
-                f"ERROR: falta {base / f}. Desde la investigación corré:\n"
+                f"ERROR: falta {base / f}. Desde la investigación ejecuta:\n"
                 "  b2g build --scope active\n"
                 f"  b2g export --format csv --fields {CAMPOS_NODOS}"
             )
@@ -217,7 +217,7 @@ def leer_nodos(ws: Path, tipo: str) -> tuple[Any, Any]:
         faltan = [c for c in cols if c not in df.columns]
         if faltan:
             raise SystemExit(
-                f"ERROR: {base / f} no trae las columnas {faltan}. Reexportá con:\n"
+                f"ERROR: {base / f} no trae las columnas {faltan}. Reexporta con:\n"
                 f"  b2g export --format csv --fields {CAMPOS_NODOS}"
             )
     return nodos, aristas
@@ -241,7 +241,7 @@ def leer_corpus(ws: Path) -> Any:
     p = ws / CORPUS_ARROW
     if not p.is_file():
         raise SystemExit(
-            f"ERROR: falta {p}.\nExportalo (offline) desde la investigación con:\n"
+            f"ERROR: falta {p}.\nExpórtalo (offline) desde la investigación con:\n"
             f"  b2g export --format arrow --scope active --no-network --out-dir {B2G_DIR}"
         )
     return leer_arrow(p)
@@ -258,7 +258,7 @@ def leer_etiqueta(ws: Path, tag: str) -> Any:
     if not p.is_file():
         raise SystemExit(
             f"ERROR: falta {p} (estrato dirigido por etiqueta '{tag}').\n"
-            "Desde la investigación corré:\n"
+            "Desde la investigación ejecuta:\n"
             f"  b2g export --format arrow --scope active --tag {tag} --no-network "
             f"--out-dir {dir_etiqueta(tag)}"
         )
@@ -286,8 +286,8 @@ def requerir_workspace(ws: Path) -> Path:
     """La carpeta de la investigación existe (si no, mensaje claro en vez de traceback)."""
     if not ws.is_dir():
         raise SystemExit(
-            f"ERROR: {ws} no es una carpeta. Corré el script parado en la investigación "
-            "(`cd <investigación>`) y pasale `.` como argumento."
+            f"ERROR: {ws} no es una carpeta. Ejecuta el script desde la carpeta de la investigación "
+            "(`cd <investigación>`) y pásale `.` como argumento."
         )
     return ws
 
@@ -328,7 +328,7 @@ def leer_csv_requerido(p: Path, como: str, columnas: tuple[str, ...] = ()) -> An
     faltan = [c for c in columnas if c not in df.columns]
     if faltan:
         raise SystemExit(
-            f"ERROR: {p} no trae las columnas {faltan}. Regeneralo con:\n  {como}"
+            f"ERROR: {p} no trae las columnas {faltan}. Regenéralo con:\n  {como}"
         )
     return df
 
@@ -419,7 +419,7 @@ def normalizar_pidt(p: Any) -> tuple[dict[str, Any], list[str]]:
             if not isinstance(u, dict) or u.get("corriente") is None:
                 errores.append(
                     f"unicidad[{i}]: en forma de lista cada elemento necesita `corriente` "
-                    '(o usá la forma objeto {"<k>": {"aporte": …, "papers": […]}})'
+                    '(o usa la forma objeto {"<k>": {"aporte": …, "papers": […]}})'
                 )
                 continue
             uni[str(u["corriente"])] = u
@@ -494,7 +494,7 @@ def cargar_pidt(ana: Path) -> dict[str, Any]:
     """Lee y normaliza analisis/pidt.json; sale con TODOS los errores de forma juntos."""
     crudo = leer_json_requerido(
         ana / "pidt.json",
-        "AUTORÁ analisis/pidt.json (el LLM/investigador, tras leer las fichas); "
+        "REDACTA analisis/pidt.json (el LLM/investigador, tras leer las fichas); "
         f"esquema en {PIDT_ESQUEMA}",
     )
     pidt, errores = normalizar_pidt(crudo)
