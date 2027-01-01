@@ -314,43 +314,43 @@ def test_score_titulo_corto_sin_anio_ni_autor_no_alcanza() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_roster_csv_formato_cider() -> None:
+def test_roster_csv_formato_tabular() -> None:
     entries = parse_roster_csv(
         "persona,openalex_id,orcid,display_name_oa,estado\n"
-        "Gonzalo Vargas Forero,A5051670340,,Gonzalo Vargas Forero,planta\n"
-        "Adriana Hurtado,https://openalex.org/A5054996294,0000-0002-8050-2830,,planta\n"
-        "Jairo Santander,,https://orcid.org/0000-0002-5822-648x,,planta\n"
-        "Matthieu de Castelbajac,,,,planta\n"
+        "Ana Ejemplo Prueba,A0000000001,,Ana Ejemplo Prueba,planta\n"
+        "Beatriz Ficticia,https://openalex.org/A0000000002,0000-0000-0000-0001,,planta\n"
+        "Carlos Inventado,,https://orcid.org/0000-0000-0000-000x,,planta\n"
+        "Daniel de Muestra,,,,planta\n"
     )
     assert [(e.name, e.openalex_id, e.orcid) for e in entries] == [
-        ("Gonzalo Vargas Forero", "A5051670340", None),
-        ("Adriana Hurtado", "A5054996294", "0000-0002-8050-2830"),
-        ("Jairo Santander", None, "0000-0002-5822-648X"),
-        ("Matthieu de Castelbajac", None, None),
+        ("Ana Ejemplo Prueba", "A0000000001", None),
+        ("Beatriz Ficticia", "A0000000002", "0000-0000-0000-0001"),
+        ("Carlos Inventado", None, "0000-0000-0000-000X"),
+        ("Daniel de Muestra", None, None),
     ]
 
 
 def test_roster_txt_id_orcid_o_nombre() -> None:
-    entries = parse_roster_text("A123456\n0000-0002-5822-6489\n# c\nAna Pérez\n")
+    entries = parse_roster_text("A123456\n0000-0000-0000-0003\n# c\nAna Pérez\n")
     assert [(e.line, e.openalex_id, e.orcid, e.name) for e in entries] == [
         (1, "A123456", None, None),
-        (2, None, "0000-0002-5822-6489", None),
+        (2, None, "0000-0000-0000-0003", None),
         (4, None, None, "Ana Pérez"),
     ]
 
 
 def test_filtros_de_autor_e_institucion() -> None:
     assert authors_filter(["A1", "A2", "A1"]) == "authorships.author.id:A1|A2"
-    assert institution_filter(["02mhbdp94", "https://ror.org/059yx9a68"]) == (
-        "authorships.institutions.ror:https://ror.org/02mhbdp94|https://ror.org/059yx9a68"
+    assert institution_filter(["0abcdef12", "https://ror.org/0ghijkl34"]) == (
+        "authorships.institutions.ror:https://ror.org/0abcdef12|https://ror.org/0ghijkl34"
     )
     assert (
-        institution_filter(["I162096671"]) == "authorships.institutions.id:I162096671"
+        institution_filter(["I0000000001"]) == "authorships.institutions.id:I0000000001"
     )
     with pytest.raises(ValueError, match="mezcla"):
-        institution_filter(["02mhbdp94", "I162096671"])
+        institution_filter(["0abcdef12", "I0000000001"])
     with pytest.raises(ValueError, match="no es un ROR"):
-        institution_filter(["uniandes"])
+        institution_filter(["ejemplo"])
     with pytest.raises(ValueError, match="máximo de 100"):
         authors_filter([f"A{i}" for i in range(101)])
 
@@ -569,14 +569,14 @@ def test_cli_from_list_y_equation_son_excluyentes(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 _CANDIDATES = {
-    "Matthieu de Castelbajac": [
+    "Daniel de Muestra": [
         {
-            "id": "https://openalex.org/A5064246153",
-            "display_name": "Matthieu de Castelbajac",
-            "orcid": "https://orcid.org/0000-0002-6463-450X",
+            "id": "https://openalex.org/A0000000004",
+            "display_name": "Daniel de Muestra",
+            "orcid": "https://orcid.org/0000-0000-0000-0004",
             "works_count": 19,
             "cited_by_count": 40,
-            "last_known_institutions": [{"display_name": "Universidad de los Andes"}],
+            "last_known_institutions": [{"display_name": "Universidad Ejemplo"}],
         }
     ]
 }
@@ -594,12 +594,12 @@ def test_cli_authors_siembra_ids_y_deja_nombres_pendientes(
     ws = _workspace(tmp_path)
     roster = _roster(
         tmp_path,
-        "Adriana,A5054996294,\nJairo,,0000-0002-5822-6489\nMatthieu de Castelbajac,,\n",
+        "Beatriz,A0000000002,\nCarlos,,0000-0000-0000-0003\nDaniel de Muestra,,\n",
     )
     fake = _FakeOpenAlex(
         _WORKS,
         authors=_CANDIDATES,
-        orcids={"0000-0002-5822-6489": "A5043332489"},
+        orcids={"0000-0000-0000-0003": "A0000000003"},
     )
     _patch_openalex(monkeypatch, fake.transport)
     res = CliRunner().invoke(
@@ -613,7 +613,7 @@ def test_cli_authors_siembra_ids_y_deja_nombres_pendientes(
             "--min-year",
             "2010",
             "--label",
-            "cider",
+            "grupo-a",
             "--json",
         ],
     )
@@ -621,22 +621,22 @@ def test_cli_authors_siembra_ids_y_deja_nombres_pendientes(
     env = _envelope(res.stdout)
     data = env["data"]
     assert data["executed_query"].startswith(
-        "authorships.author.id:A5054996294|A5043332489,from_publication_date:2010-01-01"
+        "authorships.author.id:A0000000002|A0000000003,from_publication_date:2010-01-01"
     )
     assert data["authors"]["by_orcid"] == 1
     (pending,) = data["authors"]["pending"]
-    assert pending["name"] == "Matthieu de Castelbajac"
-    assert pending["candidates"][0]["id"] == "A5064246153"
-    assert pending["candidates"][0]["institutions"] == ["Universidad de los Andes"]
+    assert pending["name"] == "Daniel de Muestra"
+    assert pending["candidates"][0]["id"] == "A0000000004"
+    assert pending["candidates"][0]["institutions"] == ["Universidad Ejemplo"]
     assert any("sin id de OpenAlex no se sembraron" in w for w in env["warnings"])
-    assert data["label"] == "cider" and data["papers_added"] == 3
+    assert data["label"] == "grupo-a" and data["papers_added"] == 3
 
 
 def test_cli_authors_todo_pendiente_no_siembra(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ws = _workspace(tmp_path)
-    roster = _roster(tmp_path, "Matthieu de Castelbajac,,\n")
+    roster = _roster(tmp_path, "Daniel de Muestra,,\n")
     _patch_openalex(monkeypatch, _FakeOpenAlex([], authors=_CANDIDATES).transport)
     res = CliRunner().invoke(
         b2g, ["--workspace", str(ws), "seed", "--authors", str(roster), "--json"]
@@ -657,7 +657,7 @@ def test_cli_authors_preview_offline_solo_ids(tmp_path: Path) -> None:
             "--authors",
             str(roster),
             "--institution",
-            "02mhbdp94",
+            "0abcdef12",
             "--preview",
             "--offline",
             "--json",
@@ -667,14 +667,14 @@ def test_cli_authors_preview_offline_solo_ids(tmp_path: Path) -> None:
     data = _envelope(res.stdout)["data"]
     assert data["executed_query"] == (
         "authorships.author.id:A111111,"
-        "authorships.institutions.ror:https://ror.org/02mhbdp94"
+        "authorships.institutions.ror:https://ror.org/0abcdef12"
     )
     assert data["authors"]["pending"][0]["candidates"] == []
 
 
 def test_cli_institution_invalida_exit_1() -> None:
     res = CliRunner().invoke(
-        b2g, ["seed", "--institution", "uniandes", "--preview", "--offline", "--json"]
+        b2g, ["seed", "--institution", "ejemplo", "--preview", "--offline", "--json"]
     )
     assert res.exit_code == 1
 
@@ -685,7 +685,7 @@ def test_cli_institution_con_doaj_exit_3() -> None:
         [
             "seed",
             "--institution",
-            "02mhbdp94",
+            "0abcdef12",
             "--source",
             "doaj",
             "--preview",

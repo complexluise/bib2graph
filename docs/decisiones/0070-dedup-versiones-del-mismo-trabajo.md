@@ -8,17 +8,16 @@
   `rapidfuzz`) y [0055](0055-equivalencias-papers-sin-doi-entre-carriles.md) (`_title_key`,
   `surname_key`, umbral de 3 tokens).
 - **Origen:** [#441](https://github.com/complexluise/bib2graph/issues/441); hallazgos G4-6 y G2-8
-  del inventario de investigaciones reales (b2g-qa).
+  del inventario de uso real (local).
 
 ## Contexto
 
 El mismo trabajo entra al corpus como varias filas con ids distintos: el preprint de SSRN/NBER y el
 artículo publicado (DOIs distintos, año ±1, título casi igual), las versiones v1/v2 de arXiv, o un
 work que OpenAlex parte en varios registros. Tres investigaciones resolvieron esto con scripts
-propios: `salario_minimo/consolidar.py` (48 duplicados, `difflib` > 0.9 y preferencia por la
-versión con DOI, fuera de SSRN/RePEc, con abstract), `pensamiento-complejo/dedup.py` (por
-`openalex_id`/DOI) y `cider/f_canon_consolidar.py` (apellido + primeras palabras del título, alias
-a mano para traducciones).
+propios: uno por similitud de título (48 duplicados, `difflib` > 0.9 y preferencia por la
+versión con DOI, fuera de SSRN/RePEc, con abstract), otro por `openalex_id`/DOI y un tercero por
+apellido + primeras palabras del título, con alias a mano para traducciones.
 
 Lo que ya había no cubre el caso: el dedup de la ingesta (ADR 0026) colapsa variantes de **autores y
 keywords**, no de papers; las equivalencias de ADR 0055 unen ids **entre carriles** con clave exacta

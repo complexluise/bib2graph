@@ -557,7 +557,7 @@ Hallazgos G4-6 / G2-8 (#441). Diseño concreto propuesto por la IA, pendiente de
 
 | # | Decisión | Por qué | Reversibilidad | Validada por humano |
 |---|----------|---------|----------------|---------------------|
-| 0070.1 | **Umbral 0.90 con `token_sort_ratio`** y bloqueo por apellido del primer autor | Es el umbral que usó `salario_minimo/consolidar.py` (`difflib` > 0.9); el bloqueo evita fundir títulos genéricos de autores distintos y baja el costo | Alta: `--threshold` | Pendiente |
+| 0070.1 | **Umbral 0.90 con `token_sort_ratio`** y bloqueo por apellido del primer autor | Es el umbral que usó un script de consolidación de una investigación real (`difflib` > 0.9); el bloqueo evita fundir títulos genéricos de autores distintos y baja el costo | Alta: `--threshold` | Pendiente |
 | 0070.2 | **Grupo con dos DOIs publicados distintos → descartado** | Artículo vs capítulo o partes de una serie: no se adivina cuál es el trabajo (mismo criterio que 0055.3 con dos `doi:`) | Alta | Pendiente |
 | 0070.3 | **La nota `duplicado_de` va en el `source` del evento de rechazo** | Campo existente de provenance: sin cambio de schema ni migración | Alta | Pendiente |
 | 0070.4 | **Servicio en `service/dedup.py`**, no en `service/curate.py` | Aislar el cambio del trabajo paralelo de tags (#440) sobre `curate` | Alta | Pendiente |

@@ -216,6 +216,5 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
 
-# LOCAL-ONLY (no commitear): artefactos de sesión, no se versionan (decisión PO 2026-06-22)
-examples/ied-presentacion/
-examples/pensamiento-complejo-grafo/
+# LOCAL-ONLY (no commitear): los workspaces de sesión bajo examples/ quedan ignorados por la
+# regla `examples/` de arriba (decisión PO 2026-06-22).
