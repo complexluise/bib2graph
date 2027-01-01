@@ -814,7 +814,7 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   + `reason` (exit 0). `--no-network` con `--budget`/`--email` → exit 1; `--top`/`--min-count` ≤ 0 →
   `DataError` exit 2.
 
-**`skill add [--provider claude-code|opencode] [--user|--project] [--force]`** (comando meta, ADR
+**`skill add [--skill bib2graph|mapeo-estado-arte|all] [--provider claude-code|opencode] [--user|--project] [--force]`** (comando meta, ADR
 [0039](decisiones/0039-skill-comando-meta-distribucion.md), enmendado por ADR
 [0046](decisiones/0046-skill-distribucion-agnostica-proveedor.md) #193): **instala la skill end-user**
 que enseña al agente a usar bib2graph (los 10 verbos + el one-shot `init→seed→chain→build→read`). La
@@ -832,17 +832,29 @@ scope **`--user`** (default) o **`--project`**:
 La transformación del contenido es **identidad** (mismo `SKILL.md` para todo provider; OpenCode ya lee
 `.claude/skills/` de todos modos — ADR 0046, fase 1). **Idempotente**; si el destino existe y difiere,
 falla accionable y **`--force`** pisa. **Funciona SIN workspace** y emite `--json` `schema="1"` **sin
-transición de FSM**. La skill es **solo markdown** (sin código ejecutable, scripts ni hooks; `skill
+transición de FSM**. La skill `bib2graph` es **solo markdown** (sin código ejecutable, scripts ni hooks; `skill
 --help` lo declara para que un agente no tenga que auditarla a ciegas, #266) sin dependencias Python (la IA está en el Claude Code / OpenCode
-del usuario, no en el producto; ADR 0022). `data = {install_path, scope, provider, installed,
-already_present, skill_md, reference_dir, how_to}`.
+del usuario, no en el producto; ADR 0022). `data = {skill, install_path, scope, provider, installed,
+already_present, skill_md, reference_dir, how_to, skills}`.
+
+**`--skill bib2graph|mapeo-estado-arte|all`** (ADR [0073](decisiones/0073-skill-mapeo-estado-arte-vendida.md)
+#454; default `bib2graph`, sin cambios respecto de antes): elige qué skill vendida se instala en
+`<raíz de skills del provider>/<skill>/`. `mapeo-estado-arte` (estado del arte por comunidades y tensiones)
+vive en `src/bib2graph/skills/mapeo-estado-arte/` y trae, además de markdown, `assets/*.yaml` y scripts
+Python A–E que `add` **no ejecuta**: el investigador los copia a su investigación y los corre con
+`uv run scripts/<x>.py .` (dependencias en un bloque PEP 723 por script = extra `bib2graph[mapeo]`;
+nunca en el núcleo). `all` instala ambas y valida todos los destinos antes de copiar (si uno difiere sin
+`--force`, no escribe nada). Los campos de primer nivel de `data` son los de la primera skill instalada;
+`skills` trae el mismo dict por cada una. La idempotencia ignora `__pycache__`/`*.pyc`.
 
 **`skill providers [--json]`** (comando meta, ADR 0046 #193): **enumera los providers soportados** por
 `skill add`, para que un agente descubra por introspección qué clientes puede targetear sin leer el
 código ni la doc. Sigue el patrón de `skill`/`schema`: **no transiciona la FSM, no resuelve workspace, no
-lee el store ni hace red**. `data = {providers: [{name, default, description, project_root, user_root}],
-default_provider}` (con `default_provider = "claude-code"`; las rutas van relativas, tal como se resuelven
-contra cwd/home).
+lee el store ni hace red**. `data = {providers: [{name, default, description, project_root, user_root,
+skills_root_project, skills_root_user}], default_provider, skills: [{name, default, description}],
+default_skill}` (con `default_provider = "claude-code"` y `default_skill = "bib2graph"`; `project_root`/
+`user_root` son el destino de la skill default; las rutas van relativas, tal como se resuelven contra
+cwd/home; ADR 0073 suma `skills*`).
 
 **`schema`** (comando meta, ADR [0045](decisiones/0045-cerrar-tres-grietas-agent-native.md) #260):
 **introspección del contrato por el mismo canal de invocación**, para que un agente en frío conozca la
@@ -1467,7 +1479,9 @@ El schema exacto vive en `bib2graph.schemas` (24 columnas). La validación se ha
 >   si se pasa, debe coincidir con el carril (si no, `ProviderMismatchError`). En la misma operación
 >   **borra los huérfanos del carril** (`engine = carril` y `paper_id` que ya no está en `corpus_lane`);
 >   las entradas de otros `engine` no se tocan. Devuelve cuántas filas registró. Precondición: el corpus
->   **ya está persistido** (la limpieza de huérfanos lee el carril en disco).
+>   **ya está persistido** (la limpieza de huérfanos lee el carril en disco). `seed` usa en cambio
+>   `backend.sync_lane_external_ids()` (ADR 0071): el mismo estado final sobre el carril completo,
+>   en SQL, escribiendo solo las entradas que faltan o cambiaron.
 > - **Cuándo:** al **final** de cada ingesta (después de `persist_replace`, `set_loop_state` y de
 >   persistir ecuación / enricher refs; si falla, la próxima ingesta rellena porque es idempotente):
 >   `seed` (ecuación/spec), `seed --from-bib`, `chain`, `build` (pasada `cited_by`, que vuelve a
@@ -2567,6 +2581,15 @@ class DuckDBStore:
     def persist_replace(self, corpus: Corpus) -> None: ...# DELETE+INSERT del CARRIL: el carril en disco queda
                                                           # EXACTAMENTE el corpus dado; no toca otros carriles ni
                                                           # las tablas hermanas (loop_state_log, referenced_but_not_fetched)
+    def ingest(self, corpus: Corpus) -> bool: ...        # ADR 0071: mismo estado final que
+                                                          # persist_replace(normalize_and_dedup(load().merge(corpus)))
+                                                          # sin reescribir el carril (merge D3 en SQL, normaliza el lote,
+                                                          # dedup incremental, reescribe solo las filas que cambian,
+                                                          # conserva _seq). True = incremental; False = el carril no era
+                                                          # punto fijo (huella ≠ store_meta["ingest_fixpoint:<carril>"])
+                                                          # y se procesó entero. Atómico. Lo usan las 4 formas de `seed`
+    def transaction(self) -> AbstractContextManager[None]: ...
+                                                          # ADR 0071: transacción reentrante del store (ROLLBACK de todo)
     def load(self) -> Corpus: ...                         # corpus acumulado del carril, respaldado por el DuckDBBackend
     def register_external_ids(self, corpus: Corpus,
                               engine: Provider | None = None) -> int: ...
@@ -2614,7 +2637,9 @@ una lectura con `--source s2` no re-etiquete como `s2` un store legacy entero. E
 `provider=None` es el carril de `ws.provider`, y el carril legacy es siempre `ws.provider`.
 
 > **`persist_replace` vs `persist` (#88, ADR [0031](decisiones/0031-preprocesamiento-automatico-en-ingesta.md)).**
-> La **ingesta automática** (`seed`/`seed_from_bib`/`chain`/`restore`) y la pasada **`build
+> **`seed` (todas sus formas) persiste con `ingest`** desde ADR
+> [0071](decisiones/0071-ingesta-incremental-de-seed.md): mismo resultado, sin reescribir el carril.
+> El resto de la **ingesta automática** (`chain`/`restore`) y la pasada **`build
 > --thesaurus`** (#164) persisten
 > con **`persist_replace`** (→ `DuckDBBackend.overwrite_corpus`, DELETE+INSERT reasignando `_seq`
 > desde 0, ADR 0024), porque ya tienen el corpus **completo, normalizado y deduplicado** en memoria y
