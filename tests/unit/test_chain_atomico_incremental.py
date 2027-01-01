@@ -289,8 +289,10 @@ class TestBudgetCuentaRefsDoi:
 
         calls.clear()
         again = run_chain(path, direction="backward", transport=_transport(calls=calls))
-        # La fila no quedó procesada (tenía refs sin intentar): se reintenta entera.
-        assert len(_dois_calls(calls)) == 3
+        # #396: la fila no quedó completa, pero el mapeo parcial se guardó en el
+        # caché: solo se piden las 50 refs que faltaban.
+        assert len(_dois_calls(calls)) == 1
+        assert again["enrichment"]["refs_reused"] == 200
         assert again["enrichment"]["refs_pending"] == 0
 
 
@@ -347,6 +349,90 @@ class TestF1ReanudacionAvanza:
         assert again["enrichment"]["refs_reused"] >= 100
 
 
+class TestCacheMapeoParcialRefsDoi:
+    """#396: un paper con más refs que las cubribles por --budget avanza entre corridas."""
+
+    def test_paper_grande_con_budget_1_avanza_y_no_repite_refs(
+        self, tmp_path: Path
+    ) -> None:
+        from bib2graph.cli.commands.chain import run_chain
+
+        path = tmp_path / "lib.duckdb"
+        refs = [f"R{i:03d}" for i in range(250)]
+        _seed_store_with_rows(path, [_row("P1", source_id="W1", references_id=refs)])
+
+        pendings: list[int] = []
+        requested: list[str] = []
+        for _ in range(3):
+            calls: list[str] = []
+            result = run_chain(
+                path, direction="backward", budget=1, transport=_transport(calls=calls)
+            )
+            pendings.append(result["enrichment"]["refs_pending"])
+            for c in _dois_calls(calls):
+                requested += c.removeprefix("openalex_id:").split(",")[0].split("|")
+
+        assert pendings == [150, 50, 0]
+        # Ninguna ref se pidió dos veces entre corridas.
+        assert sorted(requested) == refs
+
+        from bib2graph.stores.duckdb import DuckDBStore
+
+        store = DuckDBStore(path)
+        try:
+            row = store.load().to_arrow().to_pylist()[0]
+            assert row[Col.REFERENCES_DOI] == [f"10.1/{r.lower()}" for r in refs]
+            # Fila completa: su mapeo vive en references_doi y el caché se vacía.
+            assert store.backend.load_ref_doi_cache() == {}
+        finally:
+            store.close()
+
+    def test_fallo_de_red_no_toca_el_cache(self, tmp_path: Path) -> None:
+        from bib2graph.cli.commands.chain import run_chain
+        from bib2graph.stores.duckdb import DuckDBStore
+
+        path = tmp_path / "lib.duckdb"
+        refs = [f"R{i:03d}" for i in range(150)]
+        _seed_store_with_rows(path, [_row("P1", source_id="W1", references_id=refs)])
+        run_chain(path, direction="backward", budget=1, transport=_transport(calls=[]))
+        store = DuckDBStore(path)
+        try:
+            cached = store.backend.load_ref_doi_cache()
+        finally:
+            store.close()
+        assert len(cached) == 100
+
+        result = run_chain(
+            path,
+            direction="backward",
+            transport=_transport(calls=[], fail_dois=True),
+        )
+        assert result["enrichment"] == {"refs_doi_failed": True}
+        store = DuckDBStore(path)
+        try:
+            assert store.backend.load_ref_doi_cache() == cached
+        finally:
+            store.close()
+
+
+class TestRefDoiCacheBackend:
+    def test_replace_es_por_carril_y_guarda_null(self, tmp_path: Path) -> None:
+        path = tmp_path / "lib.duckdb"
+        oa = DuckDBBackend(path=path, provider="openalex")
+        oa.replace_ref_doi_cache({"R1": "10.1/r1", "R2": None})
+        oa.close()
+        s2 = DuckDBBackend(path=path, provider="s2")
+        s2.replace_ref_doi_cache({"X1": "10.1/x1"})
+        s2.replace_ref_doi_cache({})
+        assert s2.load_ref_doi_cache() == {}
+        s2.close()
+        oa = DuckDBBackend(path=path, provider="openalex")
+        try:
+            assert oa.load_ref_doi_cache() == {"R1": "10.1/r1", "R2": None}
+        finally:
+            oa.close()
+
+
 class TestF5BudgetUsedSinBudget:
     def test_sin_budget_cuenta_forrajeo_mas_refs(self, tmp_path: Path) -> None:
         from bib2graph.cli.commands.chain import run_chain
@@ -379,3 +465,71 @@ class TestF2WarningNeutro:
         from bib2graph.cli.commands.chain import _refs_doi_failure_warning
 
         assert "por red" in _refs_doi_failure_warning(httpx.ConnectError("dns"))
+
+
+def _eleven_citers() -> list[dict[str, Any]]:
+    return [
+        _citing_work(f"W90{n:02d}", cites_ids=["W1" if n % 2 else "W2"])
+        for n in range(11)
+    ]
+
+
+class TestRankingForwardTrasCorridaAbortada:
+    """#399: una corrida abortada tras el merge no deja el carril crecido.
+
+    Causa raíz: ``corpus.merge`` sobre el corpus cargado del store clonaba el
+    backend DuckDB apuntando al MISMO archivo y hacía el upsert en disco antes
+    de dedup, refs→DOI y ``persist_replace``.  Si la corrida abortaba después
+    del merge (Ctrl-C en una pasada refs→DOI larga, un error que no es de
+    red), los citantes quedaban persistidos con el estado sin transicionar; al
+    reintentar ya estaban en ``corpus_ids``, el forward los excluía y el
+    ranking salía vacío aunque el carril había crecido.
+    """
+
+    def test_aborto_tras_merge_no_persiste_y_el_reintento_rankea(
+        self, tmp_path: Path
+    ) -> None:
+        from bib2graph.cli.commands.chain import run_chain
+
+        path = tmp_path / "lib.duckdb"
+        _seed_store_with_rows(
+            path,
+            [
+                _row("P1", source_id="W1", references_id=["R1", "R2"]),
+                _row("P2", source_id="W2", references_id=["R3"]),
+            ],
+        )
+
+        def aborting(request: httpx.Request) -> httpx.Response:
+            flt = dict(request.url.params).get("filter", "")
+            if flt.startswith("openalex_id:"):
+                raise RuntimeError("corte a mitad de la pasada refs→DOI")
+            results = _eleven_citers() if "cites:" in flt else []
+            return httpx.Response(
+                200,
+                json={"results": results, "meta": {"count": len(results)}},
+                headers=_HDR,
+            )
+
+        with pytest.raises(RuntimeError):
+            run_chain(
+                path,
+                direction="forward",
+                top=2,
+                transport=httpx.MockTransport(aborting),
+            )
+
+        # Nada del intento abortado quedó en el archivo.
+        state, n = _store_state(path)
+        assert state is None
+        assert n == 2
+
+        result = run_chain(
+            path,
+            direction="forward",
+            top=2,
+            transport=_transport(calls=[], citing=_eleven_citers()),
+        )
+        assert result["new_candidates"] == 11
+        assert result["candidates_found"] == 11
+        assert len(result["ranking_preview"]) == 10

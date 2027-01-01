@@ -173,6 +173,19 @@ CREATE TABLE IF NOT EXISTS paper_equivalences (
 )
 """
 
+# ADR 0058 (#396): caché por carril del mapeo ref→DOI de las filas que la pasada
+# refs→DOI aún no completó (``doi`` NULL = intentada, sin DOI).  Lateral y
+# derivable: no viaja en el snapshot ni entra en el ``corpus_hash``; perderla solo
+# cuesta volver a pedir esas refs.  Sin bump de ``schema_version`` (como 0055).
+_DDL_REF_DOI_CACHE = """
+CREATE TABLE IF NOT EXISTS ref_doi_cache (
+    provider VARCHAR NOT NULL,
+    ref_id   VARCHAR NOT NULL,
+    doi      VARCHAR,
+    PRIMARY KEY (provider, ref_id)
+)
+"""
+
 # No tiene PK UNIQUE: la idempotencia la maneja la capa de servicio (persist_filter_steps).
 _DDL_FILTER_LOG = """
 CREATE TABLE IF NOT EXISTS filter_log (
@@ -547,6 +560,7 @@ _DATA_TABLES = (
     "enricher_log",
     "equations",
     "paper_equivalences",
+    "ref_doi_cache",
 )
 
 
@@ -699,6 +713,7 @@ class DuckDBBackend:
         self._con.execute(_DDL_ENRICHER_LOG)
         self._con.execute(_DDL_EQUATIONS)
         self._con.execute(_DDL_PAPER_EQUIVALENCES)
+        self._con.execute(_DDL_REF_DOI_CACHE)
         self._register_udfs()
         if not had_corpus:
             self._con.execute(
@@ -1725,6 +1740,39 @@ class DuckDBBackend:
                 [rid, cycle_round, self._provider.value],
             )
         return len(new_ids)
+
+    def load_ref_doi_cache(self) -> dict[str, str | None]:
+        """Mapeo parcial ref→DOI del carril (ADR 0058, #396).
+
+        Returns:
+            ``{ref_id: doi}``; ``None`` = intentada, sin DOI en el proveedor.
+            ``{}`` si el caché está vacío.
+        """
+        rows = self._con.execute(
+            "SELECT ref_id, doi FROM ref_doi_cache WHERE provider = ?",
+            [self._provider.value],
+        ).fetchall()
+        return {
+            str(ref_id): (str(doi) if doi is not None else None) for ref_id, doi in rows
+        }
+
+    def replace_ref_doi_cache(self, mapping: dict[str, str | None]) -> None:
+        """Reemplaza el caché ref→DOI del carril por ``mapping`` (ADR 0058, #396).
+
+        Borra solo el carril y reinserta en una transacción: el caché queda
+        exactamente igual a ``mapping`` (vacío si ``mapping`` lo está).
+
+        Args:
+            mapping: ``{ref_id: doi}``; ``None`` = intentada, sin DOI.
+        """
+        lane = self._provider.value
+        with self._transaction():
+            self._con.execute("DELETE FROM ref_doi_cache WHERE provider = ?", [lane])
+            if mapping:
+                self._con.executemany(
+                    "INSERT INTO ref_doi_cache (provider, ref_id, doi) VALUES (?, ?, ?)",
+                    [[lane, ref_id, doi] for ref_id, doi in sorted(mapping.items())],
+                )
 
     def lane_counts(self) -> dict[str, int]:
         """Papers por carril de TODO el store (``GROUP BY provider``, barato).

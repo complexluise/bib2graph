@@ -35,3 +35,10 @@ class TestMapScope:
 
         assert build_map_scope is map_scope
         assert export_map_scope is map_scope
+
+    def test_to_cli_scope_es_la_inversa(self) -> None:
+        """#384: to_cli_scope deshace map_scope para los cuatro tokens."""
+        from bib2graph.cli._scope import map_scope, to_cli_scope
+
+        for token in ("active", "all", "accepted", "seeds"):
+            assert to_cli_scope(map_scope(token)) == token

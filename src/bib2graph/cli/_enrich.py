@@ -36,6 +36,7 @@ def enrich_corpus(
     provider: Provider = DEFAULT_PROVIDER,
     warnings: list[str] | None = None,
     call_budget: CallBudget | None = None,
+    ref_doi_cache: dict[str, str | None] | None = None,
 ) -> tuple[Corpus, dict[str, Any]]:
     """Enriquece el corpus en memoria con una o ambas pasadas del proveedor.
 
@@ -65,6 +66,10 @@ def enrich_corpus(
             capacidad faltante.  ``None`` = no se recolectan (igual se omite).
         call_budget: Contador/tope de requests de la pasada ``refs_doi``
             (un request por lote de 100 ids).  ``None`` = sin tope ni conteo.
+        ref_doi_cache: Caché del mapeo parcial ref→DOI (ADR 0058), de entrada
+            y salida: la pasada ``refs_doi`` lo lee y lo deja, en el lugar,
+            con lo de las filas aún incompletas.  El llamador lo persiste.
+            ``None`` = sin caché.
 
     Returns:
         Tupla ``(corpus_enriquecido, metricas)`` donde ``metricas`` es un
@@ -97,6 +102,7 @@ def enrich_corpus(
         max_citing_per_paper=max_citing,
         provider_name=provider.value,
         call_budget=call_budget,
+        ref_doi_cache=ref_doi_cache,
     )
 
     run_refs = pass_name in ("refs_doi", "both")
