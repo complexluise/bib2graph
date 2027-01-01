@@ -73,8 +73,12 @@ def _transport(
     calls: list[str],
     citing: list[dict[str, Any]] | None = None,
     fail_dois: bool = False,
+    no_doi: frozenset[str] = frozenset(),
 ) -> httpx.MockTransport:
-    """cites: -> ``citing``; openalex_id: -> DOI sintético (o ConnectError)."""
+    """cites: -> ``citing``; openalex_id: -> DOI sintético (o ConnectError).
+
+    Los ids de ``no_doi`` vuelven sin DOI (ref que el proveedor no resuelve).
+    """
 
     def handler(request: httpx.Request) -> httpx.Response:
         flt = dict(request.url.params).get("filter", "")
@@ -84,7 +88,10 @@ def _transport(
                 raise httpx.ConnectError("boom", request=request)
             ids = flt.removeprefix("openalex_id:").split(",")[0].split("|")
             results = [
-                {"id": f"https://openalex.org/{i}", "doi": f"https://doi.org/10.1/{i}"}
+                {
+                    "id": f"https://openalex.org/{i}",
+                    "doi": None if i in no_doi else f"https://doi.org/10.1/{i}",
+                }
                 for i in ids
             ]
             return httpx.Response(
@@ -255,6 +262,74 @@ class TestRefsDoiIncremental:
         assert "R1" not in ids
         assert set(ids) == {"W1", "RNEW"}
         assert result["enrichment"]["refs_reused"] == 1
+
+
+class TestMergeConservaMapeoRefsDoi:
+    """#431: el merge trata ``references_id``/``references_doi`` como par alineado."""
+
+    def test_forward_no_repide_refs_ya_resueltas_de_semillas(
+        self, tmp_path: Path
+    ) -> None:
+        from bib2graph.cli.commands.chain import run_chain
+        from bib2graph.stores.duckdb import DuckDBStore
+
+        path = tmp_path / "lib.duckdb"
+        # Orden no alfabético + una ref sin DOI: la unión ordenada y sin nulos
+        # de cada lista por separado cambiaba el largo/orden de references_doi.
+        _seed_store_with_rows(
+            path,
+            [
+                _row(
+                    "P1",
+                    source_id="W1",
+                    curation_status="accepted",
+                    references_id=["R3", "R1", "R2"],
+                )
+            ],
+        )
+        no_doi = frozenset({"R1"})
+        run_chain(
+            path,
+            direction="backward",
+            transport=_transport(calls=[], no_doi=no_doi),
+        )
+
+        calls: list[str] = []
+        run_chain(
+            path,
+            direction="forward",
+            transport=_transport(
+                calls=calls,
+                citing=[_citing_work("W9001", cites_ids=["W1", "RNEW"])],
+                no_doi=no_doi,
+            ),
+        )
+        requested = {
+            rid
+            for c in _dois_calls(calls)
+            for rid in c.removeprefix("openalex_id:").split(",")[0].split("|")
+        }
+        assert requested.isdisjoint({"R1", "R2", "R3"})
+
+        store = DuckDBStore(path)
+        try:
+            rows = {r[Col.ID]: r for r in store.load().to_arrow().to_pylist()}
+        finally:
+            store.close()
+        seed = rows["P1"]
+        mapping = dict(
+            zip(seed[Col.REFERENCES_ID], seed[Col.REFERENCES_DOI], strict=True)
+        )
+        assert mapping == {"R1": None, "R2": "10.1/r2", "R3": "10.1/r3"}
+
+        calls.clear()
+        again = run_chain(
+            path,
+            direction="backward",
+            transport=_transport(calls=calls, no_doi=no_doi),
+        )
+        assert _dois_calls(calls) == []
+        assert again["enrichment"]["refs_requested"] == 0
 
 
 class TestBudgetCuentaRefsDoi:
