@@ -37,9 +37,10 @@
   `doaj` es solo siembra (sin citas). Proveedores y capacidades en `sources/registry.py`.
 - **Identidad y store** (ADR 0036/0053/[0054](docs/decisiones/0054-normalizador-unico-doi-migracion-v4.md)):
   precedencia `doi:` > `src:` > `tt:` (clave título+año normalizada fuerte); **un solo
-  normalizador de DOI** (`constants.normalize_doi`); **store `schema_version` 4** con migración
-  automática al abrir un store `"1"`–`"3"` (BREAKING para stores viejos); un snapshot `< "4"` se
-  normaliza al leerlo.
+  normalizador de DOI** (`constants.normalize_doi`); **store `schema_version` 5** con migración
+  automática al abrir un store `"1"`–`"4"` (BREAKING para stores viejos); un snapshot `< "4"` se
+  normaliza al leerlo. El v5 suma `work_type` y `cited_by_count` (citas globales del proveedor) al
+  schema (ADR [0072](docs/decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md)).
 - **Equivalencias sin DOI entre carriles** (ADR
   [0055](docs/decisiones/0055-equivalencias-papers-sin-doi-entre-carriles.md)): tabla lateral
   derivada `paper_equivalences` (núcleo puro `equivalence.py`, evidencia título+año+primer autor);
@@ -389,6 +390,10 @@ src/bib2graph/
                        # read_networks_corpus_hash/is_networks_cache_stale —staleness #32) +
                        # WorkspaceManifest (ADR 0029): la carpeta es la unidad de persistencia;
                        # resolución ambiente; import perezoso de DuckDBStore
+  skill/               # skill `bib2graph` vendida en el wheel (solo markdown; `b2g skill add`, ADR 0039/0046)
+  skills/              # otras skills vendidas (`b2g skill add --skill …`, ADR 0073): mapeo-estado-arte =
+                       # markdown + assets + scripts A–E con deps PEP 723 (= extra [mapeo]); NO son
+                       # paquete: fuera de mypy strict, dentro de ruff; test A→E en tests/integration/
 tests/
   unit/                # tests puros, sin red ni I/O (default)
   integration/         # red / APIs externas / Neo4j; @pytest.mark.integration

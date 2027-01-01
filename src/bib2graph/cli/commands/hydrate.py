@@ -114,7 +114,7 @@ def _render_human(data: dict[str, Any]) -> None:
     for field in data["fields"]:
         before = data["missing_before"][field]
         after = data["missing_after"][field]
-        emit_human(f"  {field:<13} faltaban {before:>5}  ahora {after:>5}")
+        emit_human(f"  {field:<14} faltaban {before:>5}  ahora {after:>5}")
     for w in _warnings(data):
         emit_human(f"Advertencia: {w}")
 
@@ -169,6 +169,7 @@ def hydrate_cmd(
       b2g hydrate --preview
       b2g hydrate --missing abstract,references
       b2g hydrate --missing abstract --scope seeds
+      b2g hydrate --missing type,cited_by_count
     """
     ws = resolve_workspace(ctx.obj)
     provider, origin = resolve_provider(source, ws)

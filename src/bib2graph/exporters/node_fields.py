@@ -8,6 +8,11 @@ exportar**, desde la tabla del corpus:
 
   - ``title``: título completo (el ``label`` va truncado a 60 caracteres).
   - ``n_references``: nº de referencias del paper (``len(references_id)``).
+  - ``work_type``, ``cited_by_count`` (citas globales del proveedor) y
+    ``cited_by_in_corpus`` (``len(cited_by_id)``): se releen del corpus al
+    exportar (ADR 0072), así un ``hydrate`` posterior al build se ve sin
+    reconstruir la red y un GraphML de una versión anterior (donde
+    ``cited_by_count`` era ``len(cited_by_id)``) no filtra la semántica vieja.
   - ``abstract``: **opt-in** (``--fields``): pesado, fuera del default.
   - ``intra_community_pagerank``: PageRank dentro del subgrafo de la
     comunidad del nodo (la misma métrica del Arrow, ADR 0052 D3).
@@ -44,7 +49,9 @@ NODE_FIELDS: tuple[str, ...] = (
     "keywords",
     "abstract",
     "n_references",
+    "work_type",
     "cited_by_count",
+    "cited_by_in_corpus",
     "venue",
     "doi",
     "url",
@@ -95,7 +102,7 @@ def _clean(text: str) -> str:
 def enrich_paper_nodes(
     g: _Graph, table: pa.Table, *, include_abstract: bool = False
 ) -> int:
-    """Agrega ``title``, ``n_references`` y (opt-in) ``abstract`` a los nodos-paper.
+    """Agrega ``title``, ``n_references``, los campos de ADR 0072 y (opt-in) ``abstract``.
 
     Cruza por ``Col.ID`` (el id de nodo de las redes de paper). Los nodos sin
     fila en la tabla quedan como estaban. Valores vacíos = atributo ausente
@@ -112,14 +119,19 @@ def enrich_paper_nodes(
     ids = table.column(Col.ID).to_pylist()
     titles = table.column(Col.TITLE).to_pylist()
     refs = table.column(Col.REFERENCES_ID).to_pylist()
+    work_types = table.column(Col.WORK_TYPE).to_pylist()
+    counts = table.column(Col.CITED_BY_COUNT).to_pylist()
+    citers = table.column(Col.CITED_BY_ID).to_pylist()
     abstracts = (
         table.column(Col.ABSTRACT).to_pylist()
         if include_abstract
         else [None] * len(ids)
     )
     index = {
-        str(pid): (title, ref, abstract)
-        for pid, title, ref, abstract in zip(ids, titles, refs, abstracts, strict=True)
+        str(pid): (title, ref, abstract, wtype, count, cit)
+        for pid, title, ref, abstract, wtype, count, cit in zip(
+            ids, titles, refs, abstracts, work_types, counts, citers, strict=True
+        )
         if pid is not None
     }
     matched = 0
@@ -128,11 +140,21 @@ def enrich_paper_nodes(
         if info is None:
             continue
         matched += 1
-        title, ref, abstract = info
+        title, ref, abstract, wtype, count, cit = info
         attrs = g.nodes[node]
         if title:
             attrs["title"] = _clean(str(title))
         attrs["n_references"] = len(ref) if isinstance(ref, list) else 0
+        # ADR 0072: el corpus manda sobre lo que traiga el GraphML del build.
+        for attr, value in (
+            ("work_type", _clean(str(wtype)) if wtype else None),
+            ("cited_by_count", int(count) if count is not None else None),
+            ("cited_by_in_corpus", len(cit) if isinstance(cit, list) and cit else None),
+        ):
+            if value is None:
+                attrs.pop(attr, None)
+            else:
+                attrs[attr] = value
         if include_abstract and abstract:
             attrs["abstract"] = _clean(str(abstract))
     return matched

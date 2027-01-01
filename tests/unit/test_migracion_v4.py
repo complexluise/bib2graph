@@ -138,7 +138,7 @@ def test_bib_y_doaj_convergen_y_la_curacion_viaja(tmp_path: Path) -> None:
         (NEW, "openalex", "10.1/x", "accepted"),  # D2.2: la curación se sincronizó
     ]
     assert _raw(path, "SELECT value FROM store_meta WHERE key='schema_version'") == [
-        ("4",)
+        ("5",)
     ]
 
 
@@ -429,7 +429,7 @@ def test_cadena_completa_desde_v1_llega_a_v4_y_segunda_apertura_es_noop(
     _make_v1_store(path)
     _open(path).close()
     assert _raw(path, "SELECT value FROM store_meta WHERE key='schema_version'") == [
-        ("4",)
+        ("5",)
     ]
     before = _raw(path, "SELECT * FROM corpus ORDER BY _seq")
     report = _report(path)
@@ -467,7 +467,7 @@ def test_store_mas_nuevo_falla_sin_tocar(tmp_path: Path) -> None:
 
     path = tmp_path / "lib.duckdb"
     DuckDBStore(path).close()
-    _raw(path, "UPDATE store_meta SET value='5' WHERE key='schema_version'")
+    _raw(path, "UPDATE store_meta SET value='6' WHERE key='schema_version'")
     with pytest.raises(StoreSchemaError):
         DuckDBStore(path)
 

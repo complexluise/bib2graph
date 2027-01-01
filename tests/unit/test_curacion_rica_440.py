@@ -183,7 +183,7 @@ class TestBackendTags:
         path = _store(tmp_path)
         store = DuckDBStore(path)
         try:
-            assert store.backend.store_schema_version() == "4"
+            assert store.backend.store_schema_version() == "5"
         finally:
             store.close()
 
@@ -352,12 +352,20 @@ class TestDump:
         out = tmp_path / "c.csv"
         run_curate_dump(path, out_path=out, scope="all")
         fields, rows = _read_csv(out)
-        for col in ("abstract", "tags", "topics", "cited_by_count"):
+        for col in (
+            "abstract",
+            "tags",
+            "topics",
+            "cited_by_count",
+            "cited_by_in_corpus",
+        ):
             assert col in fields
         by_id = {r["id"]: r for r in rows}
-        assert by_id["P1"]["cited_by_count"] == "3"
+        # ADR 0072: len(cited_by_id) es cited_by_in_corpus; cited_by_count = columna.
+        assert by_id["P1"]["cited_by_in_corpus"] == "3"
+        assert by_id["P1"]["cited_by_count"] == ""
         assert by_id["P1"]["references_count"] == "2"
-        assert by_id["P3"]["cited_by_count"] == ""
+        assert by_id["P3"]["cited_by_in_corpus"] == ""
         assert by_id["P2"]["abstract"] == "Un resumen."
         assert by_id["P1"]["tags"] == "contraste | nucleo"
         assert by_id["P1"]["topics"] == "Minimum wage | Economics"

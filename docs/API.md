@@ -418,11 +418,13 @@ la sincroniza a las filas del mismo `id` en los otros carriles (§4.0, ADR 0053 
 - **`curate dump`** escribe un CSV revisable offline. **`--out`** override (default
   `<workspace>/exports/curacion.csv`); **`--scope [candidates|seeds|all]`** (default `candidates`:
   `candidate AND NOT is_seed`; `seeds` = `is_seed`; `all` = todo). Sin candidatos → error que sugiere
-  `--scope all`/`b2g chain`. Columnas (19, orden estable): `id, source_id, title, year, authors, venue,
-  doi, keywords, topics, cited_by_count, references_count, is_seed, openalex_url, scent_score, cluster,
-  tags, decision, note, abstract` — **editables `decision`/`tags`/`note`**. `topics` = `research_areas`
-  (` | `); `cited_by_count`/`references_count` = largo de `cited_by_id`/`references_id` (vacío si no
-  hay datos); `tags` = etiquetas del paper (`nucleo | contraste`); `scent_score`/`cluster` pueden salir
+  `--scope all`/`b2g chain`. Columnas (21, orden estable): `id, source_id, title, year, authors, venue,
+  work_type, doi, keywords, topics, cited_by_count, cited_by_in_corpus, references_count, is_seed,
+  openalex_url, scent_score, cluster, tags, decision, note, abstract` — **editables
+  `decision`/`tags`/`note`**. `topics` = `research_areas` (` | `); `work_type`/`cited_by_count` = las
+  columnas del corpus (tipo de obra y citas globales del proveedor, ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md); vacío si no vinieron,
+  `0` es un valor); `cited_by_in_corpus`/`references_count` = largo de `cited_by_id`/`references_id`
+  (vacío si no hay datos); `tags` = etiquetas del paper (`nucleo | contraste`); `scent_score`/`cluster` pueden salir
   vacías. **Re-dumpear sobre un CSV existente conserva por id la `note` y las columnas que agregó el
   usuario** (al final, en su orden; ADR [0069](decisiones/0069-curacion-rica-etiquetas-topicos-lote-snapshot.md)
   D3). `data = {csv_path, papers_exported, columns, user_columns_kept}`.
@@ -509,7 +511,10 @@ opcional (default `<workspace>/exports/`, = `ws.exports_dir`).
 [0065](decisiones/0065-comunidad-y-metadatos-por-nodo-en-exports-y-lecturas.md), #436). Antes de
 serializar, el export completa cada nodo con lo que el `network.graphml` del build no trae: en redes de
 **paper** (`bibliographic_coupling`, `cocitation`) **`title`** (completo; `label` va truncado a 60
-caracteres) y **`n_references`** (`len(references_id)`), y —solo si se pide con `--fields`—
+caracteres), **`n_references`** (`len(references_id)`), **`work_type`**, **`cited_by_count`**
+(citas globales del proveedor) y **`cited_by_in_corpus`** (`len(cited_by_id)`) —los tres releídos del
+corpus al exportar, ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md): reflejan un `hydrate` posterior al build y corrigen un GraphML de una
+versión anterior, donde `cited_by_count` era `len(cited_by_id)`— y —solo si se pide con `--fields`—
 **`abstract`**, leídos del corpus del **carril de la red** (`networks/.provider`; sin sello, el de la
 investigación); en **toda** red con comunidades, **`intra_community_pagerank`** (ADR 0052 D3, calculado
 sobre el atributo `community` del build). `title`/`abstract` se limpian de caracteres de control
@@ -518,13 +523,14 @@ inválidos en XML. Si el store no se puede abrir, el export sale con los atribut
 
 | Artefacto | Comunidad | Metadatos por paper |
 |---|---|---|
-| `exports/<kind>/nodos.csv` (`--format csv`) | `community` (int) + `intra_community_pagerank` | `label`, `title`, `year`, `authors` (`\|`), `keywords` (`\|`), `venue`, `doi`, `url`, `cited_by_count`, `n_references`, `is_seed`, `curation_status`, `degree_centrality`; `abstract` solo con `--fields` |
+| `exports/<kind>/nodos.csv` (`--format csv`) | `community` (int) + `intra_community_pagerank` | `label`, `title`, `year`, `authors` (`\|`), `keywords` (`\|`), `venue`, `doi`, `url`, `work_type`, `cited_by_count`, `cited_by_in_corpus`, `n_references`, `is_seed`, `curation_status`, `degree_centrality`; `abstract` solo con `--fields` |
 | `exports/<kind>/network.graphml` (`--format graphml`) | ídem, como node attributes | ídem (atributos ausentes cuando el valor es vacío) |
-| `exports/corpus.arrow` (`--format arrow`, con red) | `community_id` (`-1` = sin asignar) + `intra_community_pagerank` (§1.8) | columnas del corpus (§1.1): `title`, `year`, `authors_raw`, `keywords_id`, `abstract`, `references_id`, `source`… |
-| `exports/corpus.bib` | — | `title`, `author`, `year`, `doi`, `journal`, `url` (ADR 0050 D4) |
+| `exports/corpus.arrow` (`--format arrow`, con red) | `community_id` (`-1` = sin asignar) + `intra_community_pagerank` (§1.8) | columnas del corpus (§1.1): `title`, `year`, `authors_raw`, `keywords_id`, `abstract`, `references_id`, `source`, `work_type`, `cited_by_count`… |
+| `exports/corpus.bib` | — | `title`, `author`, `year`, `doi`, `journal`, `url` (ADR 0050 D4); el `@tipo` sale de `work_type` (`@article` si no hay, ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md)) |
 
 **`--fields a,b,c`** (solo `--format csv|graphml`): catálogo cerrado `label, title, year, authors,
-keywords, abstract, n_references, cited_by_count, venue, doi, url, is_seed, curation_status, community,
+keywords, abstract, n_references, work_type, cited_by_count, cited_by_in_corpus, venue, doi, url,
+is_seed, curation_status, community,
 degree_centrality, intra_community_pagerank` (`exporters.node_fields.NODE_FIELDS`; `id` se acepta y se
 ignora). En CSV, `nodos.csv` = `id` + los campos **en el orden pedido** (celda vacía si el nodo no tiene
 el atributo, p. ej. `title` en `author_collab`); en GraphML quedan esos atributos **más `label`**.
@@ -755,9 +761,14 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
 
 - **`read list`** — filtros AND combinables: `--query TEXT` (substring case-insensitive sobre el
   **título**), `--status {candidate,accepted,rejected}`, `--seeds`/`--candidates` (por `is_seed`),
-  `--year INT`, `--tag X` (repetible = cualquiera; ADR 0069 D6). `data = {papers: [{id, title, year,
-  curation_status, is_seed, tags}], count}`.
-- **`read stats --group-by {status,year,is_seed,language,provider,venue,author,institution,keyword,label}
+  `--year INT`, `--tag X` (repetible = cualquiera; ADR 0069 D6), `--type T` (`work_type`; repetible =
+  cualquiera). **`--sort {order,cited_by_count,year}`** (default `order` = primera aparición;
+  `cited_by_count` = citas globales del proveedor desc y `year` = más recientes primero, ambos con los
+  nulos al final y empates en orden de aparición) y **`--limit N`** (≥ 1, tras ordenar), ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md).
+  `data = {papers: [{id, title, year, curation_status, is_seed, work_type, cited_by_count, tags}],
+  count, sort}` (`count` = total filtrado, antes de `--limit`). Es el "más citados" de `read`: `read
+  top` ordena por centralidad en la red, no por citas.
+- **`read stats --group-by {status,year,is_seed,language,provider,venue,author,institution,keyword,label,type}
   [--limit N]`** (default `status`): conteos
   agrupados. `data = {group_by, total, groups: [{key, count}]}`. `language`: `key = null` = papers sin
   idioma. `provider` cuenta **todos los carriles** del store (audita carriles; ignora `--source`) y su
@@ -772,11 +783,11 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   `label` = `authors_raw[i]`), **`institution`** (`institutions_id[i]` / `institutions_raw[i]`) y
   **`keyword`** (`keywords_id[i]`, sin `label`). Si falta el id, la clave es el nombre alineado. En las
   multivaluadas un paper cuenta **una vez por valor** (la suma de `count` puede superar a `total`, que
-  sigue siendo el nº de papers del carril). Esas cuatro se ordenan por **`count` desc** y clave asc, con
+  sigue siendo el nº de papers del carril). **`type`** (`work_type`, ADR 0072) agrupa por tipo de obra
+  (`key = null` = sin dato). Esas cinco se ordenan por **`count` desc** y clave asc, con
   el grupo `key = null` (papers sin valor) **al final**; las demás conservan el orden por clave. **`--limit
   N`** (≥ 1, cualquier dimensión) recorta los grupos tras ordenar. `data` suma **`n_groups`** (grupos
-  antes de `--limit`) y **`multi_valued`** (bool); `groups[].label` solo en `author`/`institution`. No hay
-  `--group-by type`: el tipo de obra no se guarda en el schema.
+  antes de `--limit`) y **`multi_valued`** (bool); `groups[].label` solo en `author`/`institution`.
 - **`read show --id <ID>`**: delega en `get_paper` (resuelve **id | doi | source_id**, prioridad
   id>doi>source_id, ADR 0036, vía el helper compartido `service/_identity.py::resolve_idents` —**misma**
   resolución que `curate accept`/`reject`, ADR 0049). El DOI de entrada pasa por `normalize_doi` antes
@@ -825,7 +836,7 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
   + `reason` (exit 0). `--no-network` con `--budget`/`--email` → exit 1; `--top`/`--min-count` ≤ 0 →
   `DataError` exit 2.
 
-**`skill add [--provider claude-code|opencode] [--user|--project] [--force]`** (comando meta, ADR
+**`skill add [--skill bib2graph|mapeo-estado-arte|all] [--provider claude-code|opencode] [--user|--project] [--force]`** (comando meta, ADR
 [0039](decisiones/0039-skill-comando-meta-distribucion.md), enmendado por ADR
 [0046](decisiones/0046-skill-distribucion-agnostica-proveedor.md) #193): **instala la skill end-user**
 que enseña al agente a usar bib2graph (los 10 verbos + el one-shot `init→seed→chain→build→read`). La
@@ -843,17 +854,29 @@ scope **`--user`** (default) o **`--project`**:
 La transformación del contenido es **identidad** (mismo `SKILL.md` para todo provider; OpenCode ya lee
 `.claude/skills/` de todos modos — ADR 0046, fase 1). **Idempotente**; si el destino existe y difiere,
 falla accionable y **`--force`** pisa. **Funciona SIN workspace** y emite `--json` `schema="1"` **sin
-transición de FSM**. La skill es **solo markdown** (sin código ejecutable, scripts ni hooks; `skill
+transición de FSM**. La skill `bib2graph` es **solo markdown** (sin código ejecutable, scripts ni hooks; `skill
 --help` lo declara para que un agente no tenga que auditarla a ciegas, #266) sin dependencias Python (la IA está en el Claude Code / OpenCode
-del usuario, no en el producto; ADR 0022). `data = {install_path, scope, provider, installed,
-already_present, skill_md, reference_dir, how_to}`.
+del usuario, no en el producto; ADR 0022). `data = {skill, install_path, scope, provider, installed,
+already_present, skill_md, reference_dir, how_to, skills}`.
+
+**`--skill bib2graph|mapeo-estado-arte|all`** (ADR [0073](decisiones/0073-skill-mapeo-estado-arte-vendida.md)
+#454; default `bib2graph`, sin cambios respecto de antes): elige qué skill vendida se instala en
+`<raíz de skills del provider>/<skill>/`. `mapeo-estado-arte` (estado del arte por comunidades y tensiones)
+vive en `src/bib2graph/skills/mapeo-estado-arte/` y trae, además de markdown, `assets/*.yaml` y scripts
+Python A–E que `add` **no ejecuta**: el investigador los copia a su investigación y los corre con
+`uv run scripts/<x>.py .` (dependencias en un bloque PEP 723 por script = extra `bib2graph[mapeo]`;
+nunca en el núcleo). `all` instala ambas y valida todos los destinos antes de copiar (si uno difiere sin
+`--force`, no escribe nada). Los campos de primer nivel de `data` son los de la primera skill instalada;
+`skills` trae el mismo dict por cada una. La idempotencia ignora `__pycache__`/`*.pyc`.
 
 **`skill providers [--json]`** (comando meta, ADR 0046 #193): **enumera los providers soportados** por
 `skill add`, para que un agente descubra por introspección qué clientes puede targetear sin leer el
 código ni la doc. Sigue el patrón de `skill`/`schema`: **no transiciona la FSM, no resuelve workspace, no
-lee el store ni hace red**. `data = {providers: [{name, default, description, project_root, user_root}],
-default_provider}` (con `default_provider = "claude-code"`; las rutas van relativas, tal como se resuelven
-contra cwd/home).
+lee el store ni hace red**. `data = {providers: [{name, default, description, project_root, user_root,
+skills_root_project, skills_root_user}], default_provider, skills: [{name, default, description}],
+default_skill}` (con `default_provider = "claude-code"` y `default_skill = "bib2graph"`; `project_root`/
+`user_root` son el destino de la skill default; las rutas van relativas, tal como se resuelven contra
+cwd/home; ADR 0073 suma `skills*`).
 
 **`schema`** (comando meta, ADR [0045](decisiones/0045-cerrar-tres-grietas-agent-native.md) #260):
 **introspección del contrato por el mismo canal de invocación**, para que un agente en frío conozca la
@@ -888,7 +911,8 @@ D6, capacidad `hydrate`): completa los campos **vacíos** de las filas del carri
 OpenAlex (`service/hydrate.py::hydrate_on_store`), por `source_id` o, si falta, por DOI (y entonces
 puebla `source_id` y `external_ids`); lotes de 100. **`--missing a,b`** elige campos entre
 `abstract`, `references`, `authors` (nombres + ids + afiliaciones), `institutions`, `keywords`,
-`language`, `venue`, `year` (default: todos; desconocido → exit 1); un grupo se escribe entero cuando
+`language`, `venue`, `year`, `type` (`work_type`) y `cited_by_count` (default: todos; desconocido →
+exit 1; `type,cited_by_count` completa un store migrado a v5, ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md)); un grupo se escribe entero cuando
 su columna testigo está vacía. **Nunca pisa** un valor presente ni toca `id`, DOI, curación o
 `is_seed`; suma un evento `hydrated` a la procedencia. **`--scope active|all|accepted|seeds`**
 (default `active`). **`--preview`** cuenta sin red ni escritura. `--email` (polite pool). `data =
@@ -1446,11 +1470,13 @@ cambia el contenedor, no el núcleo de análisis**.
 | `references_id` | `list[string]` | — | obras citadas (ids OpenAlex); **vienen de OpenAlex**, no de un Enricher |
 | `references_doi` | `list[string]` | — | refs resueltas a DOI (las puebla un Enricher opt-in; OpenAlex las da como URLs internas) |
 | `cited_by_id` | `list[string]` | — | citantes (ids OpenAlex); habilita forward chaining y co-citación |
+| `work_type` | `string` | sí | tipo de obra en el vocabulario de `type` de OpenAlex (`article`, `preprint`, `book`, `book-chapter`, `review`, `dissertation`…; ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md)). OpenAlex: `type`; S2: `publicationTypes` mapeado; DOAJ: `article`; BibTeX: `@tipo` mapeado. Merge: el entrante no nulo gana |
+| `cited_by_count` | `int64` | sí | citas **globales** que informa el proveedor al traer el registro (OpenAlex `cited_by_count`, S2 `citationCount`; DOAJ/BibTeX: nulo). No es `len(cited_by_id)` (citantes que el store conoce). Merge: el entrante no nulo gana (el conteo más reciente). **Fuera del `corpus_hash`** (observación volátil) |
 
-El schema exacto vive en `bib2graph.schemas` (24 columnas). La validación se hace en
+El schema exacto vive en `bib2graph.schemas` (26 columnas). La validación se hace en
 `Corpus.from_arrow()` y en cada `Source.seed()/load()`.
 
-> **`SCHEMA_VERSION = "4"`** (`schemas.py`; versión del corpus que se sella en `Manifest.schema_version`,
+> **`SCHEMA_VERSION = "5"`** (`schemas.py`; versión del corpus que se sella en `Manifest.schema_version`,
 > distinta del envelope y de `store_meta.schema_version` de §4). Historia:
 >
 > - **`"1"` → `"2"`**: columna `provider` (ADR 0053 Corte 3a, #253). El `corpus_hash` de todo corpus
@@ -1464,6 +1490,9 @@ El schema exacto vive en `bib2graph.schemas` (24 columnas). La validación se ha
 > - **`"3"` → `"4"`** (0.16.0, ADR [0054](decisiones/0054-normalizador-unico-doi-migracion-v4.md),
 >   #353): DOI canónico único (`normalize_doi`). **No cambia columnas**: normaliza
 >   la columna `doi` y recalcula los ids `doi:`. Un parquet `< "4"` hace lo mismo al leerse (§1.2).
+> - **`"4"` → `"5"`** (0.18.0, ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md), #453): columnas `work_type` y `cited_by_count`, nullable, al
+>   final del schema. Un parquet `< "5"` se lee con ambas en nulo (§1.2). El `corpus_hash` **no cambia**
+>   mientras estén vacías: `cited_by_count` nunca entra y `work_type` solo entra con valor.
 
 > **Tabla lateral `external_ids(paper_id, engine, id)`** (ADR
 > [0036](decisiones/0036-identidad-source-id-agnostica-doi-ancla.md) opción C; poblada desde el Corte 2
@@ -1478,7 +1507,9 @@ El schema exacto vive en `bib2graph.schemas` (24 columnas). La validación se ha
 >   si se pasa, debe coincidir con el carril (si no, `ProviderMismatchError`). En la misma operación
 >   **borra los huérfanos del carril** (`engine = carril` y `paper_id` que ya no está en `corpus_lane`);
 >   las entradas de otros `engine` no se tocan. Devuelve cuántas filas registró. Precondición: el corpus
->   **ya está persistido** (la limpieza de huérfanos lee el carril en disco).
+>   **ya está persistido** (la limpieza de huérfanos lee el carril en disco). `seed` usa en cambio
+>   `backend.sync_lane_external_ids()` (ADR 0071): el mismo estado final sobre el carril completo,
+>   en SQL, escribiendo solo las entradas que faltan o cambiaron.
 > - **Cuándo:** al **final** de cada ingesta (después de `persist_replace`, `set_loop_state` y de
 >   persistir ecuación / enricher refs; si falla, la próxima ingesta rellena porque es idempotente):
 >   `seed` (ecuación/spec), `seed --from-bib`, `chain`, `build` (pasada `cited_by`, que vuelve a
@@ -1706,7 +1737,8 @@ class Corpus:
 - **`__eq__` es por `corpus_hash`, no por `pa.Table.equals`:** dos `Corpus` con el mismo contenido en
   distinto orden de filas (o de listas) son iguales. El `corpus_hash` **excluye `provenance`/timestamps**
   (identidad = contenido bibliográfico; la procedencia audita, no identifica) pero **incluye
-  `curation_status`** (contenido curado), nunca campos volátiles del Manifest (D2).
+  `curation_status`** (contenido curado), nunca campos volátiles del Manifest (D2). También excluye
+  `cited_by_count` (conteo global que cambia con cada consulta) y omite `work_type` nulo (ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md)).
 - **`merge` emite filas en orden determinista** (primera aparición): habilita diffs y snapshots
   reproducibles. Es idempotente: `c.merge(c) == c`.
 
@@ -1745,6 +1777,8 @@ D2.1, Corte 3a):
     cae a `src:`/`tt:`), con la misma señal de versión. Colisiones del mismo carril: `_merge_rows` en
     la posición de la primera, con `is_seed` = OR. Recalcular un `doi:` es seguro aunque la única señal
     sea "columna `provider` presente" (fuente 3), porque el `doi:` es función pura de la columna `doi`.
+  - **Compat `< "5"`** (ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md)): las columnas ausentes (`work_type`, `cited_by_count`) se
+    completan con nulos.
   - Los ejemplos commiteados (`examples/`, §2.1) siguen en parquet v1 y se leen por esta vía.
 
 **Backend y estado del lazo** (ADR [0015](decisiones/0015-corpus-tabular-backend.md) /
@@ -1801,7 +1835,7 @@ class CorpusSnapshot:
 - **Obligatorios** (D5): `schema_version`, `corpus_hash`, `lib_version`, `created_at`; el resto con
   default. Si `importlib.metadata` no resuelve la versión instalada, `lib_version = "unknown"` (no
   `"0.0.0"` inventado — honesto sobre la reproducibilidad).
-- **`schema_version`** (D6): se escribe y round-tripea (hoy `"4"`, §1.1). Al **leer** un snapshot,
+- **`schema_version`** (D6): se escribe y round-tripea (hoy `"5"`, §1.1). Al **leer** un snapshot,
   `"1"` a `"3"` se aceptan por compat (`read_corpus_parquet`, §1.2: completa `provider` y recalcula
   los `tt:` y los `doi:`); no hay rechazo por versión del parquet. El **store vivo** tiene su propia versión y
   migración (`store_meta`, §4.0).
@@ -2462,20 +2496,23 @@ que sale de ella (`load()`, `to_arrow()`, `query`) es de ese carril
   `ids_with_tags(tags)`, `add_tags(ids, tags, *, by, tagged_at)`, `remove_tags(ids, tags)`,
   `set_tags(mapping, *, by, tagged_at)` (reemplazo por id), `import_tags(rows)`, `tags_table()`.
 - **`store_meta(key VARCHAR PRIMARY KEY, value VARCHAR)`** guarda `schema_version` del **store**
-  (distinta de `SCHEMA_VERSION` del corpus, §1.1). Ausente = `"1"`. Un store nuevo nace en `"4"`.
+  (distinta de `SCHEMA_VERSION` del corpus, §1.1). Ausente = `"1"`. Un store nuevo nace en `"5"`.
 
 **Cadena de migraciones (one-shot, al abrir; ADR 0053 D2.4 y D3, ADR
-[0054](decisiones/0054-normalizador-unico-doi-migracion-v4.md) D2).** `_setup()` lee
-`store_meta.schema_version` y, si es `"1"`, `"2"` o `"3"`, corre `_migrate(version)`: **una sola
-transacción** que encadena los pasos que falten y sella `store_meta.schema_version = "4"` al final.
+[0054](decisiones/0054-normalizador-unico-doi-migracion-v4.md) D2, ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md)).** `_setup()` lee
+`store_meta.schema_version` y, si es `"1"` a `"4"`, corre `_migrate(version)`: **una sola
+transacción** que encadena los pasos que falten y sella `store_meta.schema_version = "5"` al final.
+El paso v4→v5 corre **primero** (las migraciones anteriores leen y escriben `corpus` por los nombres
+de `CORPUS_SCHEMA`, que ya incluye sus columnas).
 
 | Versión al abrir | Pasos | Resultado |
 |---|---|---|
-| `"1"` (0.15.x, pre-#253) | aditivas históricas → v1→v2 → v2→v3 → v3→v4 | `"4"` |
-| `"2"` (Corte 3a) | v2→v3 → v3→v4 | `"4"` |
-| `"3"` (Corte 4) | v3→v4 | `"4"` |
-| `"4"` | nada (no-op) | `"4"` |
-| `> "4"` | `StoreSchemaError` (exit 5) | sin tocar |
+| `"1"` (0.15.x, pre-#253) | aditivas históricas → v4→v5 → v1→v2 → v2→v3 → v3→v4 | `"5"` |
+| `"2"` (Corte 3a) | v4→v5 → v2→v3 → v3→v4 | `"5"` |
+| `"3"` (Corte 4) | v4→v5 → v3→v4 | `"5"` |
+| `"4"` (0.16.0–0.17.x) | v4→v5 | `"5"` |
+| `"5"` | nada (no-op) | `"5"` |
+| `> "5"` | `StoreSchemaError` (exit 5) | sin tocar |
 
 Si cualquier paso falla, `ROLLBACK`: el store queda en su versión **original**, también un v1 que
 falla en un paso posterior, y la próxima apertura reintenta. Las UDF de `_register_udfs()` se registran
@@ -2532,15 +2569,25 @@ DOI canónico único.
   `curation_conflicts` son los ids donde se juntaron decisiones humanas con estados distintos;
   `b2g status` los avisa (hasta 10) mientras no tengan una decisión humana posterior a `migrated_at`.
 
+**Paso v4 → v5 (0.18.0, ADR [0072](decisiones/0072-tipo-de-obra-y-citas-globales-en-el-corpus.md), #453).** `ALTER TABLE corpus ADD COLUMN IF NOT EXISTS` de
+`work_type VARCHAR` y `cited_by_count BIGINT` (nullable, sin default): no reescribe la tabla ni toca
+ids, `_seq`, curación o tablas hermanas (cuesta lo mismo con 100 que con 16 000 papers). Las columnas
+quedan al final de la tabla, y por eso la DDL de un store nuevo también las pone **después de
+`_seq`**: migrado y nuevo tienen el mismo orden físico. Quedan en nulo hasta que una ingesta o
+`b2g hydrate --missing type,cited_by_count` las traiga. **No invalida la huella `ingest_fixpoint`**
+(ADR 0071: la huella no cubre estas columnas y la pipeline no las reescribe) ni cambia el
+`corpus_hash` (§1.1). El archivo sigue en el formato de storage que tenía (ADR 0061): un store de
+DuckDB 1.x migrado por DuckDB 2 sigue abriendo en 1.x.
+
 **Propiedades comunes de la cadena:**
 
 - **Carril legacy (solo paso v1→v2) = `workspace.json.source` vigente al migrar** (default `openalex`), no `openalex`
   fijo: un workspace creado con `source: s2` queda etiquetado `s2`. El backend no conoce el workspace:
   lo recibe como `legacy_provider` al abrirse. `b2g init .` sobre un `.duckdb` legacy lo migra con el
   `--source` del `init`. Los registros de BibTeX se etiquetan con el carril legacy, como el resto.
-- **La segunda apertura es no-op** (ve `schema_version = "4"`).
+- **La segunda apertura es no-op** (ve `schema_version = "5"`).
 - **Sin downgrade:** un bib2graph anterior no puede escribir un store migrado. Uno pre-#253 no
-  encuentra la restricción única de su `ON CONFLICT (id)`. Uno que entiende hasta `"2"` o `"3"` ve
+  encuentra la restricción única de su `ON CONFLICT (id)`. Uno que entiende hasta `"2"`, `"3"` o `"4"` ve
   una versión mayor y lanza `StoreSchemaError`. **Antes de actualizar, hacé `b2g snapshot create`** (ADR 0017): es
   el respaldo para volver atrás.
 - **Versión futura:** un store con `schema_version` mayor que la que entiende esta bib2graph →
@@ -2561,7 +2608,7 @@ DOI canónico único.
   (`DuckDBBackend.migration_reseal_pair(lane, scope) -> tuple[str, str] | None`). Queda *stale*, y se
   resuelve con `b2g build`, si la cache ya estaba desactualizada antes de migrar, si el corpus cambió
   después, si la migración renombró o fusionó ids, si se selló con `--tag` o si el scope sellado es
-  `accepted`/`seeds_only`.
+  `accepted`/`seeds_only`. El paso v4→v5 no lo cambia.
 
 > **Superficie CLI de los carriles (Corte 3b de #253).** El estado transitorio entre 3a y 3b terminó:
 > el **guard R1 se retiró** y todos los comandos que leen o escriben el corpus eligen carril con
@@ -2591,6 +2638,15 @@ class DuckDBStore:
     def persist_replace(self, corpus: Corpus) -> None: ...# DELETE+INSERT del CARRIL: el carril en disco queda
                                                           # EXACTAMENTE el corpus dado; no toca otros carriles ni
                                                           # las tablas hermanas (loop_state_log, referenced_but_not_fetched)
+    def ingest(self, corpus: Corpus) -> bool: ...        # ADR 0071: mismo estado final que
+                                                          # persist_replace(normalize_and_dedup(load().merge(corpus)))
+                                                          # sin reescribir el carril (merge D3 en SQL, normaliza el lote,
+                                                          # dedup incremental, reescribe solo las filas que cambian,
+                                                          # conserva _seq). True = incremental; False = el carril no era
+                                                          # punto fijo (huella ≠ store_meta["ingest_fixpoint:<carril>"])
+                                                          # y se procesó entero. Atómico. Lo usan las 4 formas de `seed`
+    def transaction(self) -> AbstractContextManager[None]: ...
+                                                          # ADR 0071: transacción reentrante del store (ROLLBACK de todo)
     def load(self) -> Corpus: ...                         # corpus acumulado del carril, respaldado por el DuckDBBackend
     def register_external_ids(self, corpus: Corpus,
                               engine: Provider | None = None) -> int: ...
@@ -2638,7 +2694,9 @@ una lectura con `--source s2` no re-etiquete como `s2` un store legacy entero. E
 `provider=None` es el carril de `ws.provider`, y el carril legacy es siempre `ws.provider`.
 
 > **`persist_replace` vs `persist` (#88, ADR [0031](decisiones/0031-preprocesamiento-automatico-en-ingesta.md)).**
-> La **ingesta automática** (`seed`/`seed_from_bib`/`chain`/`restore`) y la pasada **`build
+> **`seed` (todas sus formas) persiste con `ingest`** desde ADR
+> [0071](decisiones/0071-ingesta-incremental-de-seed.md): mismo resultado, sin reescribir el carril.
+> El resto de la **ingesta automática** (`chain`/`restore`) y la pasada **`build
 > --thesaurus`** (#164) persisten
 > con **`persist_replace`** (→ `DuckDBBackend.overwrite_corpus`, DELETE+INSERT reasignando `_seq`
 > desde 0, ADR 0024), porque ya tienen el corpus **completo, normalizado y deduplicado** en memoria y

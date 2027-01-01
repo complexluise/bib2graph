@@ -39,9 +39,12 @@ Atributos adicionales de paper (coupling/cocitation):
     o ausente si no hay autores.
   - ``keywords``: keywords unidas con ``"|"`` (``Col.KEYWORDS_ID``), o
     ausente si no hay keywords.
-  - ``cited_by_count``: int, nº de citantes conocidos en el corpus
+  - ``cited_by_count``: int, citas globales que informa el proveedor
+    (``Col.CITED_BY_COUNT``, ADR 0072); ausente si no vino.
+  - ``cited_by_in_corpus``: int, nº de citantes conocidos en el store
     (``len(Col.CITED_BY_ID)``); ausente si la lista es vacía/None (mismo
     criterio de "vacío = ausente" que el resto de los atributos opcionales).
+  - ``work_type``: tipo de obra (``Col.WORK_TYPE``, ADR 0072) o ausente.
 
 Atributo de comunidad (si se provee ``communities``):
   - ``community``: int.
@@ -77,7 +80,8 @@ def _build_paper_index(table: pa.Table) -> dict[str, dict[str, object]]:
     ``doi``/``source_id`` alimentan la derivación de ``url`` (#203, DOI-first
     con fallback a OpenAlex). ``authors``/``venue``/``keywords`` son campos
     útiles para un investigador que no estaban expuestos en nodos.csv (#203);
-    ``cited_by_count`` es un conteo derivado (no columna del schema).
+    ``cited_by_count``/``work_type`` son columnas (ADR 0072);
+    ``cited_by_in_corpus`` es un conteo derivado (``len(cited_by_id)``).
 
     Args:
         table: Tabla Arrow canónica del Corpus.
@@ -96,6 +100,8 @@ def _build_paper_index(table: pa.Table) -> dict[str, dict[str, object]]:
     authors_raw = table.column(Col.AUTHORS_RAW).to_pylist()
     keywords_id = table.column(Col.KEYWORDS_ID).to_pylist()
     cited_by = table.column(Col.CITED_BY_ID).to_pylist()
+    counts = table.column(Col.CITED_BY_COUNT).to_pylist()
+    work_types = table.column(Col.WORK_TYPE).to_pylist()
 
     index: dict[str, dict[str, object]] = {}
     for (
@@ -110,6 +116,8 @@ def _build_paper_index(table: pa.Table) -> dict[str, dict[str, object]]:
         authors,
         keywords,
         citers,
+        count,
+        work_type,
     ) in zip(
         ids,
         titles,
@@ -122,6 +130,8 @@ def _build_paper_index(table: pa.Table) -> dict[str, dict[str, object]]:
         authors_raw,
         keywords_id,
         cited_by,
+        counts,
+        work_types,
         strict=False,
     ):
         if pid is None:
@@ -150,9 +160,11 @@ def _build_paper_index(table: pa.Table) -> dict[str, dict[str, object]]:
             "keywords": "|".join(str(k) for k in keywords)
             if isinstance(keywords, list) and keywords
             else None,
-            "cited_by_count": len(citers)
+            "cited_by_count": int(count) if count is not None else None,
+            "cited_by_in_corpus": len(citers)
             if isinstance(citers, list) and citers
             else None,
+            "work_type": str(work_type) if work_type else None,
         }
     return index
 
@@ -246,7 +258,9 @@ def decorate_graph(
       - ``venue``: string o ausente si no hay fuente/revista.
       - ``authors``: nombres unidos con ``"|"``, o ausente si no hay autores.
       - ``keywords``: keywords unidas con ``"|"``, o ausente si no hay.
-      - ``cited_by_count``: int, o ausente si no hay citantes conocidos.
+      - ``cited_by_count``: int (citas globales del proveedor) o ausente.
+      - ``cited_by_in_corpus``: int, o ausente si no hay citantes conocidos.
+      - ``work_type``: string o ausente.
 
     Atributo de comunidad (si se provee ``communities``):
       - ``community``: int.
@@ -298,9 +312,13 @@ def decorate_graph(
             keywords = info.get("keywords")
             if keywords is not None:
                 graph.nodes[node]["keywords"] = str(keywords)
-            cited_by_count = info.get("cited_by_count")
-            if isinstance(cited_by_count, int):
-                graph.nodes[node]["cited_by_count"] = cited_by_count
+            for attr in ("cited_by_count", "cited_by_in_corpus"):
+                value = info.get(attr)
+                if isinstance(value, int):
+                    graph.nodes[node][attr] = value
+            work_type = info.get("work_type")
+            if work_type is not None:
+                graph.nodes[node]["work_type"] = str(work_type)
 
     elif kind == NetworkKind.AUTHOR_COLLAB:
         author_index = _build_author_index(table)

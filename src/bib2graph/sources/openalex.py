@@ -66,6 +66,7 @@ _FIELDS = ",".join(
         "referenced_works",
         "primary_location",
         "type",
+        "cited_by_count",
         "primary_topic",
     ]
 )
@@ -591,7 +592,23 @@ def _work_to_row(
         Col.REFERENCES_ID: references_id_clean or None,
         Col.REFERENCES_DOI: None,
         Col.CITED_BY_ID: [],
+        # ADR 0072: tipo de obra (vocabulario de OpenAlex) y citas globales.
+        Col.WORK_TYPE: _work_type(work.get("type")),
+        Col.CITED_BY_COUNT: _count_or_none(work.get("cited_by_count")),
     }
+
+
+def _work_type(raw: Any) -> str | None:
+    """``type`` de OpenAlex en minúscula (``article``, ``preprint``…) o ``None``."""
+    text = str(raw).strip().lower() if raw is not None else ""
+    return text or None
+
+
+def _count_or_none(raw: Any) -> int | None:
+    """Conteo entero no negativo del proveedor, o ``None`` si no vino o no es entero."""
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return raw
 
 
 class OpenAlexSource:
