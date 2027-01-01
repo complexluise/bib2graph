@@ -24,7 +24,7 @@ el bug está latente.
 
 ### A2. `enrich_all_papers` igual, pero enmascarado
 `main.py:325` pasa `progress_callback=` a `enrich_all_papers(self)` (`enriquecimiento.py:313`),
-que tampoco lo acepta. Acá un `try/except TypeError` (`main.py:326`) lo degrada silenciosamente:
+que tampoco lo acepta. Aquí un `try/except TypeError` (`main.py:326`) lo degrada silenciosamente:
 se pierde la barra de progreso y se re-ejecuta el método entero. Es un parche, no una solución.
 **Dirección:** misma que A1; el patrón callback debería existir o no, no a medias.
 

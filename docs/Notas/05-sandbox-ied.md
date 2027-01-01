@@ -17,7 +17,7 @@
 > - [`ROADMAP.md`](../ROADMAP/README.md) — la secuencia de construcción vigente
 >
 > **Dónde vive el código:** [`../../exploracion/`](../../exploracion/). Todo
-> lo descrito acá es reproducible corriendo los scripts en orden.
+> lo descrito aquí es reproducible corriendo los scripts en orden.
 
 ## 1. Pregunta que guió la exploración
 
@@ -82,7 +82,7 @@ La métrica más IED-relevante no es centralidad de grado — es
   queda en "no medible con este corpus".
 - **Loop completo de citadores.** Co-citación y coupling sólo divergen
   cuando se incorpora el nivel de citadores (papers que citan a las
-  semillas). Acá ambas colapsaron por la misma razón (falta de refs).
+  semillas). Aquí ambas colapsaron por la misma razón (falta de refs).
 
 ## 5. Implicaciones para `docs/ROADMAP.md` y los ADRs
 
@@ -200,7 +200,7 @@ que el ROADMAP/ADRs pueden seguir sosteniendo sin cambio:
 5. **Revisar el Hito 3 del ROADMAP** a la luz de (1)-(4): un ADR
    "Revisión del Hito 3 post-exploración IED" que tome las opciones (a)/(b)/(c)
    de §5.1.
-6. **Recién después**, empezar el Hito 1 (núcleo puro). La exploración
+6. **Solo después**, empezar el Hito 1 (núcleo puro). La exploración
    no se mete con eso — sigue intacto el plan del ROADMAP para el núcleo.
 
 ## 8. Lecciones generales (las que aplican más allá de IED)

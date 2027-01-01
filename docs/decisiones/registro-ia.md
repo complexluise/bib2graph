@@ -4,7 +4,7 @@
 > ROADMAP hacia la v1.0, por pedido del Product Owner humano. Complementa el
 > [registro de ADRs](README.md): las decisiones **arquitectónicas** van a un ADR numerado (con
 > la línea `Decidido por: IA`); las decisiones **de implementación / proceso** más chicas se
-> anotan acá.
+> anotan aquí.
 >
 > Convención: cada decisión registra **fecha**, **qué se decidió**, **por qué**, su
 > **reversibilidad** y si fue **validada por el humano**. Si una decisión de la IA resulta
@@ -40,7 +40,7 @@
 > Las decisiones **arquitectónicas** de este hito (D1 `id` estable, D2 `corpus_hash`
 > order-independent, D3 reglas de `merge`, D4 `provenance` como log append-only, y la igualdad de
 > `Corpus` vía `corpus_hash`) van en el ADR
-> [0013](0013-identidad-hash-merge-corpus.md), no como filas acá. Lo de abajo son las decisiones
+> [0013](0013-identidad-hash-merge-corpus.md), no como filas aquí. Lo de abajo son las decisiones
 > **de implementación / proceso** del hito.
 
 | # | Decisión | Por qué | Reversibilidad | Validada por humano |
@@ -60,7 +60,7 @@
 > Las decisiones **arquitectónicas** de este hito (D1 peso = conteo crudo + `min_weight`, D2 tipo
 > de nodo por proyección, D3 `quick` sin co-citación, D4 asortatividad por atributo configurable
 > con proxy, y la nota del proxy de país en `min_countries`) van en el ADR
-> [0014](0014-proyeccion-redes-pesos-asortatividad.md), no como filas acá. Lo de abajo son las
+> [0014](0014-proyeccion-redes-pesos-asortatividad.md), no como filas aquí. Lo de abajo son las
 > decisiones **de implementación / proceso** del hito. El verifier PASA (56 tests verdes bajo 2
 > `PYTHONHASHSEED`).
 
@@ -86,7 +86,7 @@
 > Las decisiones de este giro son **arquitectónicas y las tomó el Product Owner humano** (acta
 > acordada); por eso van en ADRs numerados **sin** el campo `Decidido por: IA`. La IA solo las
 > **formalizó en docs** (los 5 ADR nuevos + enmiendas + reconciliación de PRD/ARCHITECTURE/API/
-> ROADMAP). Se anotan acá para contexto, no como decisiones autónomas de la IA.
+> ROADMAP). Se anotan aquí para contexto, no como decisiones autónomas de la IA.
 
 | ADR | Decisión del PO | Acta |
 |---|---|---|
@@ -159,7 +159,7 @@
 ## 2026-06-15 — Hito 4 (`OpenAlexSource` + `BibtexSource`: costura de siembra por red)
 
 > Las **decisiones de contrato/arquitectura** de este hito ya viven en ADRs previos y **no** se
-> re-deciden acá: `Source` agnóstico (mínimo universal vs enriquecimiento) en
+> re-deciden aquí: `Source` agnóstico (mínimo universal vs enriquecimiento) en
 > [0018](0018-source-agnostico-calidad.md); OpenAlex backbone + límites WoS en
 > [0007](0007-openalex-backbone.md); credenciales en [0012](0012-openalex-credenciales.md);
 > `openalex_version` que ancla la foto en [0017](0017-reproducibilidad-historia-snapshot.md);
@@ -190,7 +190,7 @@
 ## 2026-06-15 — Hito 5 (Forrajeo + `Preprocessor` + filtros PRISMA)
 
 > Las **decisiones de método** de este hito son **arquitectónicas** y van al ADR
-> [0020](0020-metodo-forrajeo-scent-filtros-reject.md), no como filas acá: el **scent = frecuencia
+> [0020](0020-metodo-forrajeo-scent-filtros-reject.md), no como filas aquí: el **scent = frecuencia
 > de enlace** y los **filtros que marcan `rejected` (no borran)** son **decisiones del PO**
 > (marcadas `Decidido por: mixto` en el ADR); backward puro vs forward red, `keywords_id`
 > pre/post-thesaurus y el `preview` local-only son de la IA validadas por el PO proxy. Lo de abajo
@@ -209,7 +209,7 @@
 | 5.8 | **`explain_candidate` (B4) = stub gateado en `[llm]`**: firma real + import perezoso del extra; sin extra → `ImportError` accionable, con extra → `NotImplementedError` (la llamada LLM no está construida) | El forrajeo debe funcionar sin LLM (B4 es opcional). El stub fija el contrato y el aislamiento del extra sin prometer una capacidad inexistente (lección 5). La integración LLM es v0.2 | Alta: construir la llamada LLM es aditivo | Sí (PO proxy; criterio del ROADMAP) |
 
 > **Decisiones del PO de este ciclo** (en el ADR [0020](0020-metodo-forrajeo-scent-filtros-reject.md),
-> registradas acá para contexto): scent = **frecuencia de enlace** (descarta acoplamiento/centralidad);
+> registradas aquí para contexto): scent = **frecuencia de enlace** (descarta acoplamiento/centralidad);
 > alcance Hito 5 completo (forrajeo + thesaurus + filtros); **filtros marcan `rejected`, no borran**
 > (biblioteca viva + trazabilidad PRISMA).
 >
@@ -243,7 +243,7 @@
 | 6.7 | **`build` escribe artefactos intermedios a `<store_dir>/networks/<kind>/` y `export` los relee de disco**; `metrics.json` filtra a tipos JSON-serializables; las comunidades se fusionan como atributo de nodo `community` en el GraphML | Separar `build`/`export` (ADR 0021 §B) exige un punto de intercambio: el directorio `networks/` junto al store. **Gap conocido:** `export` relee GraphML en vez de recibir artefactos en memoria — acoplamiento por disco, precio de desacoplar los pasos | Media: pasar a artefactos en memoria exigiría unir `build`/`export` o un cache | Sí (PO proxy; verifier PASA) |
 
 > **Decisiones del PO de este ciclo** (en el ADR [0021](0021-cli-agente-native-contrato.md),
-> registradas acá para contexto): set de **11 subcomandos** con `accept`/`reject` como CLI (amplía
+> registradas aquí para contexto): set de **11 subcomandos** con `accept`/`reject` como CLI (amplía
 > `API.md` §convenciones); **`build` y `export` separados**.
 >
 > **Gaps conocidos declarados** (no construidos): (a) `export` relee artefactos de **disco** (no en

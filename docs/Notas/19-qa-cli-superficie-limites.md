@@ -35,7 +35,7 @@ b2g --workspace <ws> restore --from-corpus corpus.parquet  # rehidrata corpus co
 **Lo que se siente bien al usarlo:**
 - **Envelope `--json` consistente** (`{schema, ok, command, exit_code, data, warnings, error}`) en
   todos los comandos → scripteable y agente-native de verdad.
-- **Resolución por ambiente del workspace** (`--workspace` > `B2G_WORKSPACE` > walk-up): trabajás
+- **Resolución por ambiente del workspace** (`--workspace` > `B2G_WORKSPACE` > walk-up): trabajas
   "dentro" de la carpeta y los comandos se resuelven solos. Limpio.
 - **Errores accionables:** p. ej. `export` sin build previo → exit 2 con "ejecutá `b2g build` primero";
   el 429 de OpenAlex → error claro, sin crash.

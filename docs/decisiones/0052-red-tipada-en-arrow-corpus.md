@@ -308,7 +308,7 @@ columnas, pero tenerlos en el envelope le evita parsear el schema). El bloque `m
 
 ## Resolución del PO (2026-10-11)
 
-El PO resolvió las cinco bifurcaciones que este ADR había dejado abiertas. Se registran acá; el
+El PO resolvió las cinco bifurcaciones que este ADR había dejado abiertas. Se registran aquí; el
 cuerpo del ADR ya las folded.
 
 1. **Forma del Arrow = columnas struct anidadas en la tabla `papers`** (D1). El struct es

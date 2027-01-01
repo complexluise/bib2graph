@@ -62,7 +62,7 @@ Esto **rompe la promesa de los scripts de la nota 09**: ese 51% se contó
 como "candidatos traídos", se ordenó por scent, se incluyó en las redes,
 y el humano nunca supo que no eran papers reales.
 
-### Por qué no se arregla en la librería acá
+### Por qué no se arregla en la librería aquí
 
 La API pública de `OpenAlexSource` tiene `seed()` (que marca los works
 como semilla nueva, **no se puede usar para completar placeholders**)
@@ -224,7 +224,7 @@ rechazados lo borra. Eso es exactamente lo que la PO quería ver
 7. **El pre-curador automático es una ayuda real, no una solución.**
    Bajó el trabajo de la PO de 300 a 179 filas, pero no puede
    reemplazar el ojo humano. Hay que venderlo como tal: "esto te
-   ahorra el ruido obvio, vos decidís lo que importa".
+   ahorra el ruido obvio, tú decides lo que importa".
 8. **La heurística por substring tiene techo.** Llega un punto donde
    solo leer el abstract o el paper entero destraba. Eso es feature
    futuro, no algo que se pueda keyword-izar.

@@ -7,27 +7,29 @@ title: Cómo armar una ecuación de búsqueda que NO trae basura
 Una **ecuación de búsqueda** es cómo le dices a OpenAlex exactamente qué buscar.
 Si la haces mal, traes 50.000 papers. Si la haces bien, traes 200 relevantes.
 
-Esta guía es una receta para llegar a una ecuación acotada, testeada, sin ruido.
+Esta guía es una receta para llegar a una ecuación acotada, calibrada y sin ruido.
 
 !!! info "Alcance"
     - Para alguien que tiene una pregunta de investigación clara
-    - Toma: 30 minutos de escritura + testing
-    - Herramienta: lápiz/papel, OpenAlex (o bib2graph), un agente opcional
+    - Toma: 30 minutos de escritura + calibración
+    - Herramienta: lápiz y papel, bib2graph (`b2g seed --preview`), un agente opcional
 
 !!! tip "Antes de sembrar: API key de OpenAlex"
-    Cuando pases de testear la ecuación a sembrar con `b2g seed`, conviene tener configurada tu
-    **API key de OpenAlex** (`OPENALEX_API_KEY`) y pasar `--email` para el polite pool — sin eso, el
-    tier gratis se agota y aparecen errores `429` o `401` (`AUTH_OR_QUOTA`). Cómo hacerlo:
-    [Quickstart → conseguí tu API key](../getting-started/quickstart.md#antes-de-empezar-consegui-tu-api-key-de-openalex).
+    Cuando pases de calibrar la ecuación a sembrar con `b2g seed`, conviene tener configurada tu
+    **API key de OpenAlex** (`OPENALEX_API_KEY`) y pasar `--email` para el polite pool: sin eso, el
+    tier gratis se agota y aparecen errores `429` o `401` (`AUTH_OR_QUOTA`). Sin key, bib2graph lo
+    avisa una vez por comando. Cómo configurarla:
+    [Quickstart → consigue tu API key](../getting-started/quickstart.md#antes-de-empezar-consigue-tu-api-key-de-openalex).
 
 !!! note "Esta guía asume OpenAlex (el proveedor por defecto)"
     Si tu investigación usa Semantic Scholar (`b2g init <nombre> --source s2`), la ecuación se manda
-    **tal cual, sin traducción**, con la sintaxis de búsqueda de S2. Ahí no aplican `--exclude`, `--type`/`--language`,
-    `--min-year`/`--max-year` ni `--native`: si los pasás, el comando falla con un error que lo
-    explica, no los ignora. `b2g seed --preview --source s2 --equation "…"` muestra la query exacta
-    sin gastar red. Para sembrar en S2 necesitás `S2_API_KEY` en el entorno. También podés sembrar
-    S2 **junto** a OpenAlex en la misma investigación (`b2g seed --source s2 …`): cada proveedor
-    tiene su carril. Ver [Comparar proveedores](leer-redes.md#comparar-proveedores). Detalle en
+    **tal cual, sin traducción**, con la sintaxis de búsqueda de S2. Ahí no aplican `--exclude`,
+    `--type`/`--language`, `--min-year`/`--max-year` ni `--native`: si los pasas, el comando falla con
+    un error que lo explica, no los ignora. `b2g seed --preview --source s2 --equation "…"` muestra la
+    query exacta sin gastar red (sin universo: medirlo es solo de OpenAlex). Para sembrar en S2
+    necesitas `S2_API_KEY` en el entorno. También puedes sembrar S2 **junto** a OpenAlex en la misma
+    investigación (`b2g seed --source s2 …`): cada proveedor tiene su carril. Ver
+    [Comparar proveedores](leer-redes.md#comparar-proveedores). Detalle en
     [Contratos detallados](../API.md).
 
 !!! note "DOAJ: otra sintaxis, y los filtros WoS no aplican"
@@ -41,8 +43,8 @@ Esta guía es una receta para llegar a una ecuación acotada, testeada, sin ruid
     la query pero no la valida.
 
     DOAJ **solo siembra**: no tiene citas, así que `b2g chain --source doaj` falla. Los carriles no
-    se mezclan: lo que sembraste en DOAJ no se forrajea desde `openalex`. Si querés el grafo de
-    citas, sembrá la misma pregunta también en `openalex` o `s2`. Muchos artículos de DOAJ no traen
+    se mezclan: lo que sembraste en DOAJ no se forrajea desde `openalex`. Si quieres el grafo de
+    citas, siembra la misma pregunta también en `openalex` o `s2`. Muchos artículos de DOAJ no traen
     DOI, y esos no se cruzan con los de otro proveedor. Ver
     [Comparar proveedores](leer-redes.md#comparar-proveedores).
 
@@ -53,7 +55,7 @@ Esta guía es una receta para llegar a una ecuación acotada, testeada, sin ruid
 Una ecuación acotada sale de una **pregunta acotada**. Si partes de un tema
 genérico, la ecuación va a ser genérica también.
 
-❌ *"Inteligencia artificial"* — demasiado genérico. ¿Qué aspecto? ¿Qué dominio?
+❌ *"Inteligencia artificial"*: demasiado genérico. ¿Qué aspecto? ¿Qué dominio?
 
 ✅ *"¿Cómo se aborda el problema de alineación de valores en modelos de
 lenguaje grandes, y cuáles son las tensiones entre eficiencia computacional
@@ -76,7 +78,7 @@ y robustez ética entre 2020 y hoy?"*
 > eficiencia vs. precisión), y cuáles son los huecos sin explorar entre 2015
 > y 2024?
 
-Eso es buscable, acotado, y con una tensión clara — ya listo para el Paso 1.
+Eso es buscable, acotado y con una tensión clara: ya está lista para el Paso 1.
 
 ---
 
@@ -92,6 +94,11 @@ AND (concepto_C1 OR concepto_C2)
 **Dentro del paréntesis = sinónimos unidos por OR.**
 **Entre paréntesis = AND (todos deben estar presentes).**
 
+bib2graph envía la ecuación a OpenAlex dentro de `title_and_abstract.search:(…)`: busca en título y
+resumen, y los términos sueltos se combinan en AND, así que **más términos = menos resultados**.
+Escribe las frases de varias palabras **entre comillas** (`"information retrieval"`); sin comillas,
+cada palabra cuenta por separado.
+
 ### Ejemplo real
 
 **Tu pregunta:** "¿Cómo se abordan los problemas de recuperación de información
@@ -106,7 +113,7 @@ en contextos multilingües?"
 **Tu ecuación:**
 
 ```
-(information retrieval OR IR OR search OR retrieval)
+("information retrieval" OR IR OR search OR retrieval)
 AND (multilingual OR cross-lingual OR language-independent OR polyglot)
 AND (method OR approach OR framework OR system)
 ```
@@ -137,8 +144,8 @@ Para cada concepto, escribe **2–4 sinónimos** que un paper podría usar.
 
 ### Truco: búsqueda rápida
 
-Abre Google Scholar o bib2graph y busca directamente un término de cada concepto.
-Mira los títulos de los primeros 10 papers: ¿qué palabras ves repetidas?
+Haz un `b2g seed --equation '<un término>' --preview` por concepto (o búscalo en Google Scholar).
+Mira los títulos del top 10: ¿qué palabras ves repetidas?
 
 ### Ejemplo
 
@@ -176,58 +183,113 @@ AND (concepto_C1 OR concepto_C2)
 Reemplaza con tus sinónimos:
 
 ```
-(information retrieval OR information seeking OR search)
+("information retrieval" OR "information seeking" OR search)
 AND (multilingual OR cross-lingual)
 AND (method OR approach OR framework)
 ```
 
 ---
 
-## Paso 4 — TESTEA (esto es crítico)
+## Paso 4 — Calibra antes de sembrar (esto es crítico)
 
-**Nunca** lances una ecuación sin testear. Primero medí el universo sin sembrar, después trae 50
-papers y revisá los títulos.
+**Nunca** siembres una ecuación sin calibrarla. Primero mide el universo **sin sembrar**; después
+trae una muestra pequeña y revisa los títulos.
 
-### Medir antes de sembrar
+### Medir el universo con `--preview`
 
-`--preview` no escribe nada: da el universo (`meta.count`), los conteos desde cada año de corte y
-el top 10 por citas. Con `--batch` comparás varias variantes de una vez.
+`b2g seed --preview` no escribe nada (ni siquiera necesita un workspace): muestra la query
+traducida, el **universo** (`meta.count`, cuántos papers hay en OpenAlex para esa ecuación), los
+conteos **desde** cada año de corte y el **top 10 por citas**.
 
 ```bash
-b2g seed --equation '"policy mix" AND innovation' --preview --windows 2016,2022
-b2g seed --equation '"policy mix"' --preview --type article,preprint --language es,pt
-b2g seed --preview --batch ecuaciones.tsv
+b2g seed --equation '"information retrieval" AND (multilingual OR cross-lingual)' \
+  --preview --windows 2015,2020
 ```
 
-`ecuaciones.tsv` lleva encabezado con columnas de `equation.yaml` (`query` obligatoria; `label`,
-`types`, `languages`, `min_year`… opcionales; listas con `|`; `-` = vacío):
+Salida de ejemplo (los números dependen del día en que consultes OpenAlex):
+
+```text
+[preview] Query que se ejecutaría: title_and_abstract.search:("information retrieval" AND (multilingual OR cross-lingual))
+[preview] Los términos van en AND: agregar términos reduce los resultados. No se sembró nada ni se tocó el corpus.
+[preview] Universo (meta.count): 3184 · --max-results: 200
+[preview] Por ventana: desde 2015: 1902 · desde 2020: 1107
+[preview] Top 10 por citas:
+   1. (2019, 1520 citas, en) Cross-lingual Language Model Pretraining — W2970000001
+   2. (2018, 640 citas, en) … — W2800000002
+   …
+Advertencia: El universo (3184) supera --max-results (200): sembrar traería una muestra de 200. …
+```
+
+- **`--windows 2015,2020`**: años de corte para los conteos "desde AÑO" (por defecto, hace 10 y hace
+  5 años).
+- **`--type`** y **`--language`** (repetibles o separados por coma) acotan por **tipo de obra** y
+  **idioma** (ISO 639-1): `--type article,preprint --language es,pt`. Valen igual al sembrar.
+- **`--min-year`/`--max-year`** fijan el rango de publicación; **`--exclude "<término>"`** (repetible)
+  agrega `AND NOT` dentro de la búsqueda.
+- **`--offline`**: solo traduce la ecuación, sin consultar el universo (útil sin red).
+
+Si el universo supera `--max-results` (200 por defecto), la siembra es una **muestra** (los primeros
+que devuelve OpenAlex) y `seed` lo avisa: acota la ecuación o sube `--max-results`.
+
+### Comparar variantes con `--batch`
+
+Con `--batch` mides varias ecuaciones de una vez. El archivo es un TSV con encabezado cuyas columnas
+son campos de `equation.yaml`: `query` es obligatoria; `label`, `types`, `languages`, `min_year`,
+`max_year`, `exclude`, `native` y `max_results` son opcionales. Las listas van separadas por `|`, y
+una celda vacía o `-` toma el valor del flag del CLI (o el default). `#` comenta una línea.
 
 ```text
 label	query	languages
-A1	"policy mix" OR "instrument mix"	-
-ES1	"instrumentos de política"	es|pt
+A1	"information retrieval" AND multilingual	-
+A2	("information retrieval" OR "information seeking") AND (multilingual OR cross-lingual)	-
+ES1	"recuperación de información" AND multilingüe	es|pt
 ```
 
-Si el universo supera `--max-results`, la siembra es una muestra y `seed` lo avisa. Para ver qué
-bloque trajo cada paper, sembrá cada ecuación con `--label <bloque>` y leé
-`b2g read stats --group-by label`. Con `--native` escribís el filtro completo de OpenAlex; los
-años, `--type` y `--language` se agregan igual, y `--exclude` no se combina (escribí el `AND NOT`
-dentro de tu `.search`).
+```bash
+b2g seed --preview --batch ecuaciones.tsv --windows 2015,2020
+```
 
-### Con bib2graph CLI
+```text
+[preview] 3 ecuaciones (no se sembró nada).
+  A1   T=1204  2015+=702  2020+=388  (> --max-results)
+  A2   T=3310  2015+=1985  2020+=1150  (> --max-results)
+  ES1  T=41  2015+=27  2020+=15
+```
+
+`T` es el universo de cada ecuación. `--batch` solo existe con `--preview`: sembrar en lote no existe,
+se siembra una ecuación a la vez.
+
+### Etiquetar cada bloque con `--label`
+
+Si tu pregunta tiene varios bloques (pilares, idiomas, subtemas), siembra cada ecuación con
+`--label <bloque>`. La etiqueta se guarda con la ecuación y luego ves qué bloque trajo cada paper:
+
+```bash
+b2g seed --equation '"information retrieval" AND multilingual' --label A1
+b2g seed --equation '"recuperación de información" AND multilingüe' --label ES1 --language es,pt
+b2g read stats --group-by label
+```
+
+Con `--native` escribes el filtro completo de OpenAlex tal cual; los años, `--type` y `--language` se
+agregan igual, y `--exclude` no se combina (escribe el `AND NOT` dentro de tu `.search`).
+
+### Revisar una muestra
+
+Cuando el universo tiene un tamaño razonable, trae una muestra pequeña en un workspace de prueba:
 
 ```bash
 b2g init test-ecuacion
 cd test-ecuacion
-b2g seed --equation "tu_ecuacion_aqui" --max-results 50
-b2g read list | head -20
+b2g seed --equation '<tu ecuación>' --max-results 50
+b2g read list --sort cited_by_count --limit 20
 ```
 
 ### Con agente
 
 ```text
-Ejecuta esta ecuación en bib2graph y trae 50 papers.
-Muestra los títulos. ¿Todos tienen relación directa con [TU TEMA]?
+Calibra esta ecuación en bib2graph con b2g seed --preview (sin sembrar):
+[TU ECUACIÓN]
+Dime el universo, los conteos por ventana y el top 10. ¿Todos tienen relación directa con [TU TEMA]?
 ```
 
 ### Revisa los títulos
@@ -254,65 +316,130 @@ Muestra los títulos. ¿Todos tienen relación directa con [TU TEMA]?
 - Usa palabras más genéricas.
 
 ```
-Antes:  (information retrieval) AND (multilingual) AND (method)
-Después: (information retrieval OR search) AND (multilingual OR cross-lingual)
-         [sacamos el tercer AND]
+Antes:   ("information retrieval") AND (multilingual) AND (method)
+Después: ("information retrieval" OR search) AND (multilingual OR cross-lingual)
+         [quitamos el tercer AND]
 ```
 
 ### Si trae MUCHO (>1000 papers)
 
 **Cierra la ecuación:**
 
-- Agrega un cuarto concepto `AND NOT` que excluya ruido.
-- Usa más sinónimos específicos.
-- Agrega delimitadores temporales o de dominio.
+- Agrega un cuarto concepto o un `AND NOT` que excluya ruido (`--exclude`).
+- Usa sinónimos más específicos.
+- Agrega delimitadores temporales (`--min-year`/`--max-year`), de tipo (`--type`) o de idioma
+  (`--language`).
 
 ```
-Antes:  (information retrieval) AND (multilingual)
-Después: (information retrieval) AND (multilingual)
-         AND (method OR framework) AND NOT (machine translation)
+Antes:   ("information retrieval") AND (multilingual)
+Después: ("information retrieval") AND (multilingual)
+         AND (method OR framework) AND NOT ("machine translation")
          [añadimos Concepto C + exclusión]
 ```
 
 ### Si trae RUIDO sistemático
 
-Si ves que muchos papers son sobre "X" pero no te importan, excluye:
+Si ves que muchos papers son sobre "X" pero no te importan, exclúyelos:
 
 ```
-AND NOT (machine translation OR neural machine translation)
-AND NOT (social media OR sentiment analysis)
+AND NOT ("machine translation" OR "neural machine translation")
+AND NOT ("social media" OR "sentiment analysis")
 ```
+
+o, desde el CLI, `--exclude "machine translation" --exclude "sentiment analysis"`.
+
+Vuelve al Paso 4 y compara el universo antes y después de cada ajuste.
 
 ---
 
-## Paso 6 — Documentá tu decisión
+## Paso 6 — Documenta tu decisión
 
-**Importante:** guarda tu ecuación final CON comentarios.
+**Importante:** guarda tu ecuación final CON comentarios. Lo más reproducible es un
+`equation.yaml` versionado junto a tu investigación (`b2g seed --spec equation.yaml`), con tus notas
+como comentarios:
 
-```
+```yaml
 # Pregunta: ¿Cómo se abordan problemas de IR en contextos multilingües?
 # Rango: 2015–2024 (últimos 10 años)
 # Objetivo: ~250 papers, sensibilidad alta
-
 # Concepto A: IR (recuperación, búsqueda)
 # Concepto B: Multilingüe (cross-lingual, polyglot)
 # Concepto C: Métodos/enfoques (no solo algoritmos teóricos)
-# Exclusión: Machine translation (tema relacionado pero diferente)
-
-(information retrieval OR information seeking OR search)
-AND (multilingual OR cross-lingual OR language-agnostic OR polyglot)
-AND (method OR approach OR framework OR system)
-AND NOT (machine translation OR neural translation)
+# Exclusión: machine translation (tema relacionado pero diferente)
+equation:
+  label: A2
+  query: >-
+    ("information retrieval" OR "information seeking" OR search)
+    AND (multilingual OR cross-lingual OR language-agnostic OR polyglot)
+    AND (method OR approach OR framework OR system)
+  exclude: ["machine translation", "neural translation"]
+  min_year: 2015
+  max_year: 2024
 ```
+
+La ecuación queda registrada también en el store: cada siembra guarda la ecuación cruda y sus
+parámetros con los papers que trajo.
+
+---
+
+## Otras formas de sembrar
+
+No todo empieza con una ecuación. Si ya tienes papers o autores de referencia, `seed` tiene modos
+para eso (solo OpenAlex, salvo `--from-bib`). Todos aceptan `--preview` para ver qué pasaría sin
+escribir.
+
+- **Una lista de referencias** (`--from-list`): un `.txt` con una referencia por línea (DOI, arXiv,
+  id de OpenAlex o una cita libre) o un `.csv`/`.tsv` con columnas `doi`, `arxiv`, `openalex_id`,
+  `title`, `year`, `author` o `citation`. Cada entrada se resuelve por identificador o, si es una
+  cita libre, por título y año con una confianza mínima (`--min-confidence`, default 0.85). Lo que no
+  se resuelve se reporta y no se siembra.
+
+    ```bash
+    b2g seed --from-list referencias-clave.txt --preview
+    b2g seed --from-list referencias-clave.txt --label canon
+    ```
+
+- **Las obras de un grupo de autores** (`--authors`): un roster `.csv`/`.tsv` con columnas
+  `openalex_id`, `orcid` y `name` (o un `.txt` con uno por línea). Los ORCID se resuelven solos; un
+  nombre sin id **no** se siembra: bib2graph lista candidatos (ORCID, afiliación, número de obras)
+  para que escribas el id correcto en el roster.
+- **Las obras de una institución** (`--institution`): un ROR (`0abcdef12` o
+  `https://ror.org/0abcdef12`) o un id `I…` de OpenAlex, repetible. Combinado con `--authors`, se
+  intersectan.
+
+    ```bash
+    b2g seed --authors roster.csv --min-year 2010 --preview
+    b2g seed --institution 0abcdef12 --type article --min-year 2018
+    ```
+
+- **Un archivo BibTeX** (`--from-bib`, requiere el extra `[bibtex]`): sin red deja un corpus de
+  solo metadatos; con `--resolve` busca cada DOI en OpenAlex para poder forrajear y construir redes.
+
+## Completar lo que falta: `b2g hydrate`
+
+Algunos papers llegan incompletos (sin resumen, sin referencias, sin tipo de obra), por ejemplo tras
+un `--from-bib` o en un corpus creado con una versión anterior. `hydrate` busca cada paper en OpenAlex
+por su `source_id` (o por DOI) y **solo rellena lo vacío**: nunca pisa un valor ni cambia la curación.
+
+```bash
+b2g hydrate --preview                      # qué falta, qué se puede buscar y cuántas requests costaría
+b2g hydrate --missing abstract,references  # solo esos campos
+b2g hydrate --missing type,cited_by_count  # tipo de obra y citas globales
+b2g hydrate --budget 20                    # como máximo 20 requests (100 papers cada una)
+```
+
+Con `--budget`, lo que no entra queda para la próxima corrida: vuelve a ejecutar el mismo comando
+para seguir. `--scope` elige qué papers hidratar (`active` por defecto: todo menos los rechazados).
 
 ---
 
 ## Checklist final
 
-- [ ] Mi ecuación tiene 3–4 conceptos, cada uno con 2–4 sinónimos
-- [ ] Testeé con 50 papers y revisé títulos
-- [ ] Entre 100–500 papers traídos (ajusté si estaba fuera de rango)
-- [ ] Documenté mis decisiones (para reproducibilidad)
+- [ ] Mi ecuación tiene 3–4 conceptos, cada uno con 2–4 sinónimos, y las frases van entre comillas
+- [ ] Medí el universo con `b2g seed --preview` (y comparé variantes con `--batch`)
+- [ ] El universo cabe en `--max-results` o decidí conscientemente sembrar una muestra
+- [ ] Revisé el top 10 y una muestra de títulos
+- [ ] Documenté mis decisiones (`equation.yaml` con comentarios, `--label` por bloque)
 - [ ] ¿Todos los papers traídos son relevantes? (sin ruido sistemático)
 
 ---
@@ -326,15 +453,17 @@ Mi pregunta de investigación es:
 [TU PREGUNTA]
 
 Propón una ecuación de búsqueda en OpenAlex/bib2graph:
-1. Con 3 conceptos claros (sintaxis: (A1 OR A2) AND (B1 OR B2) AND (C1 OR C2))
+1. Con 3 conceptos claros (sintaxis: (A1 OR A2) AND (B1 OR B2) AND (C1 OR C2)),
+   con las frases de varias palabras entre comillas
 2. Con sinónimos relevantes
 3. Con exclusiones si hay ruido conocido
 
-Luego, dame el comando exacto para testear:
-b2g seed --equation "[tu_ecuacion]" --max-results 50
+Luego, dame el comando exacto para calibrarla sin sembrar:
+b2g seed --equation '[tu_ecuacion]' --preview
 ```
 
-El agente genera, tú testeas. Esto es más rápido que hacerlo solo.
+El agente propone, tú calibras. Esto es más rápido que hacerlo solo. La skill `bib2graph`
+(`b2g skill add`) ya sigue este flujo de calibrar antes de sembrar.
 
 ---
 

@@ -28,7 +28,7 @@ El estudio de semiconductores que originó el método (crítica #2 del sandbox I
 **acoplamiento bibliográfico** —barato, mira hacia adelante, no necesita 2º nivel de fetch—
 fuera ciudadano de primera y operara sobre el **corpus completo**, no solo sobre las semillas.
 La **co-citación**, en cambio, es la proyección más cara: depende de traer los citantes con sus
-propias citas, lo que recién está disponible tras el `OpenAlexEnricher` del Hito 8
+propias citas, lo que solo está disponible tras el `OpenAlexEnricher` del Hito 8
 (ADR [0007](0007-openalex-backbone.md)).
 
 ## Decisión

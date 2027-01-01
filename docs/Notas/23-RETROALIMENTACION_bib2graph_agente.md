@@ -20,7 +20,7 @@
 
 **El patrón "honest-empty" (bloque vacío con `reason`/`fix_command` y exit 0)** lo vi en `read top` para co-citación. Es exactamente cómo una herramienta debería comunicarle a un agente "esto está vacío *por esta razón*, corré *este comando* para arreglarlo". Más comandos deberían hacer esto.
 
-**La skill vendida acierta en el encuadre filosófico.** El "one-shot es un entregable real" + "mostrá que es el trabajo a la mitad" es un buen modelo mental. Me hizo ofrecer valor temprano en vez de exigir el ciclo completo.
+**La skill vendida acierta en el encuadre filosófico.** El "one-shot es un entregable real" + "muestra que es el trabajo a la mitad" es un buen modelo mental. Me hizo ofrecer valor temprano en vez de exigir el ciclo completo.
 
 ### 1.2 Fricción real que viví (lo importante)
 
@@ -55,7 +55,7 @@ La herramienta es **excelente para forrajear y construir las redes**, pero **me 
 
 ## Parte 2 — El patrón de informe (para agregar a la skill)
 
-La skill vendida termina el ciclo en `read top` y el "mapa estás-acá". Pero en ambas sesiones el usuario no quería un listado de papers centrales: quería **un documento de síntesis con figuras tipo paper**. Ese paso —de "redes construidas" a "informe escrito"— no está en la skill, lo improvisé las dos veces, y es replicable. Aquí está destilado.
+La skill vendida termina el ciclo en `read top` y el "mapa estás-aquí". Pero en ambas sesiones el usuario no quería un listado de papers centrales: quería **un documento de síntesis con figuras tipo paper**. Ese paso —de "redes construidas" a "informe escrito"— no está en la skill, lo improvisé las dos veces, y es replicable. Aquí está destilado.
 
 ### 2.1 El patrón en una frase
 
@@ -66,7 +66,7 @@ La red de acoplamiento bibliográfico ya particiona el campo en comunidades (Lou
 ### 2.2 El pipeline de síntesis (los pasos que faltan en la skill)
 
 ```
-[la skill ya cubre hasta acá: seed → chain → build → read top]
+[la skill ya cubre hasta aquí: seed → chain → build → read top]
         │
         ▼
 6. EXTRAER  →  abstracts + autores + keywords de los top-N por comunidad
@@ -127,7 +127,7 @@ Portada (título + tabla de métricas del corpus: N papers, N familias, rango te
 5. Mapa de capacidades        ← Figura 4 (radar) + Figura 5 (landscape)
 6. El debate central          ← la tensión viva del campo (donde está la acción)
 7. Guía de selección          ← tabla maestra: qué modelo para qué caso
-8. Respuesta a la pregunta    ← si el usuario tenía una pregunta de fondo, respondela aquí
+8. Respuesta a la pregunta    ← si el usuario tenía una pregunta de fondo, respóndela aquí
 9. Tendencias emergentes      ← hacia dónde va
 Referencias                   ← top papers por centralidad, con DOI
 Nota metodológica             ← cómo se armó el corpus (reproducibilidad/PRISMA)
@@ -141,7 +141,7 @@ La **nota metodológica al final no es opcional** — es lo que hace el informe 
 
 Un matiz que aprendí entre las dos sesiones: **a veces el usuario ya tiene un marco mental del campo** que no coincide con las comunidades de Louvain. En electrolitos, el usuario pensaba en términos de "familias de modelos" (Debye-Hückel, Pitzer, eNRTL, CPA, SAFT...) que son una taxonomía *conceptual*, no la partición *estructural* que da la bibliometría. Ahí clasifiqué por keywords/título contra esas familias conocidas, y usé las comunidades de Louvain como validación cruzada.
 
-> **Implicación para la skill:** ofrecé las dos vías. Si el campo es nuevo para el usuario → comunidades de Louvain (deja que la estructura hable). Si el usuario ya tiene un marco → clasificá contra su marco y usá Louvain para verificar/sorprender. Esto conecta con el paso 6 del ciclo (sensemaking, irreductiblemente humano): la taxonomía es del humano, la estructura es de la herramienta.
+> **Implicación para la skill:** ofrece las dos vías. Si el campo es nuevo para el usuario → comunidades de Louvain (deja que la estructura hable). Si el usuario ya tiene un marco → clasifica contra su marco y usa Louvain para verificar/sorprender. Esto conecta con el paso 6 del ciclo (sensemaking, irreductiblemente humano): la taxonomía es del humano, la estructura es de la herramienta.
 
 ---
 
@@ -161,7 +161,7 @@ Ordenadas por impacto sobre la calidad del entregable final:
 
 6. **Ampliar `read stats --group-by` (pedido #4)** a `source`, `community`, `decade`, `language`.
 
-Los puntos 1 y 2 son de skill (puro contenido, los podés agregar ya). Los puntos 3–6 son de herramienta. Si tuviera que elegir **uno solo**: el #1, porque es lo que separa "tengo unas redes" de "tengo el informe que pedí".
+Los puntos 1 y 2 son de skill (puro contenido, los puedes agregar ya). Los puntos 3–6 son de herramienta. Si tuviera que elegir **uno solo**: el #1, porque es lo que separa "tengo unas redes" de "tengo el informe que pedí".
 
 ---
 

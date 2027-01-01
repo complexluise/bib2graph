@@ -19,8 +19,9 @@ clave, instituciones).
 El **motor de extracción de referencia** es **OpenAlex** ([ADR 0007](decisiones/0007-openalex-backbone.md)),
 pero es **intercambiable**: la identidad **no** se ancla en OpenAlex sino en el **DOI** (la columna es
 **`source_id`** —id del motor, agnóstica— y el `id` interno se deriva del DOI; ADR
-[0036](decisiones/0036-identidad-source-id-agnostica-doi-ancla.md)), con apertura a **otros motores**
-(p. ej. Semantic Scholar). El camino **no es un pipeline lineal** sino un **ciclo iterativo** (Bates /
+[0036](decisiones/0036-identidad-source-id-agnostica-doi-ancla.md)), con **otros motores** como proveedores
+alternativos (Semantic Scholar y DOAJ, cada uno en su carril del mismo store; ADR
+[0053](decisiones/0053-multiproveedor-seleccion-coexistencia-identidad.md)). El camino **no es un pipeline lineal** sino un **ciclo iterativo** (Bates /
 Ellis / Kuhlthau, ver §2): se siembra desde la ecuación, se hace chaining rankeado por estructura, se
 diferencia y cura, y **la ecuación y la idea mutan** — se vuelve a sembrar con otra pregunta. El corpus
 **vive y persiste** entre esas iteraciones en **DuckDB** (no es el export de una sola corrida): es el
@@ -83,12 +84,14 @@ modela como **máquina de estados explícita** (`CycleState`, con transiciones p
 
 bib2graph es **CLI / agente-native, sin GUI ni servicio web**. Su forma de uso por defecto es a través
 de un agente (Claude Code u otro) que corre el ciclo; la skill de Claude Code (`b2g skill add`, ADR
-[0039](decisiones/0039-skill-comando-meta-distribucion.md)) materializa el mensaje *"la mejor forma de
+[0039](decisiones/0039-skill-comando-meta-distribucion.md); también para OpenCode, y con
+`--skill mapeo-estado-arte` o `--skill all` la skill de estado del arte, ADR
+[0073](decisiones/0073-skill-mapeo-estado-arte-vendida.md)) materializa el mensaje *"la mejor forma de
 usar bib2graph es pedirle a Claude que lo use"*. Dos perfiles, en este orden:
 
 - **Investigador/a no-técnico vía IA (primero).** Hace revisión de literatura o estudia la estructura
   intelectual de un campo, pero **no programa**: le pide a un agente que corra bib2graph por él. La
-  superficie agéntica (10 verbos que mapean el ciclo, `--json`, exit codes, mensajes accionables) está
+  superficie agéntica (11 verbos que mapean el ciclo, `--json`, exit codes, mensajes accionables) está
   diseñada para que el agente conduzca el ciclo end-to-end y entregue redes reproducibles para
   Gephi/VOSviewer (GraphML) o pandas (CSV), **sin montar infraestructura**.
 - **Técnico que hurga (segundo).** Cómodo con la línea de comandos y con leer/extender la librería:
@@ -107,7 +110,9 @@ viva. La experiencia visual library-centric vive en un **producto separado**, fu
   traducción** (qué mapeó limpio, qué se aproximó, qué se descartó). Eso *es* el ejercicio
   bibliotecario y lo que hace el resultado reportable (PRISMA / vom Brocke). Las **exclusiones
   quirúrgicas** (`b2g seed --exclude`, negaciones `AND NOT …`) quedan en el reporte, no se aplican en
-  silencio. `--max-results` acota el fetch para exploración con muestras chicas.
+  silencio. `--max-results` acota el fetch para exploración con muestras pequeñas. Antes de sembrar,
+  `seed --preview` **calibra** la ecuación: tamaño del universo, conteos por año y top 10 por citas,
+  sin escribir nada (ADR [0067](decisiones/0067-calibrar-antes-de-sembrar.md)).
 - **Biblioteca viva, no mapa one-shot.** El corpus se cura y crece en el tiempo (berry growing),
   persistido en DuckDB. El investigador **posee** su colección.
 - **Forrajeo asistido.** Chaining backward/forward sobre OpenAlex, con candidatos **rankeados
@@ -123,8 +128,8 @@ viva. La experiencia visual library-centric vive en un **producto separado**, fu
 - **Agente-native como columna** (no adorno): doble salida (`--json`, también vía `B2G_JSON=1`), exit
   codes claros, errores accionables, sin estado entre invocaciones.
 - **Sin infraestructura pesada.** DuckDB embebido, sin servidores; OpenAlex **funciona sin clave**
-  (pool cortés con email en config) **pero con límite** (tier gratis, ~100 créditos/día); una **API
-  key opcional sube el límite** para uso intensivo (#124).
+  (pool cortés con email en config) **pero con cupo diario limitado**; una **API key opcional**
+  (`OPENALEX_API_KEY`) **sube el límite** para uso intensivo (#124).
 
 ## 5. Alcance
 
@@ -134,7 +139,10 @@ viva. La experiencia visual library-centric vive en un **producto separado**, fu
   por **ecuación de búsqueda** (términos, campos, años, idioma, tipo) **o** por **ingesta de archivo
   `.bib`** (puerta primaria, no secundaria) y/o **papers semilla** (DOIs / IDs). La ingesta desde
   `.bib` resuelve **DOI→`source_id`** contra el motor de extracción (`seed --from-bib --resolve`) para
-  reconciliar las *pearls* con el corpus.
+  reconciliar las *pearls* con el corpus. También se siembra desde una **lista** de DOI/arXiv/ids/citas
+  libres (`--from-list`), un **roster de autores** (`--authors`) o una **institución** (`--institution`),
+  y `b2g hydrate` completa después los campos vacíos (ADR
+  [0068](decisiones/0068-sembrar-desde-listas-autores-institucion-e-hidratar.md)).
 - **Contrato `Source` agnóstico** (ADR [0018](decisiones/0018-source-agnostico-calidad.md)):
   separa el **mínimo universal** que todo corpus necesita (`id`, título, año, autores, keywords — ya
   habilita co-autoría y co-word) del **enriquecimiento opcional** (referencias, citantes, afiliaciones
@@ -146,8 +154,10 @@ viva. La experiencia visual library-centric vive en un **producto separado**, fu
   traducción**, ambas **registradas**. Incluye **negaciones quirúrgicas** (`b2g seed --exclude`,
   repetible) reportadas en el reporte de traducción, y **`--max-results`** para acotar el fetch.
 - **Chaining asistido** backward/forward sobre OpenAlex; **profundidad 1 por defecto**, con **preview
-  de crecimiento** y **tope** configurable; **`chain --since`** para forrajeo incremental (paso de
-  monitoreo).
+  de crecimiento** y **tope** configurable (`--budget`; un forward cortado se reanuda en la corrida
+  siguiente); **`chain --since`** para forrajeo incremental (paso de monitoreo). La **base intelectual**
+  (referencias citadas que no están en el corpus) se lee con `read refs` y se incorpora con
+  `chain --materialize` (ADR [0064](decisiones/0064-base-intelectual-read-refs-y-backward-materialize.md)).
 - **Ranking por estructura** (acoplamiento/co-citación, centralidad) de los candidatos —
   *information scent* **bibliométrico determinista, sin IA** (ADR
   [0020](decisiones/0020-metodo-forrajeo-scent-filtros-reject.md)/[0022](decisiones/0022-producto-sin-ia-generativa.md)).
@@ -155,25 +165,29 @@ viva. La experiencia visual library-centric vive en un **producto separado**, fu
   no un LLM.
 - **Ejercicio bibliotecario**: dedup/normalización de autores/instituciones apoyada en IDs de
   OpenAlex (DOI/ORCID/ROR); **normalización de keywords vía thesaurus multilingüe** (en/es/pt, curado y
-  auditable, JSON portable — `build --thesaurus`); **filtros de inclusión/exclusión** (año, tipo,
-  idioma, mínimo de citas) con **conteo en cada filtro** (estilo flujo PRISMA — `curate filter`).
+  auditable, JSON portable — `build --thesaurus`); **filtros de inclusión/exclusión** (año, tópico,
+  idioma, mínimo de citas) con **conteo en cada filtro** (estilo flujo PRISMA — `curate filter`);
+  **versiones del mismo trabajo** (preprint/publicado) detectadas con `curate dedup`.
 - **Biblioteca viva en DuckDB**: aceptar/rechazar candidatos (`curate accept/reject`, o en lote vía
-  CSV con `curate dump`/`curate apply`); el corpus **persiste entre corridas**, crece y se cura, con
-  **log de procedencia**.
+  CSV con `curate dump`/`curate apply`) y etiquetarlos en capas propias (`curate tag`); el corpus
+  **persiste entre corridas**, crece y se cura, con **log de procedencia**. `b2g status` muestra un
+  **panel de salud** (cobertura de referencias, abstract y DOI; % que entra a cada red; duplicados
+  probables).
 - **Redes**: co-citación, acoplamiento bibliográfico (sobre el **corpus completo**, no solo semillas),
   co-autoría, co-ocurrencia de keywords, instituciones → **métricas y comunidades** (densidad,
   centralidades, Louvain/propagación/voraz; **asortatividad** por un atributo categórico configurable y
-  por grado; **composición de comunidades**) → **export GraphML/CSV**. Las métricas que dependen de un
+  por grado; **composición de comunidades**) → **export GraphML/CSV** (con comunidad y metadatos por
+  nodo) y del corpus a **Arrow/BibTeX**. Las métricas que dependen de un
   **proxy** se reportan **con el disclaimer del proxy** (fácil pero consciente).
 - **Nota de costo (honestidad):** la **co-citación** es la red más cara — requiere traer los citantes
   de las semillas *con sus propias listas de citas* (segundo nivel de fetch en OpenAlex). El
-  **acoplamiento bibliográfico** usa las referencias que las semillas ya traen, es más barato y mira
-  hacia adelante; por eso es ciudadano de primera.
+  **acoplamiento bibliográfico** usa las referencias que los papers ya traen y es más barato; por eso
+  es ciudadano de primera.
 - **Snapshot exportable**: foto reproducible (ecuación, query, filtros, conteos, hash, fecha/versión de
   OpenAlex) derivada del estado vivo, para reportar y reproducir.
 - **CLI agente-native**: superficie de **11 verbos del ciclo** (`init, seed, chain, hydrate, curate, build,
-  read, export, snapshot, status, validate`) + 3 grupos noun-verb (`read`/`curate`/`snapshot`) +
-  `skill add` (meta), cada subcomando con `--json` y exit codes (ADR
+  read, export, snapshot, status, validate`; `read`/`curate`/`snapshot` son grupos noun-verb) + los
+  meta `skill` y `schema`, cada subcomando con `--json` y exit codes (ADR
   [0037](decisiones/0037-superficie-cli-10-verbos-ciclo.md)/[0038](decisiones/0038-destino-verbos-huerfanos-0037.md);
   detalle en [`API.md`](API.md) §Convenciones CLI).
 
@@ -281,10 +295,13 @@ viva. La experiencia visual library-centric vive en un **producto separado**, fu
 
 - El **`Corpus` se respalda en un `TabularBackend` (Protocol)** y **delega las mutaciones** (ADR
   [0015](decisiones/0015-corpus-tabular-backend.md)). La persistencia por defecto **no es un `Store`
-  con estado aparte**, sino el **`DuckDBBackend` del propio `Corpus`** (archivo `.duckdb`, mutación por
-  SQL `UPDATE`/`MERGE` por `id`), que conserva el corpus entre corridas con su **log de procedencia**.
+  con estado aparte**, sino el **`DuckDBBackend` del propio `Corpus`** (archivo `library.duckdb`,
+  mutación por SQL `UPDATE`/`MERGE` por `(id, provider)` dentro del carril de cada proveedor), que conserva el corpus entre corridas con su **log de procedencia**.
   El **`InMemoryBackend`** puro es el backend de los tests y del working set efímero. El **`DuckDBStore`
   es la fachada de costura** (`persist`/`load`) y el punto de extensión para destinos externos.
+- El store tiene **schema versionado** (hoy `"5"`): al abrir uno anterior se **respalda** y se migra
+  una sola vez (ADR [0078](decisiones/0078-respaldo-antes-de-migrar-el-store.md)). Funciona con DuckDB
+  1.x y 2.x (ADR [0061](decisiones/0061-compatibilidad-duckdb-1x-2x.md)).
 - El **`CycleState`** (ADR [0016](decisiones/0016-maquina-estados-lazo.md)) vive en ese backend
   persistente: **una investigación = un workspace** con su estado del lazo.
 - El **snapshot** es un **export sellado derivable del estado vivo** (foto reproducible para reportar).
@@ -324,7 +341,7 @@ vivos** reflejan el resultado, no el debate.
 
 El caso **intercambio ecológico desigual (IED)** —el pipeline corrido end-to-end sobre papers reales de
 OpenAlex, con redes con estructura, thesaurus multilingüe y asimetría Norte–Sur medible (ver
-`exploracion/informe_ied_lectura_2.md`)— queda como **caso
+`Notas/05-sandbox-ied.md`)— queda como **caso
 de validación interna histórico**: evidencia de que el método produce resultados con datos reales, **no
 un criterio de release**. El estudio de semiconductores sigue como caso documentado en
 `metodología.md`.

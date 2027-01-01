@@ -1,8 +1,8 @@
 # Plantilla de release
 
-> Copiá esto en el cuerpo del PR de release (lo abre `release-please`
-> automáticamente; revisalo antes de mergear). Si la release la hacés a
-> mano, completá las secciones que apliquen.
+> Copia esto en el cuerpo del PR de release (lo abre `release-please`
+> automáticamente; revísalo antes de mergear). Si la release la haces a
+> mano, completa las secciones que apliquen.
 
 ## Release
 
@@ -20,7 +20,7 @@
 
 <!-- Lista los PRs mergeados desde la última release, agrupados por sección
      del CHANGELOG. `release-please` lo auto-genera desde los Conventional
-     Commits; revisá que la agrupación sea coherente. -->
+     Commits; revisa que la agrupación sea coherente. -->
 
 ### Added
 
@@ -36,7 +36,7 @@
 
 ### BREAKING CHANGES
 
-<!-- Solo si hay. Pegá cada footer `BREAKING CHANGE:` de los commits y
+<!-- Solo si hay. Pega cada footer `BREAKING CHANGE:` de los commits y
      un fragmento de migración. -->
 
 - **`función_x(arg_y)` → `función_x(arg_y, *, nuevo_arg=False)`**
@@ -56,9 +56,9 @@
 - [ ] `pre-commit run --all-files` limpio localmente.
 - [ ] `pytest` + `mypy` + `ruff check` verde en CI.
 - [ ] Tag `vA.B.C` creado al mergear.
-- [ ] PyPI publish verificado (si aplica).
+- [ ] Publicación en PyPI verificada (job `publish` de `release-please.yml`).
 - [ ] GitHub Release publicado con notas.
-- [ ] Documentación publicada (Read the Docs o equivalente).
+- [ ] Documentación publicada (sitio MkDocs en GitHub Pages, workflow `docs.yml`).
 - [ ] Anuncio en el canal que corresponda (opcional).
 
 ## Notas para el revisor

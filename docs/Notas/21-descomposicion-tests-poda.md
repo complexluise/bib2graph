@@ -20,7 +20,7 @@ mayor parte de ese exceso tiene una causa estructural identificable (§4), no es
 Tomo prestado el lente de la *partial information decomposition* (único / redundante / sinérgico) y le
 agrego un cuarto eje propio del software, **tensión**. Cada test, frente al conjunto, cae en:
 
-- **ÚNICO** — es el único que cubre un invariante. Si lo borrás, una rama/contrato queda sin red.
+- **ÚNICO** — es el único que cubre un invariante. Si lo borras, una rama/contrato queda sin red.
   **No se toca.** Es la mayoría sana de la suite (`dedup`, `decorate`, `preprocessors`, `projectors`,
   `analyzer`, `compute_id`, `r1`/`r4` puros, contratos de backend).
 - **REDUNDANTE** — verifica *el mismo invariante* que otro(s), en la misma o distinta capa. El segundo

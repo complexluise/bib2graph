@@ -40,7 +40,7 @@ Característica: Sembrar el corpus desde la ecuación de búsqueda
   Escenario: A1 — Sin ningún modo de seed
     Cuando ejecuto "b2g seed --json"
     Entonces el exit code es 1
-    # UsageError: "Debés especificar un modo: --equation / --spec / --from-bib."
+    # UsageError: "Debes especificar un modo: --equation / --spec / --from-bib."
 
   # --- A2 · Query ejecutada visible + reporte de traducción ---
   Escenario: A2 — La query ejecutada y el reporte de traducción quedan visibles

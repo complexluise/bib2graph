@@ -12,7 +12,7 @@
 
 bib2graph compite (y se diferencia) en un espacio ya poblado. El PRD §2 ya argumenta el hueco:
 *consciente (no caja negra) · biblioteca viva (no mapa one-shot) · forrajeo asistido · abierto y
-reproducible*. Acá lo aterrizamos a **referentes concretos de UX**, para que el diseño tome lo
+reproducible*. Aquí lo aterrizamos a **referentes concretos de UX**, para que el diseño tome lo
 bueno y no reinvente lo establecido — y para ver dónde **ir más allá** (la no-linealidad / *tool
 for thought*).
 
@@ -92,7 +92,7 @@ múltiples redes + no-linealidad de primera clase + accesible**. Los mapas de ci
 accesibles pero one-shot y cerrados; las herramientas expertas son potentes pero offline y para
 expertos; los *tools for thought* tienen la no-linealidad pero no la bibliometría.
 
-**bib2graph puede ser "el workbench que piensa con vos sobre la estructura de un campo, que es
+**bib2graph puede ser "el workbench que piensa contigo sobre la estructura de un campo, que es
 tuyo, transparente y reproducible".** La UX debería materializar eso con: (1) **grafo como
 lienzo** explorable; (2) **el lazo/rondas navegable** (historia ramificada del pensamiento);
 (3) **forrajeo con scent visible** (consciente, no caja negra); (4) **múltiples vistas** del mismo
