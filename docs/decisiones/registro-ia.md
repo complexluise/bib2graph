@@ -590,3 +590,16 @@ Hallazgos G4-5, G1-7, G2-17, G4-11, G4-9 y G4-3 del inventario de uso real (#440
 | 0069.5 | **Re-dump conserva `note` y columnas extra por id** leyendo el CSV previo en la misma ruta | La matriz del investigador vive en esa planilla; persistir columnas libres en el store es otra decisión | Alta | Pendiente |
 | 0069.6 | **`snapshot create` por defecto en `snapshots/<AAAAMMDD-HHMMSS>-<hash8>/`; `--label` ocupado = error; `--out-dir` sin label = carpeta exacta** | Nunca pisar es el pedido; `list_snapshots`/`read` ya esperaban subcarpetas; el `--out-dir` explícito conserva su contrato | Media: cambia dónde queda el snapshot por defecto | Pendiente |
 | 0069.7 | **`build --tag` recorta después del scope y sella `networks/.tags`** (staleness con el mismo recorte) | Sin sello, un build recortado quedaría *stale* para siempre (mismo problema que resolvió 0056.2) | Alta | Pendiente |
+
+## 2027-01-01 — Skill `mapeo-estado-arte` vendida en el wheel (ADR 0073)
+
+DoD del PO en #454 (recomendación del QA de la skill). Forma concreta propuesta por la IA, pendiente de validación del PO.
+
+| # | Decisión | Por qué | Reversibilidad | Validada por humano |
+|---|----------|---------|----------------|---------------------|
+| 0073.1 | **Carpeta `src/bib2graph/skills/mapeo-estado-arte/`; la skill `bib2graph` se queda en `skill/`** | Mover la existente cambia rutas documentadas sin ganar nada en este PR | Alta | Pendiente |
+| 0073.2 | **`--skill bib2graph\|mapeo-estado-arte\|all`, default `bib2graph`** | Sin el flag nada cambia para quien ya usa `skill add`; `all` cubre "instalarla junto a bib2graph" | Alta | Pendiente |
+| 0073.3 | **PEP 723 por script + extra `[mapeo]` con test de coincidencia** | El investigador corre los scripts fuera del entorno de la herramienta (PEP 723); el CI ya instala `--all-extras` (extra) | Media | Pendiente |
+| 0073.4 | **Scripts fuera de mypy strict, dentro de ruff** | No son paquete importable, corren en otro entorno y usan libs sin stubs; el test A→E es su red de seguridad | Alta | Pendiente |
+| 0073.5 | **Estrato dirigido por etiqueta de `curate tag`** (arrow en `analisis/_b2g/tag-<etiqueta>/`) | La lista queda en el store y viaja en el snapshot, en vez de un CSV suelto | Alta | Pendiente |
+| 0073.6 | **Se quitó la clave vieja `relevancia_unal`** de `pidt.json` | Era de una investigación concreta; la skill pública usa `relevancia` | Alta | Pendiente |

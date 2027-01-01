@@ -390,6 +390,10 @@ src/bib2graph/
                        # read_networks_corpus_hash/is_networks_cache_stale —staleness #32) +
                        # WorkspaceManifest (ADR 0029): la carpeta es la unidad de persistencia;
                        # resolución ambiente; import perezoso de DuckDBStore
+  skill/               # skill `bib2graph` vendida en el wheel (solo markdown; `b2g skill add`, ADR 0039/0046)
+  skills/              # otras skills vendidas (`b2g skill add --skill …`, ADR 0073): mapeo-estado-arte =
+                       # markdown + assets + scripts A–E con deps PEP 723 (= extra [mapeo]); NO son
+                       # paquete: fuera de mypy strict, dentro de ruff; test A→E en tests/integration/
 tests/
   unit/                # tests puros, sin red ni I/O (default)
   integration/         # red / APIs externas / Neo4j; @pytest.mark.integration

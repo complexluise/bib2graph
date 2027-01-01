@@ -1,0 +1,33 @@
+# Esquema del "ejercicio bibliotecario" (Artefacto C).
+# Una ficha por paper muestreado. La parte de TRAZABILIDAD la llenan los scripts desde los
+# exports de b2g; la parte de CONTENIDO la autora el LLM leyendo el abstract
+# (analisis/extracciones.json, por paper_id). No inventar: sin abstract → title-only.
+
+ficha:
+  # --- Trazabilidad (c_fetch_abstracts + c_extraccion; no se infiere) ---
+  paper_id: str            # id interno de b2g
+  doi: str|null
+  titulo: str
+  anio: int
+  venue: str|null
+  idioma: str|null
+  autores: [str]           # tal como vienen de OpenAlex
+  citas_openalex: int|null # cited_by_count del proveedor (ADR 0072); null si no vino
+  tipo_obra: str|null      # work_type (article, preprint, book…); null si no vino
+  cluster: int             # comunidad de la partición canónica (Artefacto A); -1 = fuera
+  centralidad: float       # intra-comunidad (Artefacto A)
+  estrato_muestreo: str    # nucleo | medio | periferia | dirigido (Artefacto B)
+  tiene_abstract: bool
+
+  # --- Contenido (extracciones.json; autorado leyendo el abstract) ---
+  problema: str            # problema/pregunta que aborda
+  claim: str               # afirmación central
+  metodo: str              # método o enfoque
+  evidencia: str|null      # datos/evidencia; null si no hay abstract
+  constructos: [str]       # conceptos clave
+  limitaciones: str|null   # declaradas, o "marginal al tema" si es ruido de dominio
+  postura_valores: str|null
+
+  # --- Relacional (para redundancia/sinergia en PID+T) ---
+  se_relaciona_con: [str]|null   # paper_id u otras ideas del corpus
+  confianza_extraccion: float    # 0-1; ≤ 0.3 si es title-only

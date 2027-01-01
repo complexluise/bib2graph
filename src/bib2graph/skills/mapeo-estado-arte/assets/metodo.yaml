@@ -1,0 +1,61 @@
+# Parámetros del método — ÚNICA fuente de verdad. Los scripts A–E leen este archivo
+# (buscan <investigación>/config/metodo.yaml; o pasá --metodo <ruta>).
+# Copialo a <investigación>/config/ ANTES de correr nada y ajustalo con el usuario.
+# Cambiar un parámetro después de ver resultados = anotarlo en la bitácora (pre-registro).
+
+proyecto:
+  nombre: null                 # rótulo del tema/nodo (encabeza el reporte)
+  pregunta: null               # pregunta orientadora
+  autoria: null                # SOLO si el usuario la declara; la skill nunca inventa autores
+  etiqueta_relevancia: "Relevancia para la pregunta de investigación"  # rótulo de tensiones[].relevancia
+
+bib2graph_version: null        # `b2g --version` usada (se copia al reporte)
+
+corpus:
+  idiomas: [en, es]
+  rango_anios_default: [2015, 2025]
+  max_results_seed: 400
+  chaining: ninguno            # ninguno | backward | forward | both  (se cita en el reporte)
+  email_openalex: null         # email del usuario para el polite pool (no el de otro proyecto)
+  scope: active                # active = todo menos rechazados | accepted = semillas + aceptados
+  min_weight: 1                # umbral de acople usado en `b2g build --min-weight`
+  etiqueta: null               # capa de curación (`b2g curate tag`) usada en `b2g build --tag`; null = todo el scope
+
+red:
+  tipo: bibliographic_coupling # carpeta de exports/ (bibliographic_coupling | cocitation)
+  normalizacion: ninguna       # ninguna | salton | asociacion
+
+clustering:                    # Artefacto A
+  particion: leiden_barrido    # leiden_barrido (REEMPLAZA a Louvain de b2g) | b2g_louvain (la reutiliza)
+  resoluciones: [0.5, 0.75, 1.0, 1.25, 1.5]
+  n_semillas: 10               # corridas por γ (barrido multisemilla)
+  ari_min_mediano: 0.9         # CRITERIO PRE-REGISTRADO: máx Q ponderada entre γ con ARI mediano ≥ esto
+  min_tamano_cluster: 5        # clusters menores -> comunidad -1 ("no asignado")
+  nulo_n_remuestreos: 100
+  semilla_aleatoria: 42
+  umbrales:                    # gate: si falla alguno, NO se muestrea (protocolo en SKILL.md)
+    q_min: 0.3                 # Q ponderada mínima
+    p_max: 0.05                # p empírico vs nulo
+    ari_min: 0.9               # estabilidad entre semillas
+    max_frac_cluster_mayor: 0.5  # un cluster con > 50 % de los nodos = no hay corrientes
+    min_comunidades: 2
+
+centralidad:                   # Artefacto A (intra-comunidad)
+  medidas: [pagerank, betweenness]
+  normalizar_por: cluster
+
+muestreo:                      # Artefacto B
+  n_total: 40
+  piso_min_por_cluster: 3
+  semilla_aleatoria: 42
+  dirigido:                    # estrato propio, fuera del azar (clásicos, metaanálisis…)
+    etiqueta: null             # etiqueta de `b2g curate tag` (p. ej. dirigido); exige el arrow de analisis/_b2g/tag-<etiqueta>/
+    ids_csv: null             # CSV (ruta relativa al workspace) con columna `id` (o `doi`) y opcional `motivo`
+    patron_titulo: null        # regex sobre el título, p. ej. "meta-analy|systematic review"
+    max: 20
+
+pidt:                          # Artefacto D
+  modo: cualitativa-estructurada
+
+reporte:                       # Artefacto E — entregas LOCALES (nunca Artifacts/Docs publicados)
+  formatos: [md, html]
