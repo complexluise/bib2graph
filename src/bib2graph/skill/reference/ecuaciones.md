@@ -1,0 +1,181 @@
+# Ecuaciones de búsqueda: calibrar antes de sembrar
+
+En uso real, la calidad del corpus se jugó más en la ecuación que en cualquier
+otro paso: frases sin comillas, términos polisémicos y cuatro bloques en AND
+dieron corpus ruidosos o vacíos. Calibrar es un paso explícito, no un detalle.
+
+## Cómo traduce bib2graph
+
+`b2g seed --equation "<ecuación>"` traduce a un único filtro de OpenAlex:
+`title_and_abstract.search:(<ecuación>)`, más `AND NOT "<término>"` por cada
+`--exclude` y `from_publication_date`/`to_publication_date` por
+`--min-year/--max-year`. Verlo siempre con `--preview` (no hace llamadas):
+
+```
+b2g seed --preview --equation '("minimum wage" OR "salario mínimo") AND (employment OR informality)' --min-year 2000 --exclude health
+# → title_and_abstract.search:(("minimum wage" OR "salario mínimo") AND (employment OR informality)) AND NOT "health",from_publication_date:2000-01-01
+```
+
+El mismo preview avisa cuando la ecuación trae sintaxis que OpenAlex no
+soporta igual (`NEAR/n`, comodín `*`, tags de campo tipo `TS=`).
+
+## Reglas de calibración
+
+1. **Frases entre comillas.** `minimum wage` sin comillas busca "minimum" y
+   "wage" sueltos; `"minimum wage"` busca la frase.
+2. **Sinónimos con OR dentro del bloque, bloques con AND entre sí.**
+   `("unequal exchange" OR "ecological debt") AND (trade OR commerce)`.
+3. **≤ 2–3 bloques en AND.** Cada bloque más reduce el universo. Un caso real
+   con `"minimum wage" large increase bunching` devolvió 4 resultados. El
+   tercer o cuarto concepto (región, método, población) suele rendir más como
+   **lente de lectura**: filtrarlo después con `curate` o leerlo en las
+   comunidades, en vez de exigirlo en el título/abstract.
+4. **Polisemia.** Términos como "GUI", "menu", "latency", "notification",
+   "proximity", "exchange" traen cardiología, redes 5G o finanzas. Anclalos en
+   una frase ("menu navigation") o agregá un bloque de dominio.
+5. **Términos que también son unidades o muletillas.** "Salario mínimo" se usa
+   como unidad de ingreso ("hasta 2 salarios mínimos") en cientos de estudios
+   de salud brasileños; lo mismo pasa con "dosis", "escala", "índice". Usá
+   `--exclude` con el término del dominio ruidoso o preparate para rechazarlos
+   en la curación.
+6. **Años:** `--min-year/--max-year` (o `from_publication_date` en `--native`).
+7. **No uses `*` ni `NEAR/n`.** OpenAlex no los interpreta como Scopus/WoS;
+   escribí las variantes con OR (`"labor market" OR "labour market"`).
+
+## Medir el universo y el top 10 (antes de sembrar)
+
+`seed --preview` muestra la query pero **no** cuántos resultados tiene.
+`--max-results` (default 200) trae solo los primeros N: si el universo es de
+20 000, estás mirando el 1 %. Para medirlo sin sembrar, guardá este script en
+la investigación (`scripts/contar.py`) y pasale el filtro que imprimió el preview:
+
+```python
+import json, os, sys, urllib.parse as p, urllib.request as u
+sys.stdout.reconfigure(encoding="utf-8")
+q = {"filter": sys.argv[1], "per-page": "10", "sort": "cited_by_count:desc",
+     "select": "display_name,publication_year,cited_by_count"}
+if os.environ.get("OPENALEX_API_KEY"):
+    q["api_key"] = os.environ["OPENALEX_API_KEY"]
+d = json.load(u.urlopen("https://api.openalex.org/works?" + p.urlencode(q), timeout=30))
+print("universo:", d["meta"]["count"])
+for w in d["results"]:
+    print(w["publication_year"], w["cited_by_count"], w["display_name"])
+```
+
+```
+python scripts/contar.py 'title_and_abstract.search:("minimum wage" AND informality),from_publication_date:2000-01-01'
+```
+
+Leé el top 10 con el usuario: si la mitad es de otro campo, la ecuación no está
+lista. Anotá cada versión (ecuación, universo, juicio) en la bitácora y guardá
+la ecuación final en `ecuaciones/` dentro de la investigación.
+
+Orientación: un one-shot rinde bien con universos de cientos a pocos miles.
+Con decenas de miles, acotá (frase más precisa, años, `type:`) o asumí que
+`--max-results` es una muestra y decilo.
+
+## `--native`: el filtro completo de OpenAlex
+
+`--native` pasa la ecuación **cruda** como filtro de OpenAlex. Es la forma de
+filtrar por tipo de documento e idioma desde la fuente (el `--spec` YAML no
+admite `type:` ni `language:`):
+
+```
+b2g seed --native --max-results 1000 --equation 'title_and_abstract.search:("minimum wage" AND (employment OR informality)),from_publication_date:1995-01-01,type:article|preprint|report|book-chapter,language:en|es|pt'
+```
+
+- Filtros separados por coma = AND; valores separados por `|` = OR; `!` niega
+  (`type:!dataset`).
+- Con `--native`, **`--min-year`, `--max-year` y `--exclude` se ignoran** en
+  silencio: poné las fechas y exclusiones dentro del filtro
+  (`from_publication_date:`, `title_and_abstract.search:(… AND NOT "health")`).
+- Otros filtros útiles: `openalex:W…|W…` (obras puntuales), `doi:10.…|10.…`,
+  `authorships.author.id:A…|A…`, `authorships.institutions.ror:https://ror.org/…`,
+  `primary_topic.subfield.id:…`.
+
+## Traducir una ecuación de Scopus o WoS
+
+| Scopus / WoS | OpenAlex vía bib2graph |
+|---|---|
+| `TITLE-ABS-KEY(...)`, `TS=(...)` | la ecuación sola en `--equation` (busca en título + abstract; sin keywords de autor) |
+| `TITLE(...)`, `TI=` | `--native --equation 'title.search:(...)'` |
+| `W/n`, `PRE/n`, `NEAR/n` | no hay proximidad: frase exacta o AND |
+| `econom*` | variantes con OR (OpenAlex aplica stemming a los plurales comunes) |
+| `PUBYEAR > 2010` | `--min-year 2011` |
+| `DOCTYPE(ar)` / `DT=Article` | `--native … ,type:article` |
+| `LANGUAGE(spanish)` / `LA=Spanish` | `--native … ,language:es` |
+| `SUBJAREA`, `WC=` | sin equivalente directo; usá un bloque de dominio o curá después |
+
+Avisale al usuario que los conteos no van a coincidir con Scopus/WoS (bases
+distintas) y que conviene comparar por el top 10, no por el total.
+
+## Idioma y región (ES/PT)
+
+Sin intervención, los corpus salieron 95–97 % en inglés aun en temas
+latinoamericanos. "Ausencia en el mapeo ≠ ausencia en el mundo."
+
+- Escribí la ecuación también en español y portugués (bloques OR trilingües o
+  ecuaciones separadas en el mismo workspace).
+- Medí el sesgo: `b2g read stats --group-by language`.
+- Carril DOAJ (revistas de acceso abierto, fuerte en ES/PT, sin key):
+  `b2g seed --source doaj --equation 'bibjson.title:"salario mínimo"'`. Es
+  **solo siembra**: sin citas (`chain --source doaj` falla con exit 3 y las
+  redes de acoplamiento y co-citación quedan vacías), y muchos artículos sin
+  DOI no se unen con el carril `openalex`. Sirve como estrato de lectura
+  aparte, no para el grafo de citas.
+- Reportá el sesgo de idioma como limitación en la entrega.
+
+## Tipos de fuente con poca cobertura
+
+Libros, normas, jurisprudencia, informes de organismos y literatura gris están
+poco indexados (una tesis de Derecho con 46 referencias tenía 0 DOI). Si el
+campo vive de eso:
+
+- Avisalo en la entrevista; bib2graph va a mapear solo la parte indexada.
+- Probá incluir `type:book|book-chapter|report` con `--native`.
+- Si el usuario tiene una lista propia, exportala de su gestor a `.bib` y
+  sembrá con `seed --from-bib refs.bib --resolve`: entra lo que tenga DOI; el
+  resto queda como metadata sin red.
+
+## Una investigación, varias ecuaciones (multi-ecuación vs multi-workspace)
+
+- **Misma pregunta, varias facetas → un solo workspace con varias `seed`.** Los
+  papers se deduplican por id, la procedencia de cada seed queda registrada y
+  el `build` ve todo junto. Anotá en la bitácora qué ecuación es cuál.
+- **Sondeos desechables** para calibrar → medí con `scripts/contar.py` en vez
+  de crear workspaces. Si igual querés sembrar muestras chicas
+  (`--max-results 40`), hacelo en `sondeos/<n>/` dentro de la investigación y
+  borrala al terminar.
+- **Preguntas distintas → workspaces distintos** (cada uno con su
+  `b2g init`). No hay fusión automática: para consolidar, `b2g snapshot create`
+  en uno y `b2g snapshot restore --from-corpus <ruta>/corpus.parquet` en el
+  otro (hace merge).
+- Sembrá las ecuaciones **en serie**, nunca en paralelo.
+
+## Modo anclado en autores o institución
+
+Cuando el corpus se define por quién publica (un grupo, un centro, una
+facultad) y no por un tema:
+
+```
+b2g seed --native --max-results 1000 --equation 'authorships.author.id:A5023888391|A5012345678'
+b2g seed --native --equation 'authorships.institutions.ror:https://ror.org/<ror>,from_publication_date:2010-01-01'
+```
+
+- Los ids `A…` salen de la página del autor en OpenAlex; confirmalos con el
+  usuario (hay homónimos y perfiles partidos).
+- Con rosters largos, partí la lista en lotes (≤ 50 ids por `seed`) y sembralos
+  en serie en el mismo workspace.
+- Se puede combinar con tema: `authorships.institutions.ror:…,title_and_abstract.search:(…)`.
+
+## Sembrar obras puntuales
+
+Para una lista de papers conocidos con id de OpenAlex o DOI (p. ej. referencias
+que querés traer al corpus, ver `forrajeo.md`):
+
+```
+b2g seed --native --equation 'openalex:W2741809807|W2100837269'
+b2g seed --native --equation 'doi:10.1257/aer.20131045|10.1093/qje/qjz014'
+```
+
+Entran como semillas; anotá en la bitácora por qué entraron.

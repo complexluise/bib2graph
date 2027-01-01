@@ -263,6 +263,51 @@ def _merge_list_field(a: object, b: object) -> list[str] | None:
     return sorted(set_a | set_b)
 
 
+def _aligned_refs_doi(
+    merged_ids: object,
+    sides: list[tuple[object, object]],
+) -> list[str | None] | None:
+    """Reconstruye ``references_doi`` alineado a ``merged_ids`` (#431, ADR 0062).
+
+    ``references_doi[i]`` es el DOI de ``references_id[i]`` (``None`` = ref sin
+    DOI en el proveedor, ya intentada).  El merge no une las dos listas por
+    separado —eso rompe la alineación—: arma el mapeo ``rid → doi`` de cada
+    lado con un par válido (ambas listas, mismo largo) y lo reproyecta sobre
+    la unión de ``references_id``.  Un DOI no nulo gana a un ``None``; entre
+    dos DOIs distintos gana el lado posterior (el entrante, como D3).
+
+    Si alguna ref de la unión no tiene mapeo (p. ej. el merge sumó refs
+    nuevas a una fila ya resuelta), devuelve ``None``: la fila queda pendiente
+    y la pasada refs→DOI reusa lo ya conocido y pide solo lo que falta.
+
+    Args:
+        merged_ids: ``references_id`` ya fusionado (unión ordenada).
+        sides: Pares ``(references_id, references_doi)`` de cada fila fusionada,
+            en orden (original primero, entrante después).
+
+    Returns:
+        Lista alineada a ``merged_ids`` o ``None`` si no hay mapeo completo.
+    """
+    if not isinstance(merged_ids, list):
+        return None
+    if not any(isinstance(dois, list) for _, dois in sides):
+        return None
+    mapping: dict[str, str | None] = {}
+    for ids, dois in sides:
+        if not isinstance(ids, list) or not isinstance(dois, list):
+            continue
+        if len(ids) != len(dois):
+            continue  # par desalineado (legado): no aporta mapeo confiable
+        for rid, doi in zip(ids, dois, strict=True):
+            if rid is None:
+                continue
+            if doi is not None or rid not in mapping:
+                mapping[str(rid)] = None if doi is None else str(doi)
+    if not all(rid in mapping for rid in merged_ids):
+        return None
+    return [mapping[rid] for rid in merged_ids]
+
+
 def _merge_scalar(a: object, b: object) -> object:
     """Para escalares: el no-nulo gana; si ambos no-nulos, gana ``b`` (D3).
 
@@ -314,6 +359,15 @@ def _merge_rows(
             result[key] = bool(val_a) or bool(val_b)
         else:
             result[key] = _merge_scalar(val_a, val_b)
+    if Col.REFERENCES_DOI in result:
+        # #431: references_doi se reproyecta sobre la unión de references_id.
+        result[Col.REFERENCES_DOI] = _aligned_refs_doi(
+            result.get(Col.REFERENCES_ID),
+            [
+                (row_a.get(Col.REFERENCES_ID), row_a.get(Col.REFERENCES_DOI)),
+                (row_b.get(Col.REFERENCES_ID), row_b.get(Col.REFERENCES_DOI)),
+            ],
+        )
     return result
 
 

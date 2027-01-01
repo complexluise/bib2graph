@@ -181,6 +181,67 @@ def test_merge_union_listas(backend_factory: BackendFactory) -> None:
     assert sorted(result_row["keywords_raw"]) == ["alpha", "beta", "gamma"]
 
 
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        pytest.param(
+            (["R3", "R1", "R2"], ["10.1/r3", None, "10.1/r2"]),
+            (["R3", "R1", "R2"], None),
+            (["R1", "R2", "R3"], [None, "10.1/r2", "10.1/r3"]),
+            id="resuelta-vs-sin-doi",
+        ),
+        pytest.param(
+            (["R2", "R1"], None),
+            (["R1", "R2"], ["10.1/r1", None]),
+            (["R1", "R2"], ["10.1/r1", None]),
+            id="entrante-resuelta",
+        ),
+        pytest.param(
+            (["R1", "R2"], [None, "10.1/r2"]),
+            (["R3"], ["10.1/r3"]),
+            (["R1", "R2", "R3"], [None, "10.1/r2", "10.1/r3"]),
+            id="union-de-mapeos",
+        ),
+        pytest.param(
+            (["R1"], [None]),
+            (["R1"], ["10.1/r1"]),
+            (["R1"], ["10.1/r1"]),
+            id="doi-gana-a-nulo",
+        ),
+        pytest.param(
+            (["R1", "R2"], ["10.1/r1", "10.1/r2"]),
+            (["R3", "R1"], None),
+            (["R1", "R2", "R3"], None),
+            id="ref-nueva-sin-mapeo-queda-pendiente",
+        ),
+        pytest.param(
+            (["R1", "R2"], ["10.1/r1"]),
+            (["R1", "R2"], None),
+            (["R1", "R2"], None),
+            id="par-desalineado-no-aporta",
+        ),
+    ],
+)
+def test_merge_references_doi_alineado(
+    backend_factory: BackendFactory,
+    a: tuple[list[str], list[str | None] | None],
+    b: tuple[list[str], list[str | None] | None],
+    expected: tuple[list[str], list[str | None] | None],
+) -> None:
+    """#431: references_doi sigue alineado a references_id tras el merge (paridad)."""
+    shared_id = "oa:deadbeefdeadbeef"
+    row_a = _make_row(id=shared_id)
+    row_a.update(references_id=a[0], references_doi=a[1])
+    row_b = _make_row(id=shared_id)
+    row_b.update(references_id=b[0], references_doi=b[1])
+
+    backend = backend_factory(_make_table([row_a]))
+    merged = backend.merge(_make_table([row_b]))
+
+    result_row = merged.to_arrow().to_pylist()[0]
+    assert (result_row["references_id"], result_row["references_doi"]) == expected
+
+
 # ---------------------------------------------------------------------------
 # Suite de contrato — D3: orden por primera aparición
 # ---------------------------------------------------------------------------

@@ -396,6 +396,17 @@ def run_chain(
         # observados — contradiciendo lo que --preview lista. ranked.ranking es la
         # lista completa (recortada solo por --max-candidates, igual que el preview),
         # separada del render truncado a 10 de ranking_preview.
+        if ranked.budget_stopped:
+            # #432: el corte del forrajeo por --budget avisa igual que el de
+            # la pasada refs→DOI (antes solo quedaba budget_stopped=true).
+            chain_warnings.append(
+                "--budget agotado durante el forrajeo (dirección "
+                f"{effective_direction}) "
+                f"({ranked.budget_used} llamadas): el resultado es PARCIAL "
+                f"({len(ranked.ranking)} candidatos encontrados hasta el corte). "
+                "Corré 'b2g chain' de nuevo con un --budget mayor, o acotá las "
+                "semillas con --ids/--top/--scope, para completar el forrajeo."
+            )
         candidates_found = len(ranked.ranking)
         ranking_preview = [
             {"id": id_, "scent": scent} for id_, scent in ranked.ranking[:10]
@@ -831,11 +842,7 @@ def chain_cmd(
             emit_human("Top candidatos por scent:")
             for item in data["ranking_preview"][:5]:
                 emit_human(f"  {item['id']}: {item['scent']:.3f}")
-        if data.get("budget_stopped"):
-            emit_human(
-                f"Aviso: se alcanzó --budget ({data['budget_used']} llamadas). "
-                "El resultado es PARCIAL — corré 'b2g chain' de nuevo (o con "
-                "--ids/--top/--scope más acotado) para completar el forrajeo."
-            )
+        # #432: el corte por --budget (forrajeo o refs→DOI) ya viene como
+        # warning accionable en ``chain_warns``; no se repite acá.
         for warning in chain_warns:
             emit_human(f"Aviso: {warning}")
