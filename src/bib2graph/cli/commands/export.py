@@ -16,8 +16,9 @@ ADR 0052 (#321) — red tipada en el Arrow:
   red del ``b2g build`` se embebe como columnas struct anidadas en la tabla
   ``papers`` del ``.arrow`` (``community_id``, ``degree_weighted``,
   ``intra_community_pagerank``, ``network_edges``, ``network_communities``)
-  + 4 claves de metadata del schema (network_type, network_type_algo,
-  network_resolution, network_scope). Solo aplica a ``--format arrow``.
+  + 5 claves de metadata del schema (network_type, network_type_algo,
+  network_resolution, network_scope y network_corpus_scope, el scope del
+  corpus sellado por ``build``, ADR 0057). Solo aplica a ``--format arrow``.
 
   Modo degradado (ADR 0052 D4): si no hay artefacto de build para el kind
   pedido, el export sale igual, las columnas de red están AUSENTES,
@@ -61,6 +62,7 @@ from bib2graph.cli._options import (
     source_option,
 )
 from bib2graph.cli._scope import map_scope as _map_scope
+from bib2graph.cli._scope import to_cli_scope
 from bib2graph.cli._store import (
     open_store_readonly,
     resolve_workspace,
@@ -248,6 +250,7 @@ def _export_corpus(
         "network_modularity": None,
         "network_type_algo": None,
         "network_resolution": None,
+        "network_corpus_scope": None,
     }
 
     store = open_store_readonly(store_path, provider, legacy_provider or provider)
@@ -314,6 +317,19 @@ def _export_corpus(
                         )
                     else:
                         table = arrow_with_network(table, artifact)
+                        # #384 (ADR 0057): el scope del corpus con que ``build``
+                        # armó la red, en vocab CLI.  Explica por qué papers
+                        # del export quedan con ``community_id = -1``.
+                        build_scope = to_cli_scope(
+                            ws.read_networks_scope() if ws is not None else "all"
+                        )
+                        table = table.replace_schema_metadata(
+                            {
+                                **(table.schema.metadata or {}),
+                                b"network_corpus_scope": build_scope.encode("utf-8"),
+                            }
+                        )
+                        network_meta["network_corpus_scope"] = build_scope
                         # Poblar el bloque aditivo del envelope (ADR 0052 D5).
                         spec = artifact.spec
                         network_meta["network_type"] = str(spec.kind)

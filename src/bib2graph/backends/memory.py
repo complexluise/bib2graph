@@ -39,7 +39,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, cast
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -81,8 +81,10 @@ def compute_corpus_hash(table: pa.Table) -> str:
     sin red.
 
     Algoritmo: convertir a lista de dicts **sin** ``provenance`` ni red,
-    ordenar por ``id``, dentro de cada fila ordenar las listas de strings,
-    serializar con JSON determinista y aplicar SHA-256.
+    ordenar por ``(id, provider)`` (la PK; un snapshot de varios carriles
+    repite ``id``, ADR 0059 D1), dentro de cada fila ordenar las listas de
+    strings, serializar con JSON determinista y aplicar SHA-256.  En un
+    carril el orden es el mismo que por ``id``: el hash no cambia.
 
     Args:
         table: Tabla Arrow del Corpus.
@@ -91,7 +93,7 @@ def compute_corpus_hash(table: pa.Table) -> str:
         Hexdigest SHA-256 del contenido bibliográfico (sin provenance).
     """
     rows = table.to_pylist()
-    rows.sort(key=lambda r: r.get("id") or "")
+    rows.sort(key=lambda r: (r.get("id") or "", r.get(Col.PROVIDER) or ""))
     normalized: list[dict[str, object]] = []
     for row in rows:
         norm_row: dict[str, object] = {}
@@ -357,11 +359,7 @@ def table_providers(table: pa.Table) -> list[str]:
             "debe sellar su token en cada fila que produce."
         )
     return sorted(
-        str(v)
-        for v in pc.unique(  # type: ignore[attr-defined]
-            table.column(Col.PROVIDER)
-        ).to_pylist()
-        if v
+        str(v) for v in pc.unique(table.column(Col.PROVIDER)).to_pylist() if v
     )
 
 
@@ -639,12 +637,14 @@ class InMemoryBackend:
             return self._table.filter(mask)
         elif view == "candidates":
             col = self._table.column(Col.CURATION_STATUS)
-            mask = pc.equal(col, CurationStatus.CANDIDATE)  # type: ignore[attr-defined]
-            return self._table.filter(mask)
+            return self._table.filter(
+                pc.equal(col, pa.scalar(CurationStatus.CANDIDATE.value))
+            )
         elif view == "accepted":
             col = self._table.column(Col.CURATION_STATUS)
-            mask = pc.equal(col, CurationStatus.ACCEPTED)  # type: ignore[attr-defined]
-            return self._table.filter(mask)
+            return self._table.filter(
+                pc.equal(col, pa.scalar(CurationStatus.ACCEPTED.value))
+            )
         else:
             raise ValueError(
                 f"Vista '{view}' no reconocida. Use: seeds, candidates, accepted."
@@ -728,9 +728,9 @@ class InMemoryBackend:
             table: Tabla Arrow con columnas ``paper_id``, ``engine`` e ``id``.
         """
         for pid, engine, ext_id in zip(
-            table.column("paper_id").to_pylist(),
-            table.column("engine").to_pylist(),
-            table.column("id").to_pylist(),
+            cast("list[str]", table.column("paper_id").to_pylist()),
+            cast("list[str]", table.column("engine").to_pylist()),
+            cast("list[str]", table.column("id").to_pylist()),
             strict=True,
         ):
             self._external_ids[(pid, engine)] = ext_id

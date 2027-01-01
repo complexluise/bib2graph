@@ -11,6 +11,21 @@ desde los Conventional Commits y bumpea `pyproject.toml`. Al mergear ese PR se c
 `vX.Y.Z` y el GitHub Release. Las secciones por debajo de `[0.3.0]` son el historial previo a
 la conexión del tooling (se mantuvieron a mano); de acá en adelante las gestiona el bot.
 
+## [0.17.0](https://github.com/complexluise/bib2graph/compare/v0.16.0...v0.17.0) (2027-01-01)
+
+
+### Features
+
+* cocitación vacía coherente en build, scope del build en el Arrow y read stats por idioma/proveedor ([#421](https://github.com/complexluise/bib2graph/issues/421)) ([bbb9189](https://github.com/complexluise/bib2graph/commit/bbb91892f34e16c4d9c1e951ca1bfaa0f5458acf)), refs [#385](https://github.com/complexluise/bib2graph/issues/385)
+
+
+### Bug Fixes
+
+* **chain:** ranking forward vacío tras corrida abortada ([#399](https://github.com/complexluise/bib2graph/issues/399)) y caché del mapeo parcial ref→DOI ([#396](https://github.com/complexluise/bib2graph/issues/396)) ([#422](https://github.com/complexluise/bib2graph/issues/422)) ([eec8aba](https://github.com/complexluise/bib2graph/commit/eec8aba39b5b1b835a431d88664cfeb318687d88))
+* **cli:** avisos accionables para el flujo --from-bib sin red ([#266](https://github.com/complexluise/bib2graph/issues/266)) ([#410](https://github.com/complexluise/bib2graph/issues/410)) ([ffeed05](https://github.com/complexluise/bib2graph/commit/ffeed05437d4d64c9c924ae3f3e2b0797bce74a5))
+* **deps:** pyarrow&gt;=26.0.1 (alerta crítica Brotli), tipado con pyarrow-stubs y dependabot ([#409](https://github.com/complexluise/bib2graph/issues/409)) ([b0f9b3f](https://github.com/complexluise/bib2graph/commit/b0f9b3f8ba03885bc1c395b2ca26dba0e2cdb209)), refs [#406](https://github.com/complexluise/bib2graph/issues/406)
+* snapshot de todos los carriles, estado del lazo al restaurar y fusión determinista en la migración v4 ([#423](https://github.com/complexluise/bib2graph/issues/423)) ([6884f2d](https://github.com/complexluise/bib2graph/commit/6884f2dcf95c9c3db3af834b2cbd066cc4a3ddab)), refs [#394](https://github.com/complexluise/bib2graph/issues/394)
+
 ## [0.16.0](https://github.com/complexluise/bib2graph/compare/v0.15.3...v0.16.0) (2026-12-31)
 
 

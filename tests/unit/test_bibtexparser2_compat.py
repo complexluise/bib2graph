@@ -1,4 +1,4 @@
-"""Issue #402 / ADR 0057 — paridad de comportamiento con bibtexparser 2.
+"""Issue #402 / ADR 0060 — paridad de comportamiento con bibtexparser 2.
 
 La migración de bibtexparser 1.x a 2.x debe conservar lo que hacía la carga
 con ``BibTexParser(common_strings=True)`` + ``convert_to_unicode``:

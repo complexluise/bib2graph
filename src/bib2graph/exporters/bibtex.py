@@ -124,7 +124,7 @@ class BibtexExporter:
                 "o uv sync --extra bibtex"
             ) from exc
 
-        # API 2.x (ADR 0057): Library de Entry en el orden del corpus (sin
+        # API 2.x (ADR 0060): Library de Entry en el orden del corpus (sin
         # reordenar), campos en el orden de ``_row_to_entry``.
         library = Library()
         for row in table.to_pylist():

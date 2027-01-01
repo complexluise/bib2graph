@@ -161,7 +161,7 @@ def _parse_bib_entries(
 ) -> list[dict[str, Any]]:
     """Parsea texto BibTeX con bibtexparser 2 y devuelve entradas como dicts.
 
-    Reproduce el comportamiento de la carga con bibtexparser 1.x (ADR 0057):
+    Reproduce el comportamiento de la carga con bibtexparser 1.x (ADR 0060):
 
     - ``@string`` resueltos y delimitadores (``{…}``/``"…"``) quitados
       (pila por defecto de 2.x);

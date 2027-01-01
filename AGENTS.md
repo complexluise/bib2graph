@@ -31,7 +31,9 @@
 - **Multiproveedor con carriles** (ADR [0042](docs/decisiones/0042-semantic-scholar-segundo-motor.md)/
   [0053](docs/decisiones/0053-multiproveedor-seleccion-coexistencia-identidad.md)): `--source
   {openalex,s2,doaj}` (default `openalex`; `b2g init --source` fija el de la investigación). Cada
-  proveedor escribe en **su carril** del mismo store; `build`/`export` operan sobre un carril.
+  proveedor escribe en **su carril** del mismo store; `build`/`export` operan sobre un carril;
+  `snapshot create` lleva todos los carriles salvo `--source` (ADR
+  [0059](docs/decisiones/0059-snapshot-de-workspace-estado-y-fusion-v4.md)).
   `doaj` es solo siembra (sin citas). Proveedores y capacidades en `sources/registry.py`.
 - **Identidad y store** (ADR 0036/0053/[0054](docs/decisiones/0054-normalizador-unico-doi-migracion-v4.md)):
   precedencia `doi:` > `src:` > `tt:` (clave título+año normalizada fuerte); **un solo

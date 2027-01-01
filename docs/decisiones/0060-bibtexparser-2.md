@@ -1,4 +1,4 @@
-# 0057 — Extra `[bibtex]`: solo bibtexparser 2
+# 0060 — Extra `[bibtex]`: solo bibtexparser 2
 
 - **Estado:** Propuesta
 - **Fecha:** 2026-12-31
