@@ -256,6 +256,108 @@ def _deduplicate_col(
     return new_corpus.with_manifest(new_manifest), n_collapsed
 
 
+def remap_plan(
+    touched_freq: Mapping[str, int],
+    base_freq: Mapping[str, int],
+    *,
+    threshold: float,
+) -> dict[str, str]:
+    """Remapeo variante → canónico de ``_deduplicate_col`` sin comparar todo contra todo.
+
+    Ingesta incremental (ADR 0071).  ``base_freq`` son las variantes (y sus
+    frecuencias) de las filas que la ingesta NO toca; el llamador garantiza
+    que ya son un punto fijo del dedup, es decir, que ningún par de ellas
+    alcanza el ``threshold`` (lo son tras cualquier ``_deduplicate_col``).
+    ``touched_freq`` son las de las filas entrantes o actualizadas.  Con esa
+    premisa, las únicas aristas del grafo de similitud tocan al menos una
+    variante nueva (de ``touched_freq`` y ausente de ``base_freq``): basta
+    comparar cada nueva contra todas, no todas contra todas.  Con
+    ``base_freq`` vacío es el dedup completo.
+
+    Da la misma partición y el mismo canónico (más frecuente sobre base +
+    tocadas; desempate lexicográfico) que ``_deduplicate_col`` sobre la unión.
+    ``rapidfuzz.process.extract`` solo preselecciona candidatos con un margen
+    de un punto; cada par se confirma con la misma llamada que
+    ``_build_clusters`` (``token_sort_ratio(menor, mayor) >= threshold*100``).
+
+    Args:
+        touched_freq: Frecuencias de las variantes de las filas tocadas.
+        base_freq: Frecuencias de las variantes del resto de las filas.
+        threshold: Umbral de similitud en [0, 1].
+
+    Returns:
+        Solo las variantes que cambian: ``{variante: canónico}`` con
+        ``variante != canónico``.
+    """
+    import rapidfuzz.process as _process
+
+    freq: dict[str, int] = dict(base_freq)
+    for v, n in touched_freq.items():
+        freq[v] = freq.get(v, 0) + n
+    new = sorted(v for v in touched_freq if v not in base_freq)
+    if not new:
+        return {}
+    base_sorted = sorted(base_freq)
+
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    threshold_100 = threshold * 100
+    cutoff = max(0.0, threshold_100 - 1.0)
+    for i, va in enumerate(new):
+        # Cada par nuevo-nuevo una sola vez (contra las posteriores).
+        choices = base_sorted + new[i + 1 :]
+        if not choices:
+            continue
+        for vb, _score, _idx in _process.extract(
+            va,
+            choices,
+            scorer=_fuzz.token_sort_ratio,
+            score_cutoff=cutoff,
+            limit=None,
+        ):
+            lo, hi = (va, vb) if va < vb else (vb, va)
+            if float(_fuzz.token_sort_ratio(lo, hi)) >= threshold_100:
+                ra, rb = find(lo), find(hi)
+                if ra != rb:
+                    parent[max(ra, rb)] = min(ra, rb)
+
+    groups: dict[str, set[str]] = {}
+    for v in list(parent):
+        groups.setdefault(find(v), set()).add(v)
+    remap: dict[str, str] = {}
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        canonical = _canonical_of_cluster(frozenset(members), freq)
+        for v in members:
+            if v != canonical:
+                remap[v] = canonical
+    return remap
+
+
+def remap_rows(
+    rows: list[dict[str, object]], col: str, remap: dict[str, str]
+) -> list[dict[str, object]]:
+    """``_remap_rows`` público: aplica ``remap`` a ``col`` como el dedup de ingesta.
+
+    Además de remapear, deduplica cada lista (orden de primera aparición),
+    descarta los no-``str`` y convierte la lista vacía en ``None``.
+    """
+    return _remap_rows(rows, col, remap)
+
+
+def variant_freq(rows: list[dict[str, object]], col: str) -> dict[str, int]:
+    """``_compute_freq`` público: en cuántas filas aparece cada variante de ``col``."""
+    return _compute_freq(rows, col)
+
+
 def deduplicate_authors(
     corpus: Corpus,
     *,
