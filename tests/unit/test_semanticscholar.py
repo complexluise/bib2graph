@@ -622,6 +622,21 @@ def test_fetch_works_by_ids_is_seed_false_y_action_fetched_by_id() -> None:
 
 
 @pytest.mark.unit
+def test_fetch_works_by_ids_source_kind_chaining_backward() -> None:
+    """ADR 0064: ``chain --materialize`` marca las referencias como backward."""
+    transport, _ = _make_batch_handler([[PAPER_CON_DOI]])
+    source = SemanticScholarSource(transport=transport)
+
+    corpus = source.fetch_works_by_ids(
+        ["649def34f8be52c8b66281af98ae884c09aef38"], source_kind="chaining_backward"
+    )
+    events = ProvenanceEvent.parse_list(corpus.to_arrow()[Col.PROVENANCE][0].as_py())
+    assert events[0].source_kind == "chaining_backward"
+    assert events[0].source == "chaining:backward"
+    assert events[0].action == "fetched"
+
+
+@pytest.mark.unit
 def test_fetch_works_by_ids_ids_inexistentes_se_omiten() -> None:
     """S2 devuelve null posicional para IDs no encontrados → se omiten sin error."""
     transport, _ = _make_batch_handler([[PAPER_CON_DOI, None, None]])

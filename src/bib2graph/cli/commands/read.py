@@ -1,18 +1,20 @@
 """cli.commands.read — Grupo noun-verb ``b2g read`` (#156/#157, superficie CLI 0.10.0).
 
 Primer grupo noun-verb del repo.  Agrupa lecturas read-only del corpus bajo
-el verbo ``read``, con cuatro subcomandos:
+el verbo ``read``, con estos subcomandos:
 
   ``read list``   — lista papers con filtros opcionales (query/status/seeds/year).
   ``read stats``  — estadísticas del corpus agrupadas por status, year o is_seed.
   ``read show``   — fila completa de un paper, resolviendo por id, doi o source_id.
   ``read top``    — nodos más centrales + pares de co-citación con título (#157).
+  ``read refs``   — la base intelectual: referencias no incorporadas más citadas (ADR 0064).
 
 Cada subcomando delega la lógica en ``service.reads`` (capa neutral, ADR 0028):
   - ``list_papers``  → ``read list``
   - ``corpus_stats`` → ``read stats``
   - ``get_paper``    → ``read show``
   - ``get_top``      → ``read top``
+  - ``get_refs``     → ``read refs``
 
 Decisiones de esta implementación (#156/#157):
   - ``read`` sin subcomando → imprime ayuda y sale con exit 0
@@ -33,6 +35,8 @@ inexistente; ``get_top`` con kind inválido llamado directo desde el servicio), 
 
 from __future__ import annotations
 
+from typing import Any
+
 import click
 
 from bib2graph.cli._envelope import build_envelope, emit, emit_human
@@ -41,6 +45,7 @@ from bib2graph.cli._options import (
     json_mode,
     json_option,
     provider_echo,
+    reject_email_for,
     resolve_provider,
     source_option,
 )
@@ -50,7 +55,7 @@ from bib2graph.cli._store import (
     workspace_echo,
     workspace_walkup_warning,
 )
-from bib2graph.constants import NetworkKind
+from bib2graph.constants import NetworkKind, Provider
 
 # Grupo raíz
 
@@ -60,7 +65,7 @@ from bib2graph.constants import NetworkKind
 def read_grp(ctx: click.Context) -> None:
     """Lee papers del corpus (read-only).
 
-    Subcomandos: list, stats, show, top.
+    Subcomandos: list, stats, show, top, refs.
 
     Ejemplos:
         b2g read list --query "unequal exchange"
@@ -70,6 +75,7 @@ def read_grp(ctx: click.Context) -> None:
         b2g read show --id 10.1016/j.ecolecon.2019.01.001
         b2g read top --top 5 --json
         b2g read top --kind cocitation --json
+        b2g read refs --top 20
     """
     ctx.ensure_object(dict)
     # Click 8.4: no_args_is_help=True en grupos termina con exit 2 (Missing command).
@@ -191,6 +197,7 @@ def list_cmd(
             "author",
             "institution",
             "keyword",
+            "label",
         ]
     ),
     show_default=True,
@@ -199,7 +206,9 @@ def list_cmd(
         "idioma). 'provider' cuenta todos los carriles del store e ignora --source. "
         "'venue' (revista/fuente), 'author', 'institution' y 'keyword' se ordenan "
         "por conteo desc; las tres últimas son multivaluadas (un paper cuenta una "
-        "vez por cada autor/institución/keyword)."
+        "vez por cada autor/institución/keyword). 'label' agrupa por la etiqueta "
+        "de la ecuación que trajo cada paper (seed --label; un paper puede sumar "
+        "en varias)."
     ),
 )
 @click.option(
@@ -223,7 +232,7 @@ def stats_cmd(
     """Estadísticas del corpus agrupadas por una dimensión.
 
     Dimensiones válidas: status (default), year, is_seed, language, provider,
-    venue, author, institution, keyword.
+    venue, author, institution, keyword, label.
     """
     from bib2graph.service.reads import corpus_stats
 
@@ -256,6 +265,10 @@ def stats_cmd(
         if len(data["groups"]) < data["n_groups"]:
             emit_human(
                 f"  … {data['n_groups'] - len(data['groups'])} grupos más (--limit)"
+            )
+        if data.get("papers_in_multiple_labels"):
+            emit_human(
+                f"Papers en más de una etiqueta: {data['papers_in_multiple_labels']}"
             )
 
 
@@ -452,7 +465,6 @@ def top_cmd(
             emit_human(f"\nCo-citación vacía: {data['reason']}")
             if data.get("fix_command"):
                 emit_human(f"Solución: {data['fix_command']}")
-
         if by_community:
             part = data["partition"]
             emit_human(
@@ -470,3 +482,142 @@ def top_cmd(
                 emit_human(
                     f"  ({data['singletons']} comunidades de un solo nodo omitidas)"
                 )
+
+
+# read refs
+
+
+def _refs_source(provider: Provider, email: str | None) -> Any:
+    """Source con la que ``read refs`` resuelve metadatos (punto de inyección en tests)."""
+    from bib2graph.sources.registry import make_source
+
+    return make_source(provider, email=email)
+
+
+@read_grp.command("refs")
+@click.option(
+    "--top",
+    "-n",
+    "n",
+    default=20,
+    type=int,
+    show_default=True,
+    help="Cuántas referencias mostrar.",
+)
+@click.option(
+    "--scope",
+    "scope",
+    type=click.Choice(["active", "all", "accepted", "seeds"]),
+    default="active",
+    show_default=True,
+    help=(
+        "Qué papers cuentan como citantes. 'active' (default) = todo menos los "
+        "rechazados; 'accepted' = semillas + aceptados; 'seeds' = solo semillas; "
+        "'all' = incluye rechazados."
+    ),
+)
+@click.option(
+    "--min-count",
+    "min_count",
+    default=1,
+    type=int,
+    show_default=True,
+    help="Solo referencias citadas por al menos N papers del scope.",
+)
+@click.option(
+    "--no-network",
+    "no_network",
+    is_flag=True,
+    default=False,
+    help=(
+        "No resuelve títulos por red: muestra ids y los DOIs que ya hay en la "
+        "biblioteca (references_doi y caché refs→DOI)."
+    ),
+)
+@click.option(
+    "--budget",
+    "budget",
+    type=int,
+    default=None,
+    help=(
+        "Tope de requests para resolver títulos (un request por lote de 100 "
+        "referencias). Sin límite por defecto."
+    ),
+)
+@click.option(
+    "--email",
+    default=None,
+    help="Email para el polite pool de OpenAlex.",
+)
+@source_option
+@json_option
+@click.pass_context
+@handle_errors("read refs")
+def refs_cmd(
+    ctx: click.Context,
+    n: int,
+    scope: str,
+    min_count: int,
+    no_network: bool,
+    budget: int | None,
+    email: str | None,
+    source: str | None,
+    json_output: bool,
+) -> None:
+    """Muestra la base intelectual: las referencias que el corpus cita y NO incorporó.
+
+    Ordena las referencias por cuántos papers del scope las citan (la misma
+    señal que el scent backward de 'b2g chain') y resuelve título, año y DOI
+    por lotes.  Consolida como una sola entrada los ids de motor con el
+    mismo DOI.  Es una lectura: no modifica la biblioteca.
+
+    Para incorporarlas al corpus como candidatas:
+    'b2g chain --direction backward --materialize --min-scent N'.
+    """
+    from bib2graph.service.reads import get_refs
+
+    ws = resolve_workspace(ctx.obj)
+    provider, origin = resolve_provider(source, ws)
+    reject_email_for(provider, email)
+    if no_network and (budget is not None or email is not None):
+        raise UsageError("--no-network no usa red: quitá --budget/--email.")
+    refs_source = None if no_network else _refs_source(provider, email)
+    data = get_refs(
+        ws,
+        n=n,
+        scope=map_scope(scope),
+        min_count=min_count,
+        provider=provider,
+        source=refs_source,
+        budget=budget,
+    )
+    data["workspace"] = workspace_echo(ws)
+    data["provider"] = provider_echo(provider, origin)
+    refs_warns: list[str] = list(data.pop("warnings", None) or [])
+
+    if json_mode(json_output):
+        envelope = build_envelope(
+            command="read refs",
+            ok=True,
+            data=data,
+            exit_code=0,
+            warnings=(refs_warns + workspace_walkup_warning(ws)) or None,
+        )
+        emit(envelope)
+        return
+
+    emit_human(
+        f"Referencias sin incorporar (scope {data['scope']}): {data['total']} "
+        f"— top {len(data['refs'])}"
+    )
+    for ref in data["refs"]:
+        label = ref.get("title") or ref.get("doi") or "(sin resolver)"
+        year = ref.get("year") or "----"
+        aliases = f"  (+{', '.join(ref['aliases'])})" if ref["aliases"] else ""
+        emit_human(f"  [{ref['count']:>3}]  {ref['ref_id']}  {year}  {label}{aliases}")
+    if data.get("reason"):
+        emit_human(data["reason"])
+    if data.get("fix_command"):
+        emit_human(f"\nIncorporarlas como candidatas: {data['fix_command']}")
+    for warning in refs_warns:
+        emit_human(f"Aviso: {warning}")

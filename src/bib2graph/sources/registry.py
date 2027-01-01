@@ -24,7 +24,10 @@ class Capability(StrEnum):
     """Capacidades que un proveedor puede (o no) declarar."""
 
     SEED = "seed"
-    SEED_FILTERS = "seed_filters"  # --native/--exclude/--min-year/--max-year
+    # --native/--exclude/--min-year/--max-year/--type/--language (ADR 0067 D2)
+    SEED_FILTERS = "seed_filters"
+    # seed --preview mide el universo, el histograma por año y el top (ADR 0067 D1)
+    PREVIEW_COUNT = "preview_count"
     BACKWARD = "backward"
     FORWARD = "forward"
     ENRICH_CITED_BY = "enrich_cited_by"

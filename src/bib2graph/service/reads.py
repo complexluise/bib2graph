@@ -26,6 +26,8 @@ Lecturas del grupo ``read`` (sub-issues #156, #157):
     ``status``, ``year`` o ``is_seed``.
   - ``get_top`` — nodos más centrales de la red ``kind`` + pares de co-citación
     con título resuelto (#157).
+  - ``get_refs`` — la base intelectual: referencias no incorporadas ordenadas
+    por nº de papers del corpus que las citan, con metadatos por lote (ADR 0064).
 
 Decisiones de producto (Bifurcaciones B-G2-1/B-G2-2/B-G2-3):
   - Ronda = snapshot sellado (Opción A). ``list_rounds``/``compare_rounds``
@@ -49,6 +51,7 @@ from bib2graph.constants import (
     NetworkKind,
     Provider,
     doi_to_url,
+    normalize_doi,
 )
 from bib2graph.schemas import parse_provenance_migrated
 from bib2graph.service._identity import resolve_ident_to_row
@@ -766,8 +769,13 @@ _MULTI_GROUP_BY_COLS: dict[str, tuple[str, str | None]] = {
 #: Dimensiones ordenadas por conteo desc (no por clave): las de alta cardinalidad.
 _BY_COUNT_GROUP_BY: frozenset[str] = frozenset({"venue", *_MULTI_GROUP_BY_COLS})
 
-#: Dimensiones válidas de ``read stats --group-by`` (ADR 0057 + ADR 0065).
-GROUP_BY_DIMENSIONS: tuple[str, ...] = (*_GROUP_BY_COL, *_MULTI_GROUP_BY_COLS)
+#: Dimensiones válidas de ``read stats --group-by`` (ADR 0057 + ADR 0065;
+#: ``label`` = etiqueta de la ecuación, ADR 0067 D5, también multivaluada).
+GROUP_BY_DIMENSIONS: tuple[str, ...] = (
+    *_GROUP_BY_COL,
+    *_MULTI_GROUP_BY_COLS,
+    "label",
+)
 
 _VALID_GROUP_BY: frozenset[str] = frozenset(GROUP_BY_DIMENSIONS)
 
@@ -862,11 +870,15 @@ def corpus_stats(
         raise DataError(f"limit debe ser un entero positivo; se recibió {limit}.")
 
     store = _open_lane(ws, provider)
+    extra: dict[str, Any] = {}
     try:
         groups: list[dict[str, Any]] = []
         total = 0
-        multi = group_by in _MULTI_GROUP_BY_COLS
-        if multi:
+        multi = group_by in _MULTI_GROUP_BY_COLS or group_by == "label"
+        if group_by == "label":
+            groups, total, in_multiple = _label_groups(store)
+            extra["papers_in_multiple_labels"] = in_multiple
+        elif multi:
             id_col, name_col = _MULTI_GROUP_BY_COLS[group_by]
             cols = ", ".join(c for c in (id_col, name_col) if c is not None)
             rows = store.backend.query(f"SELECT {cols} FROM corpus_lane").to_pylist()
@@ -905,6 +917,7 @@ def corpus_stats(
         "groups": groups,
         "n_groups": n_groups,
         "multi_valued": multi,
+        **extra,
     }
 
 
@@ -1012,6 +1025,44 @@ def _top_by_community(
             "n_communities": len(members),
         },
     }
+
+
+def _label_groups(store: Any) -> tuple[list[dict[str, Any]], int, int]:
+    """Conteos por etiqueta de ecuación (ADR 0067 D5).
+
+    Cada paper cuenta en cada etiqueta de las ecuaciones que lo trajeron
+    (``provenance.equation_id`` → ``equations.label`` del carril): un paper
+    traído por dos bloques suma en ambos, así que la suma de ``groups`` puede
+    superar ``total``. ``key = null`` = ninguna ecuación etiquetada lo trajo
+    (chain, ``--from-bib``, ecuación sin ``--label``).
+
+    Returns:
+        ``(groups, total, papers_in_multiple_labels)``; ``groups`` ordenado por
+        clave con ``None`` al final.
+    """
+    label_of = {
+        str(eq["equation_id"]): str(eq["label"])
+        for eq in store.backend.load_equations()
+        if eq.get("label")
+    }
+    table = store.backend.query(f"SELECT {Col.PROVENANCE.value} FROM corpus_lane")
+    counts: dict[str | None, int] = {}
+    multi = 0
+    for row in table.to_pylist():
+        labels: set[str | None] = {
+            label_of[str(ev.get("equation_id"))]
+            for ev in parse_provenance_migrated(row.get(Col.PROVENANCE.value))
+            if str(ev.get("equation_id")) in label_of
+        }
+        if len(labels) > 1:
+            multi += 1
+        for key in labels or {None}:
+            counts[key] = counts.get(key, 0) + 1
+    groups = [
+        {"key": key, "count": counts[key]}
+        for key in sorted(counts, key=lambda k: (k is None, k or ""))
+    ]
+    return groups, len(table), multi
 
 
 def get_top(
@@ -1264,6 +1315,363 @@ def resolve_url(
         StoreError: Si el store no existe o está bloqueado.
     """
     return doi_to_url(resolve_doi(ws, paper_id, provider))
+
+
+# ---------------------------------------------------------------------------
+# 11. get_refs — la base intelectual (ADR 0064, #435)
+# ---------------------------------------------------------------------------
+
+#: IDs por request al resolver metadatos de referencias (filtro OR de OpenAlex).
+_REFS_RESOLVE_BATCH = 100
+
+
+def _lane_identity(lane_rows: list[dict[str, Any]]) -> tuple[set[str], set[str]]:
+    """``(ids + source_ids, DOIs)`` del carril completo."""
+    lane_ids: set[str] = set()
+    lane_dois: set[str] = set()
+    for row in lane_rows:
+        for col in (Col.ID, Col.SOURCE_ID):
+            if row.get(col):
+                lane_ids.add(str(row[col]))
+        doi = normalize_doi(row.get(Col.DOI))
+        if doi:
+            lane_dois.add(doi)
+    return lane_ids, lane_dois
+
+
+def _unincorporated_refs(
+    citing_rows: list[dict[str, Any]],
+    lane_ids: set[str],
+    lane_dois: set[str],
+    ref_dois: dict[str, str],
+) -> dict[str, set[str]]:
+    """``{ref_id: {papers que la citan}}`` para referencias que NO están en el carril.
+
+    Cuentan como citantes solo ``citing_rows`` (el scope pedido); la exclusión
+    se hace contra el carril completo: por ``id``, por ``source_id`` y por DOI
+    (una referencia cuyo DOI ya está en el corpus está incorporada aunque el
+    corpus la tenga bajo otro id de motor).
+    """
+    citers: dict[str, set[str]] = {}
+    for row in citing_rows:
+        paper_id = str(row.get(Col.ID) or "")
+        for ref in row.get(Col.REFERENCES_ID) or []:
+            ref_id = str(ref)
+            if ref_id in lane_ids or ref_dois.get(ref_id) in lane_dois:
+                continue
+            citers.setdefault(ref_id, set()).add(paper_id)
+    return citers
+
+
+def _local_ref_dois(
+    lane_rows: list[dict[str, Any]],
+    ref_doi_cache: dict[str, str | None] | None,
+) -> dict[str, str]:
+    """DOI conocido sin red de cada referencia: par alineado + caché (ADR 0062/0058)."""
+    dois: dict[str, str] = {}
+    for ref_id, doi in (ref_doi_cache or {}).items():
+        norm = normalize_doi(doi)
+        if norm:
+            dois[str(ref_id)] = norm
+    for row in lane_rows:
+        refs = row.get(Col.REFERENCES_ID) or []
+        ref_dois = row.get(Col.REFERENCES_DOI) or []
+        if len(refs) != len(ref_dois):
+            continue  # par no alineado: no se puede atribuir DOI por posición
+        for ref_id, doi in zip(refs, ref_dois, strict=True):
+            norm = normalize_doi(doi)
+            if norm:
+                dois[str(ref_id)] = norm
+    return dois
+
+
+def consolidate_refs(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Consolida referencias que son el mismo trabajo (ADR 0064).
+
+    Dos pasadas; en cada grupo los citantes se **unen** (un paper que cita dos
+    versiones cuenta una vez) y los demás ids van a ``aliases``:
+
+    1. **Mismo DOI normalizado** (ids de motor duplicados): principal = el id
+       con más citantes (desempate: id asc).
+    2. **Versiones de la misma obra** con el agrupador de ``curate dedup``
+       (``preprocessors.dedup.group_work_versions``, ADR 0070: apellido del
+       primer autor + año ±1 + título difuso; preprint y publicada).  Necesita
+       título, año y ``authors_raw``, así que solo actúa sobre referencias ya
+       resueltas (sin red no hay títulos y esta pasada no agrupa nada).
+       Principal = el canónico que elige el agrupador (prefiere la versión
+       publicada).
+
+    Args:
+        entries: Dicts ``{ref_id, citers: set, doi, title, year, aliases}`` y,
+            opcional, ``authors_raw``.
+
+    Returns:
+        Lista consolidada con la misma forma (entradas nuevas, no muta).
+    """
+    from bib2graph.preprocessors.dedup import group_work_versions
+
+    by_doi: dict[str, list[dict[str, Any]]] = {}
+    result: list[dict[str, Any]] = []
+    for entry in entries:
+        doi = entry.get("doi")
+        if doi:
+            by_doi.setdefault(doi, []).append(entry)
+        else:
+            result.append(dict(entry))
+    for members in by_doi.values():
+        members = sorted(members, key=lambda e: (-len(e["citers"]), e["ref_id"]))
+        result.append(_merge_ref_group(members[0], members[1:]))
+
+    groups = group_work_versions(
+        {
+            "id": e["ref_id"],
+            "title": e.get("title"),
+            "year": e.get("year"),
+            "authors_raw": e.get("authors_raw"),
+            "doi": e.get("doi"),
+        }
+        for e in result
+    )
+    if not groups:
+        return result
+    by_id = {e["ref_id"]: e for e in result}
+    grouped: set[str] = set()
+    merged: list[dict[str, Any]] = []
+    for group in groups:
+        grouped.update(group.members)
+        merged.append(
+            _merge_ref_group(
+                by_id[group.canonical], [by_id[d] for d in group.duplicates]
+            )
+        )
+    return [e for e in result if e["ref_id"] not in grouped] + merged
+
+
+def _merge_ref_group(
+    head: dict[str, Any], others: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Funde ``others`` en ``head``: citantes unidos, ids a ``aliases``."""
+    out = dict(head)
+    out["citers"] = set().union(head["citers"], *(o["citers"] for o in others))
+    aliases = set(head.get("aliases") or [])
+    for other in others:
+        aliases.add(other["ref_id"])
+        aliases.update(other.get("aliases") or [])
+        for field in ("title", "year", "doi", "authors_raw"):
+            if out.get(field) is None and other.get(field) is not None:
+                out[field] = other[field]
+    out["aliases"] = sorted(aliases)
+    return out
+
+
+def _rank_refs(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(entries, key=lambda e: (-len(e["citers"]), e["ref_id"]))
+
+
+def _resolve_ref_metadata(
+    source: Any,
+    ref_ids: list[str],
+    budget: Any,
+) -> tuple[dict[str, dict[str, Any]], str | None]:
+    """Trae título/año/DOI de ``ref_ids`` por lotes; degrada sin tirar la lectura.
+
+    Returns:
+        ``({ref_id: {title, year, doi}}, warning | None)``.
+    """
+    import httpx
+
+    from bib2graph.service.errors import NetworkError
+
+    found: dict[str, dict[str, Any]] = {}
+    try:
+        for start in range(0, len(ref_ids), _REFS_RESOLVE_BATCH):
+            if budget.exhausted:
+                break
+            chunk = ref_ids[start : start + _REFS_RESOLVE_BATCH]
+            fetched = source.fetch_works_by_ids(chunk)
+            budget.record_call()
+            for row in fetched.to_arrow().to_pylist():
+                key = row.get(Col.SOURCE_ID)
+                if key:
+                    found[str(key)] = {
+                        "title": row.get(Col.TITLE),
+                        "year": row.get(Col.YEAR),
+                        "doi": normalize_doi(row.get(Col.DOI)),
+                        "authors_raw": row.get(Col.AUTHORS_RAW),
+                    }
+    except (NetworkError, httpx.HTTPError) as exc:
+        reason = str(exc) or type(exc).__name__
+        return found, (
+            "No se pudieron resolver los títulos por red; se muestra lo que hay "
+            f"en la biblioteca (ids y DOIs conocidos). Causa: {reason}"
+        )
+    return found, None
+
+
+def get_refs(
+    ws: Workspace,
+    *,
+    n: int = 20,
+    scope: str = "active",
+    min_count: int = 1,
+    provider: Provider | str | None = None,
+    source: Any = None,
+    budget: int | None = None,
+) -> dict[str, Any]:
+    """La base intelectual: referencias NO incorporadas, por nº de papers que las citan.
+
+    Cuenta, para cada id de ``references_id`` del scope pedido que no está en
+    el carril (ni por id, ni por ``source_id``, ni por DOI), cuántos papers
+    del scope la citan.  Consolida duplicados por DOI (``consolidate_refs``),
+    ordena (citantes desc, id asc) y devuelve las ``n`` primeras.
+
+    **Metadatos:** sin red (``source=None``, CLI ``--no-network``) usa lo que
+    hay en la biblioteca: el DOI del par alineado ``references_id``/
+    ``references_doi`` (ADR 0062) y del caché ``ref_doi_cache`` (ADR 0058);
+    título y año quedan ``None``.  Con ``source``, resuelve título/año/DOI de
+    las ``n`` listadas por lotes de 100 ids (un request por lote, contado
+    contra ``budget``).  Un fallo de red degrada a lo local con un warning.
+    Es una lectura: no escribe nada en el store.
+
+    Args:
+        ws: Workspace resuelto.
+        n: Cuántas referencias devolver (> 0).
+        scope: Scope interno de los papers citantes (``active`` default).
+        min_count: Solo referencias citadas por al menos ``min_count`` papers.
+        provider: Carril (``None`` = el de la investigación).
+        source: ``Source`` con ``fetch_works_by_ids``; ``None`` = sin red.
+        budget: Tope de requests de la resolución; ``None`` = sin tope.
+
+    Returns:
+        Dict ``{scope, top, min_count, total, refs: [{ref_id, count, title,
+        year, doi, aliases, registered}], resolved, network, budget_used,
+        budget_stopped, registered_total, fix_command, warnings}``.
+
+    Raises:
+        DataError: Si ``n <= 0``, ``min_count <= 0`` o ``budget < 0``.
+        StoreError: Si el store no existe o está bloqueado.
+    """
+    from bib2graph.foraging.base import CallBudget
+
+    if n <= 0:
+        raise DataError(f"--top debe ser un entero positivo; se recibió {n}.")
+    if min_count <= 0:
+        raise DataError(f"--min-count debe ser positivo; se recibió {min_count}.")
+    if budget is not None and budget < 0:
+        raise DataError(f"--budget no puede ser negativo; se recibió {budget}.")
+
+    store = _open_lane(ws, provider)
+    try:
+        corpus = store.load()
+        lane_rows = corpus.to_arrow().to_pylist()
+        citing_rows = corpus.scoped(scope).to_arrow().to_pylist()
+        ref_doi_cache = store.backend.load_ref_doi_cache()
+        registered = set(store.backend.referenced_refs())
+    finally:
+        store.close()
+
+    local_dois = _local_ref_dois(lane_rows, ref_doi_cache)
+    lane_ids, lane_dois = _lane_identity(lane_rows)
+    citers = _unincorporated_refs(citing_rows, lane_ids, lane_dois, local_dois)
+    entries = consolidate_refs(
+        [
+            {
+                "ref_id": ref_id,
+                "citers": papers,
+                "doi": local_dois.get(ref_id),
+                "title": None,
+                "year": None,
+                "aliases": [],
+            }
+            for ref_id, papers in citers.items()
+        ]
+    )
+    entries = _rank_refs([e for e in entries if len(e["citers"]) >= min_count])
+
+    warnings: list[str] = []
+    call_budget = CallBudget(budget)
+    network = source is not None
+    if network and entries and not hasattr(source, "fetch_works_by_ids"):
+        warnings.append(
+            "El proveedor de este carril no resuelve referencias por id: se "
+            "muestran solo ids y DOIs conocidos."
+        )
+        network = False
+    pending_ids: list[str] = []
+    if network and entries:
+        pending_ids = [e["ref_id"] for e in entries[:n]]
+        meta, net_warning = _resolve_ref_metadata(source, pending_ids, call_budget)
+        if net_warning:
+            warnings.append(net_warning)
+        for entry in entries:
+            info = meta.get(entry["ref_id"])
+            if info is None:
+                continue
+            entry["title"] = info["title"]
+            entry["year"] = info["year"]
+            entry["doi"] = entry["doi"] or info["doi"]
+            entry["authors_raw"] = info["authors_raw"]
+        # Lo resuelto puede revelar que una referencia ya está en el corpus
+        # (mismo DOI) o que dos ids son el mismo trabajo (mismo DOI, o
+        # versiones de la misma obra: solo entre las resueltas).
+        entries = [e for e in entries if not (e["doi"] and e["doi"] in lane_dois)]
+        entries = _rank_refs(consolidate_refs(entries))
+        pending_ids = [e["ref_id"] for e in entries[:n] if e["ref_id"] not in meta]
+
+    top_entries = entries[:n]
+    refs = [
+        {
+            "ref_id": e["ref_id"],
+            "count": len(e["citers"]),
+            "title": e["title"],
+            "year": e["year"],
+            "doi": e["doi"],
+            "aliases": e["aliases"],
+            "registered": e["ref_id"] in registered,
+        }
+        for e in top_entries
+    ]
+    budget_stopped = network and call_budget.exhausted and bool(pending_ids)
+    if budget_stopped:
+        warnings.append(
+            f"--budget agotado: {len(pending_ids)} referencias quedaron sin "
+            "título. Subí --budget o bajá --top."
+        )
+    if not network and refs:
+        warnings.append(
+            "Sin red: títulos y años sin resolver (se muestran ids y DOIs "
+            "conocidos). Corré sin --no-network para resolverlos por lotes."
+        )
+
+    cli_scope = "seeds" if scope == "seeds_only" else scope
+    fix_command: str | None = None
+    if refs:
+        threshold = refs[-1]["count"]
+        fix_command = (
+            "b2g chain --direction backward --materialize "
+            f"--scope {cli_scope} --min-scent {threshold}"
+        )
+    result: dict[str, Any] = {
+        "scope": cli_scope,
+        "top": n,
+        "min_count": min_count,
+        "total": len(entries),
+        "refs": refs,
+        "resolved": sum(1 for r in refs if r["title"]),
+        "network": network,
+        "budget_used": call_budget.used,
+        "budget_stopped": budget_stopped,
+        "registered_total": len(registered),
+        "fix_command": fix_command,
+        "warnings": warnings,
+    }
+    if not refs:
+        result["reason"] = (
+            "No hay referencias sin incorporar en este scope: el corpus no tiene "
+            "references_id (p. ej. sembrado desde .bib sin resolver) o ya "
+            "incorporó todo lo que cita."
+        )
+    return result
 
 
 # Panel de salud del corpus (#437, ADR 0066)

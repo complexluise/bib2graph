@@ -235,6 +235,71 @@ def _compute_backward_scent_scoped(
     }
 
 
+# Materialización del backward (ADR 0064, #435)
+
+#: IDs por request al traer referencias por ID (límite del filtro OR de OpenAlex).
+MATERIALIZE_BATCH = 100
+
+
+def select_backward_to_materialize(
+    ranked: RankedCandidates, *, min_scent: float = 1.0
+) -> list[tuple[str, float]]:
+    """Elige qué referencias backward incorporar (``chain --materialize``).
+
+    Solo las observadas por el backward (``observed_refs``; en ``both`` los
+    citantes forward ya vienen materializados) con ``scent >= min_scent``, en
+    el orden del ranking (ya acotado por ``max_candidates``).
+
+    Args:
+        ranked: Resultado de ``Forager.chain``.
+        min_scent: Umbral de scent backward (nº de papers-origen que la citan).
+
+    Returns:
+        Lista ``(ref_id, scent)`` en orden de ranking.
+    """
+    observed = set(ranked.observed_refs)
+    return [
+        (ref_id, scent)
+        for ref_id, scent in ranked.ranking
+        if ref_id in observed and scent >= min_scent
+    ]
+
+
+def materialize_backward(
+    source: Any,
+    ref_ids: list[str],
+    *,
+    call_budget: CallBudget | None = None,
+) -> tuple[Corpus, int]:
+    """Trae por ID las referencias elegidas y las marca ``chaining_backward``.
+
+    Un request por lote de ``MATERIALIZE_BATCH`` IDs; cada lote cuenta una
+    llamada contra ``call_budget``.  Al agotarse, para limpio: lo no pedido
+    queda registrado en ``referenced_but_not_fetched`` para otra corrida.
+
+    Args:
+        source: ``Source`` con ``fetch_works_by_ids(ids, *, source_kind=...)``.
+        ref_ids: IDs a traer, en orden de prioridad.
+        call_budget: Contador/tope compartido (``chain --budget``).
+
+    Returns:
+        ``(corpus, attempted)``: las filas traídas (candidatas, no semillas,
+        provenance ``chaining:backward``) y cuántos IDs se llegaron a pedir.
+    """
+    corpus = _make_empty_corpus()
+    attempted = 0
+    for start in range(0, len(ref_ids), MATERIALIZE_BATCH):
+        if call_budget is not None and call_budget.exhausted:
+            break
+        chunk = ref_ids[start : start + MATERIALIZE_BATCH]
+        fetched = source.fetch_works_by_ids(chunk, source_kind="chaining_backward")
+        if call_budget is not None:
+            call_budget.record_call()
+        attempted += len(chunk)
+        corpus = corpus.merge(fetched) if len(corpus) else fetched
+    return corpus, attempted
+
+
 class Forager:
     """Orquesta el chaining sobre un Source, rankeando candidatos por scent.
 
@@ -394,6 +459,20 @@ class Forager:
             forward_requires_fetch=forward_requires_fetch,
             forward_from_cited_by=forward_from_cited_by,
             capped_by_max=capped_by_max,
+        )
+
+    def backward_ranking(self, corpus: Corpus) -> list[tuple[str, float]]:
+        """Ranking backward local (sin red), acotado por origen y ``max_candidates``.
+
+        Es el mismo ranking que ``chain(direction="backward")`` usaría; sirve
+        para que ``chain --preview --materialize`` estime cuántas referencias
+        se traerían (ADR 0064).
+        """
+        rows = corpus.to_arrow().to_pylist()
+        origin_rows = _filter_rows_to_origin(rows, self._origin_ids)
+        return rank_candidates(
+            _compute_backward_scent_scoped(rows, origin_rows),
+            max_candidates=self._max_candidates,
         )
 
     def chain(
