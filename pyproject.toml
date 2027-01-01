@@ -64,7 +64,7 @@ dependencies = [
     # comunidades Louvain; DECLARADO, nunca usado sin declarar (lección 7)
     "pyyaml>=6.0.3",
     # parser de specs declarativas (NetworkSpec YAML, Hito 9)
-    "rapidfuzz>=3,<4",
+    "rapidfuzz>=3,<5",
     # dedup fuzzy determinista (core desde #88; antes extra [dedup])
     # nx.pagerank (usado en intra_community_pagerank, ADR 0052 D3, #321)
     # requiere scipy via _pagerank_scipy; falla ruidoso sin esto
@@ -176,6 +176,9 @@ ignore = [
 "tests/*" = ["B011"]  # asserts en tests están bien
 
 [tool.ruff.format]
+# Desde ruff 0.17 el formatter también toca los bloques de código de los .md; los
+# ejemplos de docs/ son ilustrativos (alineación a mano), no código del paquete.
+exclude = ["*.md"]
 quote-style = "double"
 indent-style = "space"
 
