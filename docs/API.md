@@ -1467,7 +1467,9 @@ El schema exacto vive en `bib2graph.schemas` (24 columnas). La validación se ha
 >   si se pasa, debe coincidir con el carril (si no, `ProviderMismatchError`). En la misma operación
 >   **borra los huérfanos del carril** (`engine = carril` y `paper_id` que ya no está en `corpus_lane`);
 >   las entradas de otros `engine` no se tocan. Devuelve cuántas filas registró. Precondición: el corpus
->   **ya está persistido** (la limpieza de huérfanos lee el carril en disco).
+>   **ya está persistido** (la limpieza de huérfanos lee el carril en disco). `seed` usa en cambio
+>   `backend.sync_lane_external_ids()` (ADR 0071): el mismo estado final sobre el carril completo,
+>   en SQL, escribiendo solo las entradas que faltan o cambiaron.
 > - **Cuándo:** al **final** de cada ingesta (después de `persist_replace`, `set_loop_state` y de
 >   persistir ecuación / enricher refs; si falla, la próxima ingesta rellena porque es idempotente):
 >   `seed` (ecuación/spec), `seed --from-bib`, `chain`, `build` (pasada `cited_by`, que vuelve a
@@ -2567,6 +2569,15 @@ class DuckDBStore:
     def persist_replace(self, corpus: Corpus) -> None: ...# DELETE+INSERT del CARRIL: el carril en disco queda
                                                           # EXACTAMENTE el corpus dado; no toca otros carriles ni
                                                           # las tablas hermanas (loop_state_log, referenced_but_not_fetched)
+    def ingest(self, corpus: Corpus) -> bool: ...        # ADR 0071: mismo estado final que
+                                                          # persist_replace(normalize_and_dedup(load().merge(corpus)))
+                                                          # sin reescribir el carril (merge D3 en SQL, normaliza el lote,
+                                                          # dedup incremental, reescribe solo las filas que cambian,
+                                                          # conserva _seq). True = incremental; False = el carril no era
+                                                          # punto fijo (huella ≠ store_meta["ingest_fixpoint:<carril>"])
+                                                          # y se procesó entero. Atómico. Lo usan las 4 formas de `seed`
+    def transaction(self) -> AbstractContextManager[None]: ...
+                                                          # ADR 0071: transacción reentrante del store (ROLLBACK de todo)
     def load(self) -> Corpus: ...                         # corpus acumulado del carril, respaldado por el DuckDBBackend
     def register_external_ids(self, corpus: Corpus,
                               engine: Provider | None = None) -> int: ...
@@ -2614,7 +2625,9 @@ una lectura con `--source s2` no re-etiquete como `s2` un store legacy entero. E
 `provider=None` es el carril de `ws.provider`, y el carril legacy es siempre `ws.provider`.
 
 > **`persist_replace` vs `persist` (#88, ADR [0031](decisiones/0031-preprocesamiento-automatico-en-ingesta.md)).**
-> La **ingesta automática** (`seed`/`seed_from_bib`/`chain`/`restore`) y la pasada **`build
+> **`seed` (todas sus formas) persiste con `ingest`** desde ADR
+> [0071](decisiones/0071-ingesta-incremental-de-seed.md): mismo resultado, sin reescribir el carril.
+> El resto de la **ingesta automática** (`chain`/`restore`) y la pasada **`build
 > --thesaurus`** (#164) persisten
 > con **`persist_replace`** (→ `DuckDBBackend.overwrite_corpus`, DELETE+INSERT reasignando `_seq`
 > desde 0, ADR 0024), porque ya tienen el corpus **completo, normalizado y deduplicado** en memoria y

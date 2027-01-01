@@ -32,6 +32,62 @@ THRESHOLD_AUTHORS: float = 0.92
 THRESHOLD_KEYWORDS: float = 0.90
 
 
+#: Versión de la semántica de ``normalize_and_dedup``.  Subila si cambia lo que
+#: la pipeline hace con una fila (normalize, dedup, DOI): invalida la marca de
+#: punto fijo de los stores (ADR 0071) y fuerza una ingesta completa.
+INGEST_PIPELINE_VERSION = "1"
+
+#: Clave de ``store_meta`` con la marca de punto fijo de la ingesta (ADR 0071).
+INGEST_STAMP_KEY = "ingest_fixpoint"
+
+
+def ingest_stamp(fingerprint: tuple[int, ...]) -> str:
+    """Marca de punto fijo: huella del carril + todo lo que define la pipeline.
+
+    Si cambia la versión de bib2graph, de rapidfuzz, un umbral o
+    ``INGEST_PIPELINE_VERSION``, la marca deja de coincidir y la próxima
+    ingesta es completa (ADR 0071).
+    """
+    import importlib.metadata
+    import json
+
+    def _version(dist: str) -> str:
+        try:
+            return importlib.metadata.version(dist)
+        except Exception:
+            return "unknown"
+
+    return json.dumps(
+        {
+            "fingerprint": ":".join(str(x) for x in fingerprint),
+            "pipeline": INGEST_PIPELINE_VERSION,
+            "bib2graph": _version("bib2graph"),
+            "rapidfuzz": _version("rapidfuzz"),
+            "thresholds": [THRESHOLD_AUTHORS, THRESHOLD_KEYWORDS],
+        },
+        sort_keys=True,
+    )
+
+
+def normalize_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """``Preprocessor.normalize`` fila a fila + la normalización de DOI de ``from_arrow``.
+
+    Es lo que ``normalize_and_dedup`` le hace a cada fila antes del dedup
+    (ADR 0071): ``normalize_row`` y ``normalize_doi`` sobre ``doi`` (los ids no
+    se re-anclan, como ``Corpus.from_arrow``).
+    """
+    from bib2graph.constants import Col, normalize_doi
+    from bib2graph.preprocessors.normalize import normalize_row
+
+    out = []
+    for row in rows:
+        new = normalize_row(row)
+        doi = new.get(Col.DOI)
+        new[Col.DOI] = normalize_doi(doi if isinstance(doi, str) else None)
+        out.append(new)
+    return out
+
+
 def normalize_and_dedup(
     corpus: Corpus,
     *,

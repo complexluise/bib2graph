@@ -38,7 +38,6 @@ from bib2graph.cli._errors import (
     UsageError,
     handle_errors,
 )
-from bib2graph.cli._ingest import normalize_and_dedup
 from bib2graph.cli._options import (
     json_mode,
     json_option,
@@ -270,37 +269,31 @@ def _ingest_seed(store: Any, corpus: Any) -> dict[str, Any]:
     """
     from bib2graph.cycle import apply_transition
 
-    existing = store.load()
-    total_before = len(existing)
-    existing_ids = set(existing.to_arrow().column("id").to_pylist())
-    current_state = store.backend.loop_state()
-    current_round = store.backend.loop_round()
-    if current_state is not None:
-        new_state, new_round = apply_transition(current_state, "reseed", current_round)
-    else:
-        new_state, new_round = apply_transition(None, "seed", current_round)
-
-    # Merge primero, dedup después sobre el corpus COMPLETO (fix cross-biblioteca);
-    # el reloj se fija UNA vez por invocación (R2).
-    merged = existing.merge(corpus)
-    merged_close = getattr(merged._backend, "close", None)
-    try:
-        merged_deduped = normalize_and_dedup(merged, applied_at=datetime.now(UTC))
-        total_papers = len(merged_deduped)
-        papers_added, papers_existing, papers_dup = _split_counts(
-            existing_ids,
-            cast("list[str]", corpus.to_arrow().column("id").to_pylist()),
-            total_before,
-            total_papers,
-        )
-        store.persist_replace(merged_deduped)
-        store.backend.set_loop_state(new_state, cycle_round=new_round)
+    backend = store.backend
+    batch_ids = cast("list[str]", corpus.to_arrow().column("id").to_pylist())
+    # ADR 0071 (#451): merge + dedup cross-biblioteca + persistencia en UNA
+    # transacción y sin reescribir el carril (``store.ingest``); la transición
+    # del lazo y ``external_ids`` entran en la misma (un fallo no deja nada).
+    with store.transaction():
+        total_before = len(backend)
+        existing_ids = set(backend.lane_ids(batch_ids))
+        current_state = backend.loop_state()
+        current_round = backend.loop_round()
+        if current_state is not None:
+            new_state, new_round = apply_transition(
+                current_state, "reseed", current_round
+            )
+        else:
+            new_state, new_round = apply_transition(None, "seed", current_round)
+        store.ingest(corpus)
+        total_papers = len(backend)
+        backend.set_loop_state(new_state, cycle_round=new_round)
         # ADR 0053 Corte 2: source_id → external_ids[engine]; las filas sin
         # source_id (--from-bib sin --resolve) no se registran.
-        store.register_external_ids(merged_deduped)
-    finally:
-        if merged_close is not None:
-            merged_close()
+        backend.sync_lane_external_ids()
+    papers_added, papers_existing, papers_dup = _split_counts(
+        existing_ids, batch_ids, total_before, total_papers
+    )
     return {
         "papers_added": papers_added,
         "papers_fetched": len(corpus),
