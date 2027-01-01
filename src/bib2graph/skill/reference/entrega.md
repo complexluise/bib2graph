@@ -12,8 +12,8 @@ Lo que crea bib2graph y lo que agregás vos:
   networks/               # build
   exports/                # export, curate dump
   snapshots/              # snapshot create
-  ecuaciones/             # cada ecuación final (texto o --spec YAML)
-  scripts/                # tus scripts (contar.py, refs_top.py, figuras)
+  ecuaciones/             # ecuación final (texto, --spec YAML) y variantes.tsv del --batch
+  scripts/                # tus scripts (lectura del Arrow, figuras)
   logs/                   # salidas de procesos largos
   lecturas/               # tablas de abstracts por comunidad, fichas
   informes/               # entregables .md / .html
@@ -30,8 +30,11 @@ equivocaste de carpeta al hacer `b2g init`, avisá y borrá el workspace vacío
 b2g export --format bibtex --scope accepted
 ```
 
-- Escribe `exports/corpus.bib` con `title`, `author`, `year`, `doi`, `journal`
-  y `url` (sin abstract ni keywords). Necesita el extra `[bibtex]`
+- Escribe `exports/corpus.bib` (otro carril: `corpus.<carril>.bib`) con
+  `title`, `author`, `year`, `doi`, `journal` y `url` (sin abstract ni
+  keywords). El `@tipo` sale del tipo de obra (`@incollection`, `@phdthesis`,
+  `@techreport`, `@misc`; sin dato, `@article`) y las llaves quedan siempre
+  balanceadas. Una capa: `--tag nucleo`. Necesita el extra `[bibtex]`
   (`uv tool install --force "bib2graph[bibtex]"`); si falta, el error exit 3
   trae el comando.
 - La citekey es el id interno (`doi:10.…`, `src:…`, `tt:…`).
@@ -55,6 +58,21 @@ b2g snapshot create --label ronda-01
 - Anotá el hash y la ruta en la bitácora. Si el informe cita scripts o
   figuras, tienen que estar en `scripts/` e `informes/` al momento del snapshot.
 - Para retomar en otra máquina o consolidar: `b2g snapshot restore --from-corpus snapshots/ronda-01/corpus.parquet`.
+
+## Tablas para el informe, Gephi o una planilla
+
+```
+b2g export --format csv --fields label,title,year,work_type,cited_by_count,community,intra_community_pagerank
+b2g export --format graphml                 # Gephi: community y metadatos por nodo
+b2g export --format arrow --scope accepted  # corpus completo con abstract y red embebida
+```
+
+- `--fields` elige y ordena las columnas de `nodos.csv` (el `id` va siempre
+  primero; en GraphML se conserva `label`). Sin `--fields` salen todas menos
+  `abstract`, que hay que pedir explícitamente.
+- `community` coincide con la de `read top --by-community` y la del Arrow si el
+  build está al día. Si el export avisa que la red está desactualizada, rehacé
+  `b2g build` antes de entregar.
 
 ## Entregables
 
@@ -82,9 +100,11 @@ insumo del feedback.
 
 | Acción | Resultado |
 |---|---|
-| `b2g seed --preview --equation '…'` | ✅ query: … |
-| `python scripts/contar.py '…'` | ⚠️ universo 20 400, top 10 con ruido de salud → ajustar |
-| `b2g seed --equation '…' --max-results 300` | ✅ 300 traídos, 287 nuevos |
+| `b2g seed --preview --equation '…'` | ⚠️ universo 20 400, top 10 con ruido de salud → ajustar |
+| `b2g seed --preview --batch ecuaciones/variantes.tsv` | ✅ variante "estrecha": universo 850 |
+| `b2g seed --equation '…' --label estrecha --max-results 900` | ✅ 850 traídos, sin truncar |
+| `b2g status` | ⚠️ 71 % con referencias, 6 grupos de duplicados probables |
+| `b2g curate dedup --apply` | ✅ 7 versiones rechazadas (OK del usuario) |
 | `b2g chain --direction forward --budget 200` | ✅ +345 candidatos · 💡 … |
 
 ### Decisiones del usuario

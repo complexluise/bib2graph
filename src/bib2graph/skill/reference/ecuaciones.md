@@ -8,12 +8,13 @@ dieron corpus ruidosos o vacíos. Calibrar es un paso explícito, no un detalle.
 
 `b2g seed --equation "<ecuación>"` traduce a un único filtro de OpenAlex:
 `title_and_abstract.search:(<ecuación>)`, más `AND NOT "<término>"` por cada
-`--exclude` y `from_publication_date`/`to_publication_date` por
-`--min-year/--max-year`. Verlo siempre con `--preview` (no hace llamadas):
+`--exclude`, `from_publication_date`/`to_publication_date` por
+`--min-year/--max-year`, y `type:`/`language:` por `--type`/`--language`
+(predicados aparte, fuera del `.search`). Verlo siempre con `--preview`:
 
 ```
-b2g seed --preview --equation '("minimum wage" OR "salario mínimo") AND (employment OR informality)' --min-year 2000 --exclude health
-# → title_and_abstract.search:(("minimum wage" OR "salario mínimo") AND (employment OR informality)) AND NOT "health",from_publication_date:2000-01-01
+b2g seed --preview --equation '("minimum wage" OR "salario mínimo") AND (employment OR informality)' --min-year 2000 --exclude health --type article
+# → title_and_abstract.search:(("minimum wage" OR "salario mínimo") AND (employment OR informality)) AND NOT "health",from_publication_date:2000-01-01,type:article
 ```
 
 El mismo preview avisa cuando la ecuación trae sintaxis que OpenAlex no
@@ -44,51 +45,70 @@ soporta igual (`NEAR/n`, comodín `*`, tags de campo tipo `TS=`).
 
 ## Medir el universo y el top 10 (antes de sembrar)
 
-`seed --preview` muestra la query pero **no** cuántos resultados tiene.
 `--max-results` (default 200) trae solo los primeros N: si el universo es de
-20 000, estás mirando el 1 %. Para medirlo sin sembrar, guardá este script en
-la investigación (`scripts/contar.py`) y pasale el filtro que imprimió el preview:
-
-```python
-import json, os, sys, urllib.parse as p, urllib.request as u
-sys.stdout.reconfigure(encoding="utf-8")
-q = {"filter": sys.argv[1], "per-page": "10", "sort": "cited_by_count:desc",
-     "select": "display_name,publication_year,cited_by_count"}
-if os.environ.get("OPENALEX_API_KEY"):
-    q["api_key"] = os.environ["OPENALEX_API_KEY"]
-d = json.load(u.urlopen("https://api.openalex.org/works?" + p.urlencode(q), timeout=30))
-print("universo:", d["meta"]["count"])
-for w in d["results"]:
-    print(w["publication_year"], w["cited_by_count"], w["display_name"])
-```
+20 000, estás mirando el 1 %. El preview lo mide **sin sembrar ni escribir**
+(dos requests a OpenAlex; `--offline` solo traduce, sin red):
 
 ```
-python scripts/contar.py 'title_and_abstract.search:("minimum wage" AND informality),from_publication_date:2000-01-01'
+b2g seed --preview --equation '"minimum wage" AND informality' --min-year 2000
+b2g seed --preview --equation '"minimum wage" AND informality' --windows 2010,2020 --json
 ```
+
+- `data.universe`: cuántos papers hay; `data.would_truncate` y un warning si
+  supera `--max-results`.
+- `data.by_year` y `data.windows`: histograma y conteos "desde AÑO" (default:
+  hace 10 y hace 5 años; `--windows` elige los cortes).
+- `data.top`: el **top 10 por citas** (¿están los clásicos?).
 
 Leé el top 10 con el usuario: si la mitad es de otro campo, la ecuación no está
 lista. Anotá cada versión (ecuación, universo, juicio) en la bitácora y guardá
 la ecuación final en `ecuaciones/` dentro de la investigación.
 
+### Comparar variantes en una corrida: `--batch`
+
+Un TSV con encabezado; columnas de `equation.yaml` (`query` obligatoria;
+`label`, `types`, `languages`, `min_year`, `max_year`, `exclude`, `native`,
+`max_results` opcionales; listas con `|`; `#` comenta; celda vacía o `-` = usar
+el flag). Guardalo en `ecuaciones/variantes.tsv`:
+
+```
+label	query	types	min_year
+estrecha	"minimum wage" AND informality	article	2000
+amplia	("minimum wage" OR "salario mínimo") AND (employment OR informality)	article|review	2000
+```
+
+```
+b2g seed --preview --batch ecuaciones/variantes.tsv --json   # data.batch = [un preview por fila]
+```
+
+`--batch` solo compara: para sembrar, corré cada ecuación elegida con su
+`--label` (en serie).
+
 Orientación: un one-shot rinde bien con universos de cientos a pocos miles.
-Con decenas de miles, acotá (frase más precisa, años, `type:`) o asumí que
-`--max-results` es una muestra y decilo.
+Con decenas de miles, acotá (frase más precisa, años, `--type`) o asumí que
+`--max-results` es una muestra y decilo. Si la siembra llega al tope, el
+envelope trae `data.truncated: true` y un warning: no lo calles.
 
 ## `--native`: el filtro completo de OpenAlex
 
-`--native` pasa la ecuación **cruda** como filtro de OpenAlex. Es la forma de
-filtrar por tipo de documento e idioma desde la fuente (el `--spec` YAML no
-admite `type:` ni `language:`):
+Tipo e idioma ya no necesitan `--native`: `--type article,preprint` y
+`--language en,es,pt` (repetibles o con coma; también `types:`/`languages:` en
+el `--spec` YAML). Solo OpenAlex: con `s2`/`doaj` salen con exit 3.
+
+`--native` pasa la ecuación **cruda** como filtro de OpenAlex, para lo que la
+traducción no cubre (buscar solo en título, filtrar por autor, tópico u obras
+puntuales):
 
 ```
-b2g seed --native --max-results 1000 --equation 'title_and_abstract.search:("minimum wage" AND (employment OR informality)),from_publication_date:1995-01-01,type:article|preprint|report|book-chapter,language:en|es|pt'
+b2g seed --native --max-results 1000 --min-year 1995 --type article,preprint --equation 'title.search:("minimum wage"),primary_topic.subfield.id:2002'
 ```
 
 - Filtros separados por coma = AND; valores separados por `|` = OR; `!` niega
   (`type:!dataset`).
-- Con `--native`, **`--min-year`, `--max-year` y `--exclude` se ignoran** en
-  silencio: poné las fechas y exclusiones dentro del filtro
-  (`from_publication_date:`, `title_and_abstract.search:(… AND NOT "health")`).
+- Con `--native`, `--type`, `--language`, `--min-year` y `--max-year` se
+  **agregan** al filtro como predicados aparte. `--exclude` es **error**
+  (exit 1): las exclusiones van dentro del `.search` que escribís
+  (`title_and_abstract.search:(… AND NOT "health")`).
 - Otros filtros útiles: `openalex:W…|W…` (obras puntuales), `doi:10.…|10.…`,
   `authorships.author.id:A…|A…`, `authorships.institutions.ror:https://ror.org/…`,
   `primary_topic.subfield.id:…`.
@@ -102,8 +122,8 @@ b2g seed --native --max-results 1000 --equation 'title_and_abstract.search:("min
 | `W/n`, `PRE/n`, `NEAR/n` | no hay proximidad: frase exacta o AND |
 | `econom*` | variantes con OR (OpenAlex aplica stemming a los plurales comunes) |
 | `PUBYEAR > 2010` | `--min-year 2011` |
-| `DOCTYPE(ar)` / `DT=Article` | `--native … ,type:article` |
-| `LANGUAGE(spanish)` / `LA=Spanish` | `--native … ,language:es` |
+| `DOCTYPE(ar)` / `DT=Article` | `--type article` |
+| `LANGUAGE(spanish)` / `LA=Spanish` | `--language es` |
 | `SUBJAREA`, `WC=` | sin equivalente directo; usá un bloque de dominio o curá después |
 
 Avisale al usuario que los conteos no van a coincidir con Scopus/WoS (bases
@@ -132,7 +152,7 @@ poco indexados (una tesis de Derecho con 46 referencias tenía 0 DOI). Si el
 campo vive de eso:
 
 - Avisalo en la entrevista; bib2graph va a mapear solo la parte indexada.
-- Probá incluir `type:book|book-chapter|report` con `--native`.
+- Probá `--type book,book-chapter,report` y medí con `--preview` cuánto suma.
 - Si el usuario tiene una lista propia, exportala de su gestor a `.bib` y
   sembrá con `seed --from-bib refs.bib --resolve` (o pasá las citas por
   `seed --from-list`, que resuelve también por título): entra lo que tenga DOI; el
@@ -140,10 +160,13 @@ campo vive de eso:
 
 ## Una investigación, varias ecuaciones (multi-ecuación vs multi-workspace)
 
-- **Misma pregunta, varias facetas → un solo workspace con varias `seed`.** Los
-  papers se deduplican por id, la procedencia de cada seed queda registrada y
-  el `build` ve todo junto. Anotá en la bitácora qué ecuación es cuál.
-- **Sondeos desechables** para calibrar → medí con `scripts/contar.py` en vez
+- **Misma pregunta, varias facetas → un solo workspace con varias `seed`**, cada
+  una con su `--label` (pilar, bloque, idioma). Los papers se deduplican por id,
+  la procedencia queda registrada y `b2g read stats --group-by label` dice
+  cuántos trajo cada bloque (y `papers_in_multiple_labels` cuántos comparten).
+  Las siembras sucesivas son incrementales: no reescriben el carril, así que
+  sumar la décima ecuación cuesta casi lo mismo que la primera.
+- **Sondeos desechables** para calibrar → `seed --preview` (o `--batch`) en vez
   de crear workspaces. Si igual querés sembrar muestras chicas
   (`--max-results 40`), hacelo en `sondeos/<n>/` dentro de la investigación y
   borrala al terminar.

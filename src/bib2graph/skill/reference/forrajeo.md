@@ -59,7 +59,8 @@ Referencias de uso real (varían con la red y la cuota):
 | `seed` de 200–300 papers | segundos a 1 min |
 | `chain` forward desde ~200 semillas, `--max-citing 50` | > 5 min (cortó un timeout de 300 s) |
 | `chain` forward desde ~236 aceptados, `--max-citing 30` | > 10 min |
-| `curate apply` de ~600 filas | 2–3 min sin progreso visible |
+| `curate apply` de ~600 filas | segundos (desde 0.18; muestra el progreso) |
+| `seed` sucesivas sobre un store de ~15 000 papers | ~1 s cada una (ingesta incremental) |
 
 Antes de un forward:
 
@@ -68,7 +69,12 @@ Antes de un forward:
    referencias) o `--ids ID1 --ids ID2`.
 3. Bajá `--max-citing` (25 suele alcanzar) y poné tope de llamadas con
    `--budget N`: al agotarse **para limpio** y reporta lo parcial; la pasada
-   refs→DOI retoma en la próxima corrida.
+   refs→DOI retoma en la próxima corrida. Si el corte pasó en el forward, los
+   `warnings` dicen la dirección, las llamadas usadas, cuántos candidatos llegó
+   a traer y cómo retomar (más `--budget`, o acotar con `--ids/--top/--scope`):
+   contáselo al usuario, el corpus quedó parcial.
+4. Una pasada forward no vuelve a pedir los DOIs de referencias que ya
+   resolvió un backward anterior: alternar direcciones no duplica el costo.
 
 **Procesos largos en segundo plano.** Si el forward puede pasar del timeout de
 tu herramienta (p. ej. 5–10 min), lanzalo en segundo plano con la opción de
@@ -89,8 +95,10 @@ Control después de cada forward (✋ checkpoint):
 - `b2g read stats --group-by status` y `b2g read top --top 20`: ¿los centrales
   siguen siendo del tema?
 - Muestreá títulos de los candidatos nuevos: `b2g read list --candidates`.
-- Si derivó: rechazá por selector (`b2g curate reject --query "<término ajeno>"`),
-  curá con el usuario y construí solo con lo aceptado (`build --scope accepted`).
+- Si derivó: rechazá por selector (`b2g curate reject --query "<término ajeno>"`
+  o por tópico: `b2g curate filter --exclude-type "<tópico ajeno>"`, ver
+  `curacion.md`), curá con el usuario y construí solo con lo aceptado
+  (`build --scope accepted`).
 - Subí el umbral de aristas: `b2g build --min-weight 2` (o 3) descarta
   acoplamientos débiles; en el caso real la modularidad pasó de 0,46 a 0,57.
 - Para la próxima vuelta, forrajeá desde el núcleo curado

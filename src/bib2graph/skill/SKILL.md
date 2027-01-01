@@ -4,11 +4,12 @@ description: >-
   Guía a un investigador para explorar literatura con bib2graph. Prepara el
   entorno (versión y API key de OpenAlex), hace una entrevista breve para
   elegir entre un barrido one-shot (rápido, ya útil) y un refinamiento profundo
-  (preciso, defendible), calibra la ecuación de búsqueda antes de sembrar, y
-  corre el ciclo de forrajeo seed→chain→build→read con checkpoints al usuario.
+  (preciso, defendible), calibra la ecuación de búsqueda antes de sembrar
+  (universo y top 10), y corre el ciclo calibrar → sembrar → salud → curar →
+  redes → leer → exportar (seed→chain→build→read) con checkpoints al usuario.
   Usala cuando alguien quiera hacer una revisión bibliográfica, un estado del
   arte, mapear un campo o construir redes de citación. Requiere
-  bib2graph >= 0.17.0 (b2g).
+  bib2graph >= 0.18.0 (b2g).
 ---
 
 # bib2graph — exploración bibliográfica con forrajeo asistido
@@ -145,7 +146,11 @@ Abrí la **bitácora** apenas arranca (plantilla en `reference/entrega.md`).
 ## Calibrar la ecuación (siempre, aun en one-shot)
 
 Antes de gastar la siembra, en 5 minutos (detalle y traducción desde
-Scopus/WoS en `reference/ecuaciones.md`):
+Scopus/WoS en `reference/ecuaciones.md`). El flujo completo es:
+
+> **calibrar** (`seed --preview`) → **sembrar** (`seed`) → **salud** (`status`,
+> `curate dedup`, `hydrate`) → **curar** (`curate`) → **redes** (`chain`,
+> `build`) → **leer** (`read top/refs/show`) → **exportar** (`export`, `snapshot`).
 
 - **Frases entre comillas** (`"minimum wage"`, no `minimum wage`): sin comillas
   cada palabra va suelta en AND.
@@ -155,12 +160,18 @@ Scopus/WoS en `reference/ecuaciones.md`):
 - **≤ 2–3 bloques en AND.** Cada bloque suma precisión y quita recall; el
   tercer o cuarto concepto suele servir mejor como **lente de lectura**
   (curación y análisis) que como filtro de la búsqueda.
-- **Mirá la query exacta** con `b2g seed --preview --equation "…"` (no gasta
-  llamadas) y **medí el universo y el top 10** antes de sembrar (receta en
-  `reference/ecuaciones.md` §Medir). Si el top 10 trae ruido, ajustá.
-- Para filtrar por **tipo e idioma**, usá `--native` con el filtro completo de
-  OpenAlex (`type:`, `language:`, fechas). Ojo: con `--native`, `--min-year`,
-  `--max-year` y `--exclude` **se ignoran**; poné todo dentro del filtro.
+- **Medí antes de sembrar:** `b2g seed --preview --equation "…"` muestra la
+  query traducida, el **universo**, los conteos por año y el **top 10 por
+  citas** sin escribir nada (2 requests; `--offline` solo traduce). Varias
+  variantes a la vez: `b2g seed --preview --batch ecuaciones.tsv`. Si el top 10
+  trae ruido, ajustá (`reference/ecuaciones.md` §Medir).
+- **Tipo e idioma** son flags: `--type article,review --language es,pt` (solo
+  OpenAlex). Con `--native`, `--type/--language/--min-year/--max-year` se suman
+  al filtro y `--exclude` es error (va dentro del `.search`).
+- **Una etiqueta por bloque** (`--label pilar-a`) para ver después qué trajo
+  cada ecuación (`b2g read stats --group-by label`).
+- Si el universo supera `--max-results`, la siembra **avisa** que es una
+  muestra (`data.truncated`): decidí con el usuario subir el tope o acotar.
 
 ✋ **Checkpoint:** mostrale al usuario la ecuación, el universo y el top 10, y
 preguntá si se parece a lo que busca.
@@ -169,24 +180,31 @@ preguntá si se parece a lo que busca.
 
 ```
 b2g init <nombre>                       # o: b2g init .  (carpeta actual)
+b2g seed --preview --equation "<ecuación>"   # universo y top 10, sin escribir
 b2g seed --equation "<ecuación calibrada>"   # o: seed --from-bib refs.bib --resolve
+b2g status                              # salud: % con referencias/abstract, duplicados
 b2g chain --preview                     # estimá el costo antes
-b2g chain --depth 1                     # ver costos en reference/forrajeo.md
+b2g chain --depth 1 --budget 300        # ver costos en reference/forrajeo.md
 b2g build
-b2g read top --top 20
+b2g read top --top 20 --by-community    # centrales y top de cada comunidad
+b2g read refs --top 20                  # clásicos que el corpus cita y no tiene
 ```
 
 Leé los abstracts de los centrales (`b2g read show --id <id>`) y entregá una
 síntesis **leída**, no generada por reglas (`reference/lectura.md`).
+
+**Salud del corpus** (tras cada `seed`/`chain`, ✋): `b2g status` dice qué %
+tiene referencias, abstract y DOI, cuánto entra a cada red, por idioma, y los
+duplicados probables. Duplicados → `b2g curate dedup`; faltantes →
+`b2g hydrate --missing abstract,references` (`reference/curacion.md`).
 
 **Partiendo de un `.bib`:** `seed --from-bib` necesita el extra `[bibtex]` (el
 error exit 3 trae el comando de instalación) y, **sin `--resolve`**, deja un
 corpus de solo metadata: `chain` trae 0 y `build` da redes vacías. Usá
 `--resolve` (requiere red y el campo `doi`; trae también abstract y
 referencias). Si resuelve 0, pedile los DOIs al usuario, pasá las citas por
-`seed --from-list` o sembrá con `seed --equation`. Para completar abstracts o
-referencias que falten en un corpus ya sembrado: `b2g hydrate --preview` y
-después `b2g hydrate --missing abstract,references`.
+`seed --from-list` o sembrá con `seed --equation`. Lo no resuelto sale en
+`data.resolve.unresolved_dois`.
 
 **Partiendo de una lista** (DOIs, arXiv, ids `W…` o citas en texto libre, una
 por línea, o un CSV): `b2g seed --from-list refs.txt --preview` muestra qué se
@@ -201,18 +219,32 @@ Al terminar, mostrá el **mapa "estás acá"** y ofrecé la retroalimentación.
 El lazo no lineal (la query muta al leer). Pasos y checkpoints:
 
 ```
-b2g seed --equation "…"                    # una o varias ecuaciones, mismo workspace
+# calibrar
+b2g seed --preview --batch ecuaciones.tsv  # variantes lado a lado (universo, top 10)
 ✋ universo y top 10 ¿tienen sentido?
+# sembrar (una o varias ecuaciones, mismo workspace, en serie)
+b2g seed --equation "…" --label pilar-a --type article,review
+# salud
+b2g status                                 # cobertura, idiomas, duplicados probables
+b2g curate dedup                           # preview de versiones del mismo trabajo
+b2g curate dedup --apply                   # con el OK del usuario
+# redes (forrajeo)
 b2g chain --preview --direction forward    # costo; después chain con --budget
 ✋ ¿derivó el forward? (reference/forrajeo.md §Deriva)
-b2g curate dump                            # exports/curacion.csv → decisiones
-b2g curate apply exports/curacion.csv      # decisión HUMANA (accept/reject)
-b2g build --scope accepted
-b2g export --format arrow --network-type bibliographic_coupling --json
-✋ ¿la partición es buena? (network_modularity; reference/lectura.md §Partición mala)
-b2g read top --top 20 --scope accepted     # + leer abstracts
+b2g read refs --top 30                     # base intelectual que falta
+b2g chain --direction backward --materialize --min-scent 3   # traerla como candidatas
+# curar
+b2g curate dump                            # exports/curacion.csv con abstract, tópicos, tags
+b2g curate apply exports/curacion.csv      # decisión HUMANA (accept/reject + tags)
+b2g curate tag --tag nucleo --ids <id>     # capas propias (núcleo, contraste…)
+b2g build --scope accepted                 # o: --tag nucleo para una capa
+✋ ¿la partición es buena? (reference/lectura.md §Partición mala)
+# leer
+b2g read top --top 20 --scope accepted --by-community   # + leer abstracts
 ✋ esquema de la síntesis antes de escribirla
 #   ↳ el humano lee, muta la ecuación, vuelve a seed   ⟲
+# exportar
+b2g export --format csv --fields label,title,year,community,intra_community_pagerank
 b2g snapshot create --label ronda-01
 ```
 
@@ -223,7 +255,14 @@ decisión final y el `curate apply` son uno, y el usuario revisa los criterios.
 
 Qué pasada trae qué red, qué hace backward vs forward, costos y `--budget`:
 `reference/forrajeo.md`. Proveedores y carriles (`--source openalex|s2|doaj`):
-`reference/ciclo.md`.
+`reference/ciclo.md`. Curación (selectores, tags, tópicos, dedup):
+`reference/curacion.md`.
+
+**Store de una versión anterior:** al abrirlo con 0.18 se migra solo (schema
+v5: tipo de obra y citas globales, sin reescribir filas ni perder curación).
+Completá los campos nuevos con `b2g hydrate --missing type,cited_by_count` y
+corré `b2g validate` si algo no cuadra (trae los ids y el comando de arreglo).
+Mensajes del store y diagnóstico: `reference/comandos.md` §Store.
 
 ## El mapa "estás acá" (mostralo tras el one-shot)
 
@@ -241,7 +280,12 @@ Si necesitás algo defendible o más preciso, puedo ayudarte a profundizar.
 ## Entrega y cierre
 
 - Bibliografía: `b2g export --format bibtex --scope accepted` →
-  `exports/corpus.bib`, importable en Zotero o usable con Pandoc.
+  `exports/corpus.bib`, importable en Zotero o usable con Pandoc (una capa:
+  `--tag nucleo`).
+- Tablas para el informe o Gephi: `b2g export --format csv --fields …` elige
+  las columnas de `nodos.csv` (título, comunidad, PageRank intra-comunidad,
+  citas, tipo de obra…; `abstract` solo si lo pedís). El Arrow del corpus
+  avisa si la red embebida quedó vieja: rehacé `b2g build` y re-exportá.
 - Set reproducible: `b2g snapshot create --label <ronda>` (nunca pisa uno
   anterior; sin `--label` usa una carpeta con fecha y hash).
 - Informe en `.md` o `.html` autónomo dentro de la carpeta; cada afirmación
@@ -256,12 +300,13 @@ Detalle: `reference/entrega.md`.
 |---|---|
 | `reference/openalex.md` | API key, cuotas, diagnóstico de 401/403/429/503 |
 | `reference/ecuaciones.md` | calibrar, `--native`, idioma/región, Scopus/WoS, multi-ecuación, modo anclado |
-| `reference/forrajeo.md` | backward vs forward, qué red necesita qué, costos, deriva, `--min-weight` |
-| `reference/lectura.md` | leer sin abrir la base, partición mala, checkpoints de interpretación |
+| `reference/forrajeo.md` | backward vs forward, base intelectual (`read refs`, `--materialize`), costos, deriva, `--min-weight` |
+| `reference/curacion.md` | salud del corpus, dedup de versiones, `hydrate`, dump/apply, selectores, tags y capas |
+| `reference/lectura.md` | leer sin abrir la base, top por comunidad, `export --fields`, partición mala, redes densas |
 | `reference/entrega.md` | BibTeX → Zotero/Pandoc, snapshot, estructura de carpeta, bitácora |
 | `reference/delegacion.md` | bloque listo para subagentes, curación en lotes |
 | `reference/windows.md` | UTF-8, rutas, `/dev/null`, variables de entorno |
-| `reference/comandos.md` | todos los verbos y flags; **lo que todavía no existe y el camino actual** |
+| `reference/comandos.md` | todos los verbos y flags; store (migración, mensajes); **lo que todavía no existe** |
 | `reference/ciclo.md` | eje teórico y proveedores (carriles) |
 
 ## Retroalimentación (cerrá el lazo — hacelo fácil)
