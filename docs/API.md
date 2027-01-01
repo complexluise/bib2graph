@@ -533,8 +533,11 @@ Lógica en `service/reads.py` (§0.1). Los cuatro toman **`--source`** y leen **
 - **`read list`** — filtros AND combinables: `--query TEXT` (substring case-insensitive sobre el
   **título**), `--status {candidate,accepted,rejected}`, `--seeds`/`--candidates` (por `is_seed`),
   `--year INT`. `data = {papers: [{id, title, year, curation_status, is_seed}], count}`.
-- **`read stats --group-by {status,year,is_seed}`** (default `status`): conteos agrupados. `data =
-  {group_by, total, groups: [{key, count}]}`. `--group-by` inválido → exit 1 (UsageError de `Choice`).
+- **`read stats --group-by {status,year,is_seed,language,provider}`** (default `status`): conteos
+  agrupados. `data = {group_by, total, groups: [{key, count}]}`. `language`: `key = null` = papers sin
+  idioma. `provider` cuenta **todos los carriles** del store (audita carriles; ignora `--source`) y su
+  `total` es el del store entero (ADR [0057](decisiones/0057-scope-del-build-en-arrow-y-stats-por-idioma-proveedor.md)).
+  `--group-by` inválido → exit 1 (UsageError de `Choice`).
 - **`read show --id <ID>`**: delega en `get_paper` (resuelve **id | doi | source_id**, prioridad
   id>doi>source_id, ADR 0036, vía el helper compartido `service/_identity.py::resolve_idents` —**misma**
   resolución que `curate accept`/`reject`, ADR 0049). El DOI de entrada pasa por `normalize_doi` antes
@@ -1033,8 +1036,9 @@ def list_papers(ws: Workspace, *, query=None, status=None, is_seed=None, year=No
     query = substring case-insensitive sobre el título; status = curation_status exacto;
     is_seed True/False; year exacto. Raises StoreError. (Detrás de `read list`.)"""
 
-def corpus_stats(ws: Workspace, *, group_by="status") -> dict[str, Any]:
-    """Conteos agrupados por status (default) | year | is_seed. Devuelve:
+def corpus_stats(ws: Workspace, *, group_by="status", provider=None) -> dict[str, Any]:
+    """Conteos agrupados por status (default) | year | is_seed | language | provider
+    (este último sobre todos los carriles, ADR 0057). Devuelve:
     {group_by, total, groups: [{key, count}]}. Raises DataError si group_by inválido;
     StoreError si el store falla. (Detrás de `read stats`.)"""
 

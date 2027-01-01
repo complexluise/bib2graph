@@ -225,7 +225,8 @@ los verbos de trabajo: `seed`, `chain`, `curate`, `build`, `read`, `export`,
 - `build` — `--scope active|all|accepted|seeds` (default `active`) · `--spec` ·
   `--min-weight` · `--max-citing` · `--thesaurus` · `--out-dir`
 - `read list` (`--query`, `--status`, `--seeds|--candidates`, `--year`) ·
-  `read stats --group-by` · `read show --id` · `read top` (`--top N`, `--kind`,
+  `read stats --group-by status|year|is_seed|language|provider` (`provider` cuenta
+  todos los carriles) · `read show --id` · `read top` (`--top N`, `--kind`,
   `--scope`, default `active`)
 - `export` — `--format graphml|csv|arrow|bibtex` · `--scope` · `--network-type` ·
   `--no-network` · `--out-dir`
