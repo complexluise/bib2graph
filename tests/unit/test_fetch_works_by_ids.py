@@ -290,7 +290,7 @@ def test_fetch_works_by_ids_red_real() -> None:
     Lección #30: validar contra la API real, no solo mocks.
     IDs elegidos: works conocidos y estables de OpenAlex.
     """
-    source = OpenAlexSource(email="trama.complejidad@gmail.com")
+    source = OpenAlexSource(email="investigador@example.org")
 
     # IDs públicos y estables en OpenAlex
     ids = [

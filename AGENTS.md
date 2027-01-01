@@ -101,6 +101,27 @@
   presente y, si se tomó una decisión, redactá el ADR. El índice (README/AGENTS) tiene que seguir
   siendo verdad.
 
+## Privacidad — el repo es PÚBLICO (no negociable)
+
+Nada de lo que se commitea, ni lo que va en issues, PRs, comentarios o releases, puede llevar datos del
+dueño ni de terceros:
+
+- **Prohibido:** rutas locales (`C:\Users\…`, `/home/…`), emails reales, API keys o tokens, nombres de
+  personas reales que no sean autores públicos citados como tales, y nombres, rutas o citas de las
+  investigaciones privadas del dueño (aunque sirvan de "evidencia de uso real").
+- **En su lugar:** datos ficticios (`investigador@example.org`, `A0000000001`, "Ana Ejemplo") y
+  descripciones genéricas ("un store real de ~16 k papers").
+- **Tres barreras lo hacen cumplir:**
+  1. el guardarraíl de Claude Code (`.claude/hooks/guard.py`) bloquea commits, PRs, issues,
+     comentarios y escrituras en el repo;
+  2. el hook `privacy-check` de pre-commit;
+  3. el paso "Privacidad" del CI, sobre los archivos versionados y la descripción del PR.
+
+  Las tres usan `scripts/privacy_check.py`; en la máquina del dueño suman su lista privada
+  (`~/.config/b2g-privacy/denylist.txt`), que **nunca** se versiona.
+- Los scripts que publican por su cuenta (p. ej. un `subprocess` que llama a `gh api`) quedan
+  fuera del guardarraíl: pasá el texto por `scripts/privacy_check.py -` antes de publicarlo.
+
 ## Flujo de trabajo (ramas dev/main) — LEER ANTES DE TOCAR GIT
 
 Modelo **GitFlow-lite** con dos ramas protegidas (PR + CI verde obligatorios; nunca

@@ -34,3 +34,13 @@ repos:
       - id: check-added-large-files
         args: ["--maxkb=500"]
       - id: detect-private-key
+
+  # Privacidad: bloquea rutas locales, emails reales, credenciales y los términos
+  # de la lista privada del dueño (~/.config/b2g-privacy/denylist.txt, fuera del repo).
+  - repo: local
+    hooks:
+      - id: privacy-check
+        name: privacidad (datos personales)
+        entry: python scripts/privacy_check.py
+        language: system
+        types: [text]

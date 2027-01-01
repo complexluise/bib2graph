@@ -1144,7 +1144,7 @@ def test_forward_chaining_red_real_titulo_no_nulo() -> None:
     ]
     corpus = _make_corpus(*rows)
 
-    source = OpenAlexSource(email="trama.complejidad@gmail.com")
+    source = OpenAlexSource(email="investigador@example.org")
     forager = Forager(source, depth=1, max_citing_per_paper=3)
     ranked = forager.chain(corpus, direction="forward")
 
