@@ -459,7 +459,6 @@ def run_build(
         DependencyError: Si falta ``python-louvain``.
         StoreError: Si el store está bloqueado.
     """
-    import warnings as _warnings
 
     from bib2graph.cycle import apply_transition
     from bib2graph.networks.facade import Networks, predict_build_preview
@@ -599,10 +598,17 @@ def run_build(
                     f"scope='{_scope_shown}' con --tag {', '.join(norm_tags)} dejó "
                     f"0 papers; etiquetá con `{empty_fix}` o revisá las etiquetas."
                 )
-            _warnings.warn(msg, stacklevel=2)
+            # C-7: el aviso viaja solo por ``warnings`` (envelope / stderr humano);
+            # sin ``UserWarning`` crudo duplicado.
             build_warnings.append(msg)
             artifacts_dir.mkdir(parents=True, exist_ok=True)
-            (artifacts_dir / ".corpus_hash").write_text("", encoding="utf-8")
+            # C-7: sellar el hash real del corpus (vacío) filtrado, el mismo que
+            # recalcula ``networks_cache_staleness``; un sello "" quedaba stale
+            # para siempre.
+            from bib2graph.backends.memory import compute_corpus_hash
+
+            empty_hash = compute_corpus_hash(corpus.to_arrow())
+            (artifacts_dir / ".corpus_hash").write_text(empty_hash, encoding="utf-8")
             (artifacts_dir / ".provider").write_text(provider.value, encoding="utf-8")
             (artifacts_dir / ".scope").write_text(corpus_scope, encoding="utf-8")
             _seal_tags(artifacts_dir, norm_tags)
@@ -620,7 +626,7 @@ def run_build(
             return {
                 "networks_built": 0,
                 "artifacts_dir": str(artifacts_dir),
-                "corpus_hash": "",
+                "corpus_hash": empty_hash,
                 "corpus_scope": corpus_scope,
                 "scope": _scope_display_empty,
                 "tags": norm_tags,

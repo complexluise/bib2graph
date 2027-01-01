@@ -653,3 +653,33 @@ class TestNonPaperKindsRejected:
 
         with pytest.raises(ValueError, match="paper"):
             arrow_with_network(table, artifact)
+
+
+class TestPartitionModularity:
+    """C-8: la modularidad del envelope se lee de la tabla, sin recalcular."""
+
+    def test_igual_a_networkx(self) -> None:
+        from bib2graph.exporters.arrow import partition_modularity
+
+        artifact = _build_artifact(
+            nodes=["doi:p1", "doi:p2", "doi:p3"],
+            edges=[("doi:p1", "doi:p2", 2), ("doi:p2", "doi:p3", 1)],
+            communities={"doi:p1": 0, "doi:p2": 0, "doi:p3": 1},
+        )
+        result = arrow_with_network(_3_row_corpus(), artifact)
+        expected = nx.community.modularity(
+            artifact.graph, [{"doi:p1", "doi:p2"}, {"doi:p3"}]
+        )
+        assert partition_modularity(result) == pytest.approx(expected)
+
+    def test_sin_columna_o_sin_filas_es_none(self) -> None:
+        from bib2graph.exporters.arrow import partition_modularity
+
+        assert partition_modularity(_3_row_corpus()) is None
+        artifact = _build_artifact(
+            nodes=["doi:p1", "doi:p2"],
+            edges=[("doi:p1", "doi:p2", 1)],
+            communities={"doi:p1": 0, "doi:p2": 0},
+        )
+        empty = arrow_with_network(_3_row_corpus().slice(0, 0), artifact)
+        assert partition_modularity(empty) is None

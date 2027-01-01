@@ -131,11 +131,10 @@ def _export_networks(
     Raises:
         DataError: Si no hay artefactos de build disponibles.
     """
-    import networkx as nx
 
     from bib2graph.constants import PAPER_NETWORK_KINDS
     from bib2graph.exporters.csv import CsvExporter
-    from bib2graph.exporters.graphml import GraphMLExporter
+    from bib2graph.exporters.graphml import GraphMLExporter, read_graphml
     from bib2graph.exporters.node_fields import (
         OPT_IN_FIELDS,
         add_intra_community_pagerank,
@@ -182,7 +181,7 @@ def _export_networks(
         graphml_src = kind_dir / "network.graphml"
         if not graphml_src.exists():
             continue
-        g = nx.read_graphml(str(graphml_src))
+        g = read_graphml(graphml_src)
         metrics_path = kind_dir / "metrics.json"
         metrics = {}
         if metrics_path.exists():
@@ -314,7 +313,11 @@ def _export_corpus(
             ``[bibtex]``).
     """
     from bib2graph.backends.memory import build_equation_metadata
-    from bib2graph.exporters.arrow import ArrowExporter, arrow_with_network
+    from bib2graph.exporters.arrow import (
+        ArrowExporter,
+        arrow_with_network,
+        partition_modularity,
+    )
     from bib2graph.exporters.bibtex import BibtexExporter
     from bib2graph.service.export_network import (
         is_paper_kind,
@@ -437,7 +440,17 @@ def _export_corpus(
 
                         # Modularidad global (nx.community.modularity sobre la
                         # partición del artifact si tiene comunidades).
+                        # C-8: ``arrow_with_network`` ya la calculó y la dejó en
+                        # ``network_communities``; recalcular costaba ~10 s en
+                        # redes densas.  Solo una tabla sin filas la recalcula.
                         if artifact.communities:
+                            network_meta["network_modularity"] = partition_modularity(
+                                table
+                            )
+                        if (
+                            artifact.communities
+                            and network_meta["network_modularity"] is None
+                        ):
                             try:
                                 import networkx as nx
 

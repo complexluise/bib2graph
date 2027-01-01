@@ -503,6 +503,5 @@ def test_run_build_scope_cero_papers_exit_0_con_warning(tmp_path: Path) -> None:
         or "all" in data["warnings"][0]
     )
 
-    # El warning de Python también debe haberse emitido
-    assert len(w) >= 1
-    assert any("0 papers" in str(warning.message) for warning in w)
+    # C-7: el aviso viaja solo por data["warnings"]; sin UserWarning crudo duplicado.
+    assert not any("0 papers" in str(warning.message) for warning in w)

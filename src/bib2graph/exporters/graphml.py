@@ -209,3 +209,168 @@ class GraphMLExporter:
             for k in [k for k, v in data.items() if v is None]:
                 del data[k]
         nx.write_graphml(export_g, str(target))
+
+
+# ---------------------------------------------------------------------------
+# Lectura (C-8): simétrica al escritor de streaming
+# ---------------------------------------------------------------------------
+
+_NS = f"{{{GraphML.NS_GRAPHML}}}"
+_TAG_KEY = f"{_NS}key"
+_TAG_GRAPH = f"{_NS}graph"
+_TAG_NODE = f"{_NS}node"
+_TAG_EDGE = f"{_NS}edge"
+_TAG_DATA = f"{_NS}data"
+
+
+def _read_graphml_fast(path: Path) -> _Graph:
+    """Lee el GraphML que escribe ``GraphMLExporter`` sin el rodeo de networkx.
+
+    ``nx.read_graphml`` arma un ``MultiGraph``, busca cada ``<data>`` con
+    ``findall`` y al final copia todo a un ``Graph``: con millones de aristas
+    eso domina ``export --format arrow`` (C-8).  Acá se recorre el árbol una
+    vez y se carga directo el ``Graph``/``DiGraph``.  El resultado es el mismo
+    grafo que ``nx.read_graphml`` (nodos, aristas, atributos, tipos, orden de
+    adyacencia y ``graph``).
+
+    Raises:
+        _UnsupportedType: El archivo usa algo fuera del caso cubierto (claves
+            con ``<default>``, yFiles, ids o ``directed`` por arista, aristas
+            paralelas, subgrafos, hiperaristas, puertos, varios grafos, nodos
+            declarados después de aristas); el llamador delega en networkx.
+    """
+    from xml.etree.ElementTree import parse
+
+    from networkx.readwrite.graphml import GraphMLReader
+
+    python_type: dict[str, Any] = dict(GraphMLReader().python_type)
+    python_type.pop("yfiles", None)
+    convert_bool: dict[Any, bool] = dict(GraphML.convert_bool)
+
+    root = parse(str(path)).getroot()
+    keys: dict[str | None, tuple[str, Any]] = {}
+    graphs = []
+    for child in root:
+        if child.tag == _TAG_KEY:
+            name = child.get("attr.name")
+            attr_type = child.get("attr.type")
+            if (
+                name is None
+                or attr_type not in python_type
+                or child.get("yfiles.type") is not None
+                or len(child)
+            ):
+                raise _UnsupportedType
+            keys[child.get("id")] = (name, python_type[attr_type])
+        elif child.tag == _TAG_GRAPH:
+            graphs.append(child)
+        else:
+            raise _UnsupportedType
+    if len(graphs) != 1:
+        raise _UnsupportedType
+    graph_el = graphs[0]
+    if graph_el.get("edgedefault") == "directed":
+        raise _UnsupportedType  # las redes de build son no dirigidas
+    graph_data: dict[str, Any] = {}
+
+    def decode(d: Any, data: dict[str, Any]) -> None:
+        if len(d):
+            raise _UnsupportedType  # <data> con subelementos (yFiles)
+        try:
+            name, conv = keys[d.get("key")]
+        except KeyError:
+            raise _UnsupportedType from None
+        text = d.text
+        if text is None:
+            data[name] = ""
+        elif conv is bool:
+            data[name] = convert_bool[text.lower()]
+        else:
+            data[name] = conv(text)
+
+    def data_of(el: Any) -> dict[str, Any]:
+        data: dict[str, Any] = {}
+        for d in el:
+            if d.tag != _TAG_DATA:
+                raise _UnsupportedType
+            decode(d, data)
+        return data
+
+    # Pasada 1: nodos y aristas en el orden del archivo (lo que networkx mete
+    # en su MultiGraph intermedio).
+    node_data: dict[str, dict[str, Any]] = {}
+    file_adj: dict[str, dict[str, dict[str, Any]]] = {}
+    seen_edge = False
+    for el in graph_el:
+        tag = el.tag
+        if tag == _TAG_EDGE:
+            seen_edge = True
+            if el.get("id") is not None or el.get("directed") is not None:
+                raise _UnsupportedType
+            u = el.get("source")
+            v = el.get("target")
+            if u is None or v is None:
+                raise _UnsupportedType
+            for n in (u, v):
+                if n not in node_data:
+                    node_data[n] = {}
+                    file_adj[n] = {}
+            if v in file_adj[u]:
+                raise _UnsupportedType  # aristas paralelas → MultiGraph
+            data = data_of(el) if len(el) else {}
+            file_adj[u][v] = data
+            file_adj[v][u] = data
+        elif tag == _TAG_NODE:
+            node_id = el.get("id")
+            if (
+                seen_edge
+                or node_id is None
+                or node_id in node_data
+                or el.get("yfiles.foldertype") is not None
+            ):
+                raise _UnsupportedType
+            node_data[node_id] = data_of(el) if len(el) else {}
+            file_adj[node_id] = {}
+        elif tag == _TAG_DATA:
+            decode(el, graph_data)
+        else:
+            raise _UnsupportedType
+
+    # Pasada 2: networkx termina con ``nx.Graph(multigrafo)``, que re-inserta
+    # cada arista la primera vez que la ve recorriendo nodo por nodo: el orden
+    # de vecinos resultante no es el del archivo.  Se replica ese orden y se
+    # cargan las estructuras del ``Graph`` sin pasar por ``add_edge``
+    # (equivalencia cubierta por tests contra ``nx.read_graphml``).
+    g: _Graph = nx.Graph()
+    g.graph.update({"node_default": {}, "edge_default": {}, **graph_data})
+    g_node: dict[Any, Any] = g._node  # type: ignore[attr-defined]
+    g_adj: dict[Any, Any] = g._adj  # type: ignore[attr-defined]
+    for n, nd in node_data.items():
+        g_node[n] = nd
+        g_adj[n] = {}
+    for u, nbrs in file_adj.items():
+        adj_u = g_adj[u]
+        for v, data in nbrs.items():
+            if v not in adj_u:
+                adj_u[v] = data
+                g_adj[v][u] = data
+    return g
+
+
+def read_graphml(path: str | Path) -> _Graph:
+    """Lee un ``network.graphml``: el mismo grafo que ``nx.read_graphml``, más rápido.
+
+    Cubre el formato que escribe ``GraphMLExporter`` (grafo simple, claves
+    tipadas sin ``<default>``); cualquier otro caso delega en
+    ``nx.read_graphml``, que conserva su comportamiento y sus errores.
+
+    Args:
+        path: Archivo GraphML.
+
+    Returns:
+        Grafo NetworkX.
+    """
+    try:
+        return _read_graphml_fast(Path(path))
+    except _UnsupportedType:
+        return nx.read_graphml(str(path))

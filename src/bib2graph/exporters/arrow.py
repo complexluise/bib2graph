@@ -93,31 +93,37 @@ class ArrowExporter:
         return resolved
 
 
-def _degree_weighted(graph: Any) -> dict[Any, int]:
-    """Suma de los pesos de las aristas por nodo.
+def _edge_weight(data: Any) -> int:
+    """Peso entero de una arista (``weight`` o 1 si falta o no es numérico).
 
-    Función auxiliar interna. Para un grafo ``nx.Graph`` con atributo
-    ``weight`` en cada arista, devuelve ``{nodo: int}`` con la suma de los
-    pesos de las aristas adyacentes. Aislados quedan en 0.
+    Es la regla de ``degree_weighted`` (suma de pesos; aislados en 0) y de
+    ``network_edges.weight``.
+    """
+    w = data.get("weight", 1) if isinstance(data, dict) else 1
+    if type(w) is int:
+        return w
+    try:
+        return int(w)
+    except (TypeError, ValueError):
+        return 1
 
-    Args:
-        graph: Grafo NetworkX.
+
+def partition_modularity(table: pa.Table) -> float | None:
+    """Modularidad que ``arrow_with_network`` ya dejó en ``network_communities``.
+
+    La partición global se replica en cada fila; se lee de la primera para no
+    recalcular ``nx.community.modularity`` (C-8: ~10 s con 3 M aristas).
 
     Returns:
-        Dict ``nodo → int`` con el ``degree_weighted`` de cada nodo.
+        La modularidad, o ``None`` si la tabla no trae la columna, no tiene
+        filas o la red no tiene comunidades.
     """
-    result: dict[Any, int] = {}
-    for node in graph.nodes():
-        total = 0
-        for neighbor in graph.neighbors(node):
-            data = graph.edges[node, neighbor]
-            w = data.get("weight", 1) if isinstance(data, dict) else 1
-            try:
-                total += int(w)
-            except (TypeError, ValueError):
-                total += 1
-        result[node] = total
-    return result
+    if "network_communities" not in table.schema.names or table.num_rows == 0:
+        return None
+    first = table.column("network_communities")[0].as_py()
+    if not first:
+        return None
+    return float(first[0]["modularity"])
 
 
 def _global_partition_table(
@@ -224,7 +230,6 @@ def arrow_with_network(
     from bib2graph.networks.intra_community_pagerank import intra_community_pagerank
 
     pr_per_node = intra_community_pagerank(graph, communities)
-    degree_per_node = _degree_weighted(graph)
 
     global_partition = _global_partition_table(communities, graph)
 
@@ -246,18 +251,18 @@ def arrow_with_network(
 
         if pid is not None and graph.has_node(pid):
             community_col.append(int(communities.get(pid, -1)))
-            degree_col.append(int(degree_per_node.get(pid, 0)))
             pagerank_col.append(float(pr_per_node.get(pid, 0.0)))
-            edges: list[dict[str, Any]] = []
-            for neighbor in graph.neighbors(pid):
-                data = graph.edges[pid, neighbor]
-                w = data.get("weight", 1) if isinstance(data, dict) else 1
-                try:
-                    w_int = int(w)
-                except (TypeError, ValueError):
-                    w_int = 1
-                edges.append({"neighbor_id": str(neighbor), "weight": w_int})
-            edges_col.append(edges)
+            # C-8: una sola pasada por la adyacencia da las aristas y el
+            # ``degree_weighted`` (suma de sus pesos) del paper.
+            nbrs = graph.adj[pid]
+            weights = [_edge_weight(data) for data in nbrs.values()]
+            degree_col.append(sum(weights))
+            edges_col.append(
+                [
+                    {"neighbor_id": str(neighbor), "weight": w}
+                    for neighbor, w in zip(nbrs, weights, strict=True)
+                ]
+            )
         else:
             # Paper no presente en el grafo (aislado o sin aristas): valores
             # neutros. La partición global se replica igual para que todos
