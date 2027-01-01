@@ -6,7 +6,8 @@ tanteaba (~4 llamadas de ensayo-error en la sesión de #287). ``--preview`` es u
 dry-run que traduce la ecuación y muestra la query **sin fetchear ni tocar el
 corpus**, para razonar la ecuación de antemano.
 
-Marcador: ``unit`` (sin red; el preview no abre store ni cliente HTTP).
+Marcador: ``unit`` (sin red: los tests de CLI usan ``--offline``, que solo
+traduce; el preview con universo se cubre en ``test_seed_calibracion_438.py``).
 """
 
 from __future__ import annotations
@@ -74,7 +75,14 @@ def test_cli_preview_json_sin_workspace() -> None:
     with runner.isolated_filesystem():
         result = runner.invoke(
             b2g,
-            ["seed", "--equation", "solid pods personal data", "--preview", "--json"],
+            [
+                "seed",
+                "--equation",
+                "solid pods personal data",
+                "--preview",
+                "--offline",
+                "--json",
+            ],
             catch_exceptions=False,
         )
     assert result.exit_code == 0, result.output
@@ -92,7 +100,7 @@ def test_cli_preview_humano_muestra_query_y_and() -> None:
     with runner.isolated_filesystem():
         result = runner.invoke(
             b2g,
-            ["seed", "--equation", "a b c", "--preview"],
+            ["seed", "--equation", "a b c", "--preview", "--offline"],
             catch_exceptions=False,
         )
     assert result.exit_code == 0, result.output

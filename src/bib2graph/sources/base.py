@@ -10,6 +10,7 @@ Ver ``docs/API.md`` §2 y ADR 0018 (mínimo universal vs enriquecimiento opciona
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict
@@ -34,6 +35,19 @@ class SeedResult(BaseModel):
     corpus: Corpus
     executed_query: str
     translation_report: list[str]
+    # ADR 0067 D4: tamaño del universo de la consulta según el proveedor
+    # (``meta.count`` en OpenAlex, ``total`` en S2/DOAJ); ``None`` si no vino.
+    universe: int | None = None
+
+
+def new_equation_id() -> str:
+    """Id de una ecuación sembrada: ``eq-<YYYYMMDDTHHMMSSffffff>`` (UTC).
+
+    ADR 0067 D3: los microsegundos evitan que dos siembras en el mismo segundo
+    compartan ``equation_id`` (el upsert de ``equations`` pisaría la etiqueta
+    de la primera y la procedencia quedaría atribuida a la segunda).
+    """
+    return f"eq-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%f')}"
 
 
 @runtime_checkable

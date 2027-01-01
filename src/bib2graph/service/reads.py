@@ -769,8 +769,13 @@ _MULTI_GROUP_BY_COLS: dict[str, tuple[str, str | None]] = {
 #: Dimensiones ordenadas por conteo desc (no por clave): las de alta cardinalidad.
 _BY_COUNT_GROUP_BY: frozenset[str] = frozenset({"venue", *_MULTI_GROUP_BY_COLS})
 
-#: Dimensiones válidas de ``read stats --group-by`` (ADR 0057 + ADR 0065).
-GROUP_BY_DIMENSIONS: tuple[str, ...] = (*_GROUP_BY_COL, *_MULTI_GROUP_BY_COLS)
+#: Dimensiones válidas de ``read stats --group-by`` (ADR 0057 + ADR 0065;
+#: ``label`` = etiqueta de la ecuación, ADR 0067 D5, también multivaluada).
+GROUP_BY_DIMENSIONS: tuple[str, ...] = (
+    *_GROUP_BY_COL,
+    *_MULTI_GROUP_BY_COLS,
+    "label",
+)
 
 _VALID_GROUP_BY: frozenset[str] = frozenset(GROUP_BY_DIMENSIONS)
 
@@ -865,11 +870,15 @@ def corpus_stats(
         raise DataError(f"limit debe ser un entero positivo; se recibió {limit}.")
 
     store = _open_lane(ws, provider)
+    extra: dict[str, Any] = {}
     try:
         groups: list[dict[str, Any]] = []
         total = 0
-        multi = group_by in _MULTI_GROUP_BY_COLS
-        if multi:
+        multi = group_by in _MULTI_GROUP_BY_COLS or group_by == "label"
+        if group_by == "label":
+            groups, total, in_multiple = _label_groups(store)
+            extra["papers_in_multiple_labels"] = in_multiple
+        elif multi:
             id_col, name_col = _MULTI_GROUP_BY_COLS[group_by]
             cols = ", ".join(c for c in (id_col, name_col) if c is not None)
             rows = store.backend.query(f"SELECT {cols} FROM corpus_lane").to_pylist()
@@ -908,6 +917,7 @@ def corpus_stats(
         "groups": groups,
         "n_groups": n_groups,
         "multi_valued": multi,
+        **extra,
     }
 
 
@@ -1015,6 +1025,44 @@ def _top_by_community(
             "n_communities": len(members),
         },
     }
+
+
+def _label_groups(store: Any) -> tuple[list[dict[str, Any]], int, int]:
+    """Conteos por etiqueta de ecuación (ADR 0067 D5).
+
+    Cada paper cuenta en cada etiqueta de las ecuaciones que lo trajeron
+    (``provenance.equation_id`` → ``equations.label`` del carril): un paper
+    traído por dos bloques suma en ambos, así que la suma de ``groups`` puede
+    superar ``total``. ``key = null`` = ninguna ecuación etiquetada lo trajo
+    (chain, ``--from-bib``, ecuación sin ``--label``).
+
+    Returns:
+        ``(groups, total, papers_in_multiple_labels)``; ``groups`` ordenado por
+        clave con ``None`` al final.
+    """
+    label_of = {
+        str(eq["equation_id"]): str(eq["label"])
+        for eq in store.backend.load_equations()
+        if eq.get("label")
+    }
+    table = store.backend.query(f"SELECT {Col.PROVENANCE.value} FROM corpus_lane")
+    counts: dict[str | None, int] = {}
+    multi = 0
+    for row in table.to_pylist():
+        labels: set[str | None] = {
+            label_of[str(ev.get("equation_id"))]
+            for ev in parse_provenance_migrated(row.get(Col.PROVENANCE.value))
+            if str(ev.get("equation_id")) in label_of
+        }
+        if len(labels) > 1:
+            multi += 1
+        for key in labels or {None}:
+            counts[key] = counts.get(key, 0) + 1
+    groups = [
+        {"key": key, "count": counts[key]}
+        for key in sorted(counts, key=lambda k: (k is None, k or ""))
+    ]
+    return groups, len(table), multi
 
 
 def get_top(

@@ -197,6 +197,7 @@ def list_cmd(
             "author",
             "institution",
             "keyword",
+            "label",
         ]
     ),
     show_default=True,
@@ -205,7 +206,9 @@ def list_cmd(
         "idioma). 'provider' cuenta todos los carriles del store e ignora --source. "
         "'venue' (revista/fuente), 'author', 'institution' y 'keyword' se ordenan "
         "por conteo desc; las tres últimas son multivaluadas (un paper cuenta una "
-        "vez por cada autor/institución/keyword)."
+        "vez por cada autor/institución/keyword). 'label' agrupa por la etiqueta "
+        "de la ecuación que trajo cada paper (seed --label; un paper puede sumar "
+        "en varias)."
     ),
 )
 @click.option(
@@ -229,7 +232,7 @@ def stats_cmd(
     """Estadísticas del corpus agrupadas por una dimensión.
 
     Dimensiones válidas: status (default), year, is_seed, language, provider,
-    venue, author, institution, keyword.
+    venue, author, institution, keyword, label.
     """
     from bib2graph.service.reads import corpus_stats
 
@@ -262,6 +265,10 @@ def stats_cmd(
         if len(data["groups"]) < data["n_groups"]:
             emit_human(
                 f"  … {data['n_groups'] - len(data['groups'])} grupos más (--limit)"
+            )
+        if data.get("papers_in_multiple_labels"):
+            emit_human(
+                f"Papers en más de una etiqueta: {data['papers_in_multiple_labels']}"
             )
 
 

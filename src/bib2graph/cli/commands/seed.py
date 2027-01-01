@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import click
+from pydantic import ValidationError
 
 from bib2graph.cli._envelope import build_envelope, emit, emit_human
 from bib2graph.cli._errors import (
@@ -53,8 +54,18 @@ from bib2graph.cli._store import (
     workspace_echo,
     workspace_walkup_warning,
 )
+from bib2graph.cli.commands._seed_preview import (
+    measure_seed_query,
+    parse_windows,
+    preview_seed_query,
+    render_batch_human,
+    render_preview_human,
+)
 from bib2graph.constants import DEFAULT_PROVIDER, Provider
+from bib2graph.sources.equation import EquationSpec
 from bib2graph.sources.registry import Capability, has, make_source, require
+
+__all__ = ["preview_seed_query", "run_seed", "run_seed_from_bib", "seed_cmd"]
 
 # #266: comando exacto por instalador (el ``uv sync --extra`` solo sirve en un
 # checkout del repo; un agente que instaló el CLI necesita la forma de su instalador).
@@ -167,7 +178,33 @@ def _seed_warnings(data: dict[str, Any]) -> list[str]:
             "(no cuentan en papers_fetched); completá el campo `title` y re-sembrá."
         )
     out.extend(str(w) for w in data.get("load_warnings", []))
+    if data.get("truncated"):
+        universe = data.get("universe")
+        of = (
+            f"un universo de {universe}"
+            if universe is not None
+            else "un universo desconocido"
+        )
+        out.append(
+            f"La siembra llegó al tope --max-results={data['max_results']}: se "
+            f"trajeron {data['papers_fetched']} de {of}. El corpus es una muestra; "
+            "subí --max-results, acotá la ecuación (--min-year, --type, --language, "
+            "--exclude) o medí antes con `b2g seed --preview`."
+        )
     return out
+
+
+def _truncation(fetched: int, max_results: int | None, universe: int | None) -> bool:
+    """``True`` si la siembra se cortó por ``--max-results`` (ADR 0067 D4).
+
+    Con universo conocido: el universo supera el tope. Sin universo: lo traído
+    llegó al tope (puede haber más).
+    """
+    if max_results is None:
+        return False
+    if universe is not None:
+        return universe > max_results
+    return fetched >= max_results
 
 
 def _human_counts(data: dict[str, Any], suffix: str = "") -> None:
@@ -202,11 +239,18 @@ def run_seed(
     max_year: int | None = None,
     provider: Provider = DEFAULT_PROVIDER,
     workspace_provider: Provider | None = None,
+    types: list[str] | None = None,
+    languages: list[str] | None = None,
+    label: str | None = None,
 ) -> dict[str, Any]:
     """Siembra el corpus desde el proveedor elegido y persiste en el store.
 
     Lee el estado actual del store, siembra los papers de la ecuación,
     hace merge con el corpus existente, persiste y transiciona a SEEDED.
+
+    ``types``/``languages`` se traducen a ``type:``/``language:`` de OpenAlex
+    (capacidad ``seed_filters``); ``label`` se guarda en ``equations.label``
+    (ADR 0067 D2/D5).
 
     Args:
         store_path: Ruta al archivo ``.duckdb``.
@@ -229,25 +273,48 @@ def run_seed(
 
     Returns:
         Dict con ``executed_query``, ``translation_report``, ``papers_added``,
-        ``total_papers``, ``round``, ``reseeded``.
+        ``total_papers``, ``round``, ``reseeded``, ``label``, ``universe``,
+        ``max_results`` y ``truncated`` (ADR 0067 D4).
 
     Raises:
         DataError: Si la ecuación está vacía.
+        UsageError: Si un tipo o idioma no tiene forma válida.
         DependencyError: Si el proveedor no declara una capacidad requerida
-            (``seed_filters`` con ``--native/--exclude/--min-year/--max-year``);
-            falla antes de tocar la red.
+            (``seed_filters`` con ``--native/--exclude/--min-year/--max-year/
+            --type/--language``); falla antes de tocar la red.
         NetworkError: Si falla la conexión al proveedor.
         StoreError: Si el store está bloqueado.
     """
     from bib2graph.cycle import apply_transition
+    from bib2graph.sources.equation import normalize_languages, normalize_types
 
     if not equation or not equation.strip():
         raise DataError("La ecuación de búsqueda no puede estar vacía.")
+    try:
+        types = normalize_types(types or [])
+        languages = normalize_languages(languages or [])
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
+    label = (label or "").strip() or None
+    if native and any(t and t.strip() for t in exclude or []):
+        # ADR 0067 D2: no se ignora en silencio (misma regla que ``_translate``).
+        raise UsageError(
+            "--exclude no se combina con --native: las exclusiones van dentro del "
+            "title_and_abstract.search, que en modo nativo escribís vos. Agregá "
+            'AND NOT "<término>" dentro de tu .search:(…).'
+        )
 
     # ADR 0053 D1.4: capacidades verificadas ANTES de abrir el store o la red;
     # nunca se ignora un flag en silencio.
     require(provider, Capability.SEED)
-    if native or exclude or min_year is not None or max_year is not None:
+    if (
+        native
+        or exclude
+        or types
+        or languages
+        or min_year is not None
+        or max_year is not None
+    ):
         require(provider, Capability.SEED_FILTERS)
 
     merged_backend_close = None
@@ -285,6 +352,8 @@ def run_seed(
                     exclude=exclude,
                     min_year=min_year,
                     max_year=max_year,
+                    types=types,
+                    languages=languages,
                 )
             else:
                 # Proveedor sin filtros de ecuación (S2): query nativa tal cual
@@ -328,6 +397,7 @@ def run_seed(
                 engine=eq_ref.engine or provider.value,
                 raw_query=str(eq_ref.params.get("raw_query", equation)),
                 params_json=json.dumps(eq_ref.params, ensure_ascii=False),
+                label=label,
                 created_at=eq_ref.created_at,
             )
         # ADR 0053 Corte 2 (D4 de 0042): source_id → external_ids[engine].
@@ -340,6 +410,9 @@ def run_seed(
             merged_backend_close()
         store.close()
 
+    # ADR 0067 D4 (#437): avisar cuando la siembra es una muestra del universo.
+    effective_max = getattr(source, "max_results", max_results)
+    universe = getattr(result, "universe", None)
     return {
         "executed_query": result.executed_query,
         "translation_report": result.translation_report,
@@ -351,6 +424,10 @@ def run_seed(
         "total_papers": total_papers,
         "round": new_round,
         "reseeded": current_state is not None,
+        "label": label,
+        "universe": universe,
+        "max_results": effective_max,
+        "truncated": _truncation(papers_fetched, effective_max, universe),
     }
 
 
@@ -531,70 +608,6 @@ def run_seed_from_bib(
     return seed_result
 
 
-def preview_seed_query(
-    equation: str,
-    *,
-    native: bool = False,
-    exclude: list[str] | None = None,
-    min_year: int | None = None,
-    max_year: int | None = None,
-    provider: Provider = DEFAULT_PROVIDER,
-) -> dict[str, Any]:
-    """Traduce la ecuación a la query del proveedor SIN fetchear ni tocar el corpus.
-
-    #287 fricción #2: la semántica AND de ``--equation`` era opaca hasta gastar
-    la llamada (el eco ``Query ejecutada:`` llegaba después). Este preview
-    (dry-run) devuelve la query ejecutada y el reporte de traducción para que un
-    agente razone la ecuación antes de consumir cuota del rate limit.
-
-    Función pura: solo traduce (``_translate``); no abre store ni hace red.
-
-    Con un proveedor sin ``seed_filters`` (S2, ADR 0042 D3) la query se devuelve
-    nativa y el ``translation_report`` declara "sin traducción"; los flags de
-    filtro fallan antes (``DependencyError``).
-
-    Returns:
-        Dict con ``preview=True``, ``executed_query`` y ``translation_report``.
-
-    Raises:
-        DataError: Si la ecuación está vacía.
-        DependencyError: Si el proveedor no soporta los flags pedidos.
-    """
-    if not equation or not equation.strip():
-        raise DataError("La ecuación de búsqueda no puede estar vacía.")
-
-    require(provider, Capability.SEED)
-    if not has(provider, Capability.SEED_FILTERS):
-        if native or exclude or min_year is not None or max_year is not None:
-            require(provider, Capability.SEED_FILTERS)
-        # Reporte honesto por proveedor (query nativa, sin traducción WoS).
-        if provider is Provider.DOAJ:
-            from bib2graph.sources.doaj import TRANSLATION_REPORT_LINE
-        else:
-            from bib2graph.sources.semanticscholar import TRANSLATION_REPORT_LINE
-
-        return {
-            "preview": True,
-            "executed_query": equation,
-            "translation_report": [TRANSLATION_REPORT_LINE],
-        }
-
-    from bib2graph.sources.openalex import _translate
-
-    executed_query, translation_report = _translate(
-        equation,
-        native=native,
-        exclude=exclude,
-        min_year=min_year,
-        max_year=max_year,
-    )
-    return {
-        "preview": True,
-        "executed_query": executed_query,
-        "translation_report": translation_report,
-    }
-
-
 def _preview_provider(ctx: click.Context, flag: str | None) -> tuple[Provider, Any]:
     """Proveedor del ``--preview`` (puro: funciona fuera de un workspace).
 
@@ -616,6 +629,119 @@ def _preview_provider(ctx: click.Context, flag: str | None) -> tuple[Provider, A
     except WorkspaceManifestError as exc:
         raise UsageError(str(exc)) from exc
     return resolve_provider(None, ws)
+
+
+# Ecuación desde flags / spec / lote (ADR 0067): todo pasa por ``EquationSpec``
+
+
+def _flag_fields(
+    *,
+    native: bool,
+    max_results: int | None,
+    exclude: tuple[str, ...],
+    min_year: int | None,
+    max_year: int | None,
+    types: tuple[str, ...],
+    languages: tuple[str, ...],
+    label: str | None,
+) -> dict[str, Any]:
+    """Campos de ``EquationSpec`` dados explícitamente por flag (los demás se omiten)."""
+    given: dict[str, Any] = {
+        "native": native or None,
+        "max_results": max_results,
+        "exclude": list(exclude) or None,
+        "min_year": min_year,
+        "max_year": max_year,
+        "types": list(types) or None,
+        "languages": list(languages) or None,
+        "label": label,
+    }
+    return {k: v for k, v in given.items() if v is not None}
+
+
+def _validation_message(exc: ValidationError) -> str:
+    first = exc.errors()[0]
+    field = ".".join(str(loc) for loc in first["loc"]) or "<root>"
+    return f"campo '{field}': {first['msg']}"
+
+
+def _equation_spec(
+    equation: str | None, spec_path: str | None, flags: dict[str, Any]
+) -> EquationSpec:
+    """``EquationSpec`` de ``--equation`` + flags, o de ``--spec`` con los flags encima.
+
+    Un flag dado explícitamente gana sobre el campo del YAML (nunca se ignora
+    en silencio). Tipos/idiomas inválidos → ``UsageError``; YAML inválido →
+    ``DataError``.
+    """
+    base: dict[str, Any]
+    if spec_path is not None:
+        from bib2graph.sources.equation import load_equation_spec
+
+        try:
+            base = load_equation_spec(spec_path).model_dump()
+        except (ValueError, FileNotFoundError) as exc:
+            raise DataError(str(exc)) from exc
+    else:
+        base = {"query": equation or ""}
+    try:
+        return EquationSpec(**{**base, **flags})
+    except ValidationError as exc:
+        raise UsageError(_validation_message(exc)) from exc
+
+
+def _load_batch(path: str, flags: dict[str, Any]) -> list[EquationSpec]:
+    """Lote de ``--batch``: los flags son defaults de las celdas vacías."""
+    from bib2graph.sources.equation import load_equation_batch
+
+    try:
+        return load_equation_batch(path, defaults=flags)
+    except (ValueError, FileNotFoundError) as exc:
+        raise DataError(str(exc)) from exc
+
+
+def _emit_batch_preview(
+    specs: list[EquationSpec],
+    *,
+    provider: Provider,
+    origin: Any,
+    windows: list[int],
+    offline: bool,
+    email: str | None,
+    json_output: bool,
+) -> None:
+    """Preview de cada ecuación del lote; un solo envelope con ``data.batch``."""
+    items = [
+        measure_seed_query(
+            spec, provider=provider, windows=windows, offline=offline, email=email
+        )
+        for spec in specs
+    ]
+    # Los avisos por ecuación quedan en cada ítem; al envelope suben con su etiqueta.
+    envelope_warnings = [
+        f"[{item['label']}] {w}"
+        for item in items
+        for w in (*item.get("translation_report", []), *item.get("warnings", []))
+    ]
+    data = {
+        "preview": True,
+        "count": len(items),
+        "windows": windows,
+        "batch": items,
+        "provider": provider_echo(provider, origin),
+    }
+    if json_mode(json_output):
+        emit(
+            build_envelope(
+                command="seed",
+                ok=True,
+                data=data,
+                exit_code=0,
+                warnings=envelope_warnings or None,
+            )
+        )
+    else:
+        render_batch_human(items)
 
 
 # Comando Click
@@ -721,9 +847,62 @@ def _preview_provider(ctx: click.Context, flag: str | None) -> tuple[Provider, A
     is_flag=True,
     default=False,
     help=(
-        "Muestra la query que se ejecutaría en OpenAlex SIN fetchear ni tocar el "
-        "corpus (dry-run; solo con --equation/--spec). Sirve para razonar la "
-        "ecuación —los términos van en AND— antes de gastar la llamada."
+        "Calibra SIN sembrar ni tocar el corpus (solo con --equation/--spec/--batch): "
+        "muestra la query traducida, el universo (meta.count), conteos por ventana "
+        "de años y el top 10 por citas. Con --offline solo traduce (sin red)."
+    ),
+)
+@click.option(
+    "--batch",
+    "batch_path",
+    default=None,
+    type=click.Path(),
+    help=(
+        "TSV con varias ecuaciones para comparar con --preview (encabezado con "
+        "columnas de equation.yaml: query obligatoria; label, types, languages, "
+        "min_year, max_year, exclude, native, max_results opcionales; listas con |)."
+    ),
+)
+@click.option(
+    "--windows",
+    "windows_raw",
+    default=None,
+    help=(
+        "Años de corte para los conteos 'desde AÑO' del --preview, separados por "
+        "coma (default: hace 10 y hace 5 años)."
+    ),
+)
+@click.option(
+    "--offline",
+    is_flag=True,
+    default=False,
+    help="Con --preview: solo traduce la ecuación, sin consultar el universo.",
+)
+@click.option(
+    "--type",
+    "types",
+    multiple=True,
+    help=(
+        "Tipo de obra de OpenAlex (repetible o separado por coma: article,preprint). "
+        "Genera type:a|b en el filtro. Solo OpenAlex (S2/DOAJ → exit 3)."
+    ),
+)
+@click.option(
+    "--language",
+    "languages",
+    multiple=True,
+    help=(
+        "Idioma ISO 639-1 (repetible o separado por coma: es,pt). Genera "
+        "language:es|pt en el filtro. Solo OpenAlex (S2/DOAJ → exit 3)."
+    ),
+)
+@click.option(
+    "--label",
+    "label",
+    default=None,
+    help=(
+        "Etiqueta de la ecuación (p. ej. un pilar o bloque). Se guarda con la "
+        "ecuación y agrupa `b2g read stats --group-by label`."
     ),
 )
 @source_option
@@ -743,16 +922,28 @@ def seed_cmd(
     max_year: int | None,
     do_resolve: bool,
     preview: bool,
+    batch_path: str | None,
+    windows_raw: str | None,
+    offline: bool,
+    types: tuple[str, ...],
+    languages: tuple[str, ...],
+    label: str | None,
     source: str | None,
     json_output: bool,
 ) -> None:
-    """Siembra el corpus. Exactamente uno de los tres modos es requerido.
+    """Siembra el corpus. Exactamente uno de los modos es requerido.
 
     \b
     Modos mutuamente excluyentes:
       --equation '<texto>'    siembra desde OpenAlex con la ecuación dada.
       --spec equation.yaml    siembra desde OpenAlex con parámetros del YAML.
       --from-bib archivo.bib  siembra desde un archivo BibTeX local (sin red).
+      --batch ecuaciones.tsv  compara varias ecuaciones (solo con --preview).
+
+    \b
+    Calibrar antes de sembrar (no escribe nada):
+      b2g seed --equation '"policy mix"' --preview
+      b2g seed --preview --batch ecuaciones.tsv --windows 2016,2022
 
     \b
     --from-bib sin --resolve NO toca la red, pero deja un corpus de solo
@@ -775,40 +966,55 @@ def seed_cmd(
       b2g seed --equation "ecological debt" --source s2
       b2g seed --equation 'bibjson.title:"pensamiento complejo"' --source doaj
     """
-    modes_given = sum(
-        [equation is not None, spec_path is not None, bib_path is not None]
-    )
-    if modes_given == 0:
+    modes = {
+        "--equation": equation is not None,
+        "--spec": spec_path is not None,
+        "--from-bib": bib_path is not None,
+        "--batch": batch_path is not None,
+    }
+    active = [name for name, given in modes.items() if given]
+    if not active:
         raise UsageError(
             "Debés especificar un modo: --equation '<texto>', --spec <equation.yaml> "
-            "o --from-bib <archivo.bib>."
+            "o --from-bib <archivo.bib> (o --batch <ecuaciones.tsv> con --preview)."
         )
-    if modes_given > 1:
-        active = []
-        if equation is not None:
-            active.append("--equation")
-        if spec_path is not None:
-            active.append("--spec")
-        if bib_path is not None:
-            active.append("--from-bib")
+    if len(active) > 1:
         raise UsageError(
             f"Los modos {' y '.join(active)} son mutuamente excluyentes. "
             "Usá exactamente uno por invocación."
         )
+    if not preview:
+        preview_only = [
+            flag
+            for flag, given in (
+                ("--batch", batch_path is not None),
+                ("--windows", windows_raw is not None),
+                ("--offline", offline),
+            )
+            if given
+        ]
+        if preview_only:
+            raise UsageError(
+                f"{', '.join(preview_only)} solo aplica(n) con --preview "
+                "(calibrar sin sembrar)."
+            )
 
     # --email se permite con --from-bib cuando se usa junto a --resolve (cierra GAP-2 / #112).
     if bib_path is not None:
-        openalex_flags_usados: list[str] = []
-        if native:
-            openalex_flags_usados.append("--native")
-        if max_results is not None:
-            openalex_flags_usados.append("--max-results")
-        if exclude:
-            openalex_flags_usados.append("--exclude")
-        if min_year is not None:
-            openalex_flags_usados.append("--min-year")
-        if max_year is not None:
-            openalex_flags_usados.append("--max-year")
+        openalex_flags_usados: list[str] = [
+            flag
+            for flag, given in (
+                ("--native", native),
+                ("--max-results", max_results is not None),
+                ("--exclude", bool(exclude)),
+                ("--min-year", min_year is not None),
+                ("--max-year", max_year is not None),
+                ("--type", bool(types)),
+                ("--language", bool(languages)),
+                ("--label", label is not None),
+            )
+            if given
+        ]
         if openalex_flags_usados:
             raise UsageError(
                 f"Los flags {', '.join(openalex_flags_usados)} son exclusivos del modo "
@@ -838,50 +1044,53 @@ def seed_cmd(
             )
         preview_provider, preview_origin = _preview_provider(ctx, source)
         reject_email_for(preview_provider, email)
-        if spec_path is not None:
-            from bib2graph.sources.equation import load_equation_spec
-
-            try:
-                spec = load_equation_spec(spec_path)
-            except (ValueError, FileNotFoundError) as exc:
-                raise DataError(str(exc)) from exc
-            data = preview_seed_query(
-                spec.query,
-                native=spec.native,
-                exclude=spec.exclude if spec.exclude else None,
-                min_year=spec.min_year,
-                max_year=spec.max_year,
+        flag_fields = _flag_fields(
+            native=native,
+            max_results=max_results,
+            exclude=exclude,
+            min_year=min_year,
+            max_year=max_year,
+            types=types,
+            languages=languages,
+            label=label,
+        )
+        windows = parse_windows(windows_raw)
+        if batch_path is not None:
+            _emit_batch_preview(
+                _load_batch(batch_path, flag_fields),
                 provider=preview_provider,
+                origin=preview_origin,
+                windows=windows,
+                offline=offline,
+                email=email,
+                json_output=json_output,
             )
-        else:
-            data = preview_seed_query(
-                equation,  # type: ignore[arg-type]  # equation is not None here
-                native=native,
-                exclude=list(exclude) if exclude else None,
-                min_year=min_year,
-                max_year=max_year,
-                provider=preview_provider,
-            )
+            return
+        spec = _equation_spec(equation, spec_path, flag_fields)
+        data = measure_seed_query(
+            spec,
+            provider=preview_provider,
+            windows=windows,
+            offline=offline,
+            email=email,
+        )
         data["provider"] = provider_echo(preview_provider, preview_origin)
         if json_mode(json_output):
-            envelope = build_envelope(
-                command="seed",
-                ok=True,
-                data=data,
-                exit_code=0,
-                warnings=list(data.get("translation_report", [])) or None,
+            preview_warnings = data.pop("warnings")
+            emit(
+                build_envelope(
+                    command="seed",
+                    ok=True,
+                    data=data,
+                    exit_code=0,
+                    warnings=(
+                        list(data.get("translation_report", [])) + preview_warnings
+                    )
+                    or None,
+                )
             )
-            emit(envelope)
         else:
-            emit_human(f"[preview] Query que se ejecutaría: {data['executed_query']}")
-            emit_human(
-                "[preview] Los términos van en AND: agregar términos reduce los "
-                "resultados. No se fetcheó nada ni se tocó el corpus."
-            )
-            if data.get("translation_report"):
-                emit_human("Advertencias de traducción:")
-                for w in data["translation_report"]:
-                    emit_human(f"  - {w}")
+            render_preview_human(data)
         return
 
     ws = resolve_workspace(ctx.obj)
@@ -927,58 +1136,32 @@ def seed_cmd(
                 emit_human(f"Advertencia: {w}")
         return
 
-    if spec_path is not None:
-        from bib2graph.sources.equation import load_equation_spec
-
-        try:
-            spec = load_equation_spec(spec_path)
-        except (ValueError, FileNotFoundError) as exc:
-            raise DataError(str(exc)) from exc
-
-        data = run_seed(
-            store_path,
-            spec.query,
-            native=spec.native,
-            email=email,
-            max_results=spec.max_results,
-            exclude=spec.exclude if spec.exclude else None,
-            min_year=spec.min_year,
-            max_year=spec.max_year,
-            provider=provider,
-            workspace_provider=ws_provider,
-        )
-        data["workspace"] = workspace_echo(ws)
-        data["provider"] = provider_echo(provider, origin)
-        if json_mode(json_output):
-            envelope = build_envelope(
-                command="seed",
-                ok=True,
-                data=data,
-                exit_code=0,
-                warnings=list(data.get("translation_report", []))
-                + _seed_warnings(data)
-                + ws_warnings,
-            )
-            emit(envelope)
-        else:
-            _human_counts(data)
-            emit_human(f"Query ejecutada: {data['executed_query']}")
-            if data.get("translation_report"):
-                emit_human("Advertencias de traducción:")
-                for w in data["translation_report"]:
-                    emit_human(f"  - {w}")
-            emit_human(f"Total en corpus: {data['total_papers']}")
-        return
-
+    spec = _equation_spec(
+        equation,
+        spec_path,
+        _flag_fields(
+            native=native,
+            max_results=max_results,
+            exclude=exclude,
+            min_year=min_year,
+            max_year=max_year,
+            types=types,
+            languages=languages,
+            label=label,
+        ),
+    )
     data = run_seed(
         store_path,
-        equation,  # type: ignore[arg-type]  # equation is not None here
-        native=native,
+        spec.query,
+        native=spec.native,
         email=email,
-        max_results=max_results,
-        exclude=list(exclude) if exclude else None,
-        min_year=min_year,
-        max_year=max_year,
+        max_results=spec.max_results,
+        exclude=spec.exclude or None,
+        min_year=spec.min_year,
+        max_year=spec.max_year,
+        types=spec.types or None,
+        languages=spec.languages or None,
+        label=spec.label,
         provider=provider,
         workspace_provider=ws_provider,
     )
