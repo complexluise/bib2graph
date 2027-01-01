@@ -17,7 +17,7 @@ usar `build`):
 | `by_language` | cobertura por idioma: si el español entra a la red mucho menos que el inglés, es una limitación del informe |
 | `probable_duplicates` | versiones del mismo trabajo, con la misma definición que `curate dedup` (`groups`, `duplicates` = sobrantes); se resuelven con `b2g curate dedup --apply` |
 
-No hay umbrales automáticos: leé los números con el usuario (✋) y anotalos en
+No hay umbrales automáticos: lee los números con el usuario (✋) y anótalos en
 la bitácora. Lo que falte se reporta como limitación, no se esconde.
 
 ## 2. Completar lo vacío: `b2g hydrate`
@@ -29,7 +29,7 @@ b2g hydrate --missing type,cited_by_count --scope all  # store migrado de una ve
 ```
 
 Solo rellena campos vacíos (un `0` es un valor) y no cambia decisiones de
-curación. Es una corrida con red: respetá la regla de un `b2g` a la vez.
+curación. Es una corrida con red: respeta la regla de un `b2g` a la vez.
 
 ## 3. Versiones del mismo trabajo: `b2g curate dedup`
 
@@ -48,7 +48,7 @@ b2g curate dedup --apply --by <curador>  # rechaza las no canónicas
 - Canónico: la versión no preprint, con DOI, con abstract, ya aceptada, la más
   reciente.
 - `--apply` rechaza las demás con la nota `duplicado_de:<id>` (también las que
-  un humano había aceptado): mostrale el preview al usuario antes (✋).
+  un humano había aceptado): muéstrale el preview al usuario antes (✋).
 
 ## 4. Curar: dump → decidir → apply
 
@@ -83,7 +83,7 @@ b2g curate accept --ids W1234567890 --ids 10.1234/abcd --by <curador>
 
 `--type`/`--exclude-type` en `curate` (alias explícitos: `--topic`/`--exclude-topic`)
 miran el **tópico** de OpenAlex (columna `topics`), no el tipo de obra; si les
-pasás un tipo de obra (`article`, `book`…), el comando lo avisa. Para el tipo de obra: `b2g read list --type
+pasas un tipo de obra (`article`, `book`…), el comando lo avisa. Para el tipo de obra: `b2g read list --type
 preprint` para ver, y la decisión por `--ids` o en el CSV.
 
 ### Etiquetas y capas (núcleo, contraste, dirigido…)
@@ -105,7 +105,7 @@ Viajan en el snapshot (`tags.parquet`) y `snapshot restore` las devuelve.
 
 Si algo no cuadra (papers sin título, ids nulos), `b2g validate` sale con exit 2
 y nombra los ids afectados; para papers sin título trae el `b2g curate reject
---ids …` listo para copiar. Proponéselo al usuario, no lo corras sin OK.
+--ids …` listo para copiar. Propónselo al usuario, no lo corras sin OK.
 
 ## Quién decide
 

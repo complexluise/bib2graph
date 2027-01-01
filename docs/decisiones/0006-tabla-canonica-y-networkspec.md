@@ -166,4 +166,4 @@ tests/
    Commits), `VERSIONING.md`, plantilla de release.
 5. Actualizar `AGENTS.md` con comandos de release, semver, changelog y
    notas sobre el CLI como API para agentes.
-6. Recién entonces: `pyproject.toml` mínimo (Hito 0) y arrancar.
+6. Solo entonces: `pyproject.toml` mínimo (Hito 0) y arrancar.

@@ -1,7 +1,7 @@
 # 07 — Frontend como *tool for thought* (exploración)
 
 > ⚠️ **NOTA EXPLORATORIA — NO es decisión ni ADR.** Captura una dirección de producto que
-> estamos *contextualizando*, no comprometiendo. Nada acá fija stack ni alcance. Fecha: 2026-06-16.
+> estamos *contextualizando*, no comprometiendo. Nada aquí fija stack ni alcance. Fecha: 2026-06-16.
 > Documento hermano: [`08-referentes-frontend.md`](08-referentes-frontend.md) (revisión de referentes).
 
 ## De dónde viene esto
@@ -70,7 +70,7 @@ grafos seria** (Cytoscape.js / Sigma.js / G6; deck.gl si hay escala) sobre una *
 
 - **Costo del build**: un frontend rico (diseño de interacción + UX de grafos + ingeniería front)
   es **mucho** más que un data-app. Es el camino correcto para la ambición, pero caro.
-- **Madurez**: el producto recién cableó co-citación end-to-end (Hito 8) y **no tiene un caso real
+- **Madurez**: el producto acaba de cablear co-citación end-to-end (Hito 8) y **no tiene un caso real
   reproducido por un tercero** (criterio 1.0, PRD §10). Riesgo de construir la superficie
   equivocada antes de validar. → Contextualizar bien ahora *es* la mitigación.
 - **Pivote de posicionamiento**: el PRD §3/§5.2 hoy dice "sin GUI, usuario CLI". Apuntar a no
@@ -91,7 +91,7 @@ grafos seria** (Cytoscape.js / Sigma.js / G6; deck.gl si hay escala) sobre una *
 
 **Fase: contextualización.** Secuencia propuesta: (1) revisión de referentes
 [`08`](08-referentes-frontend.md) → (2) definir el **modelo de interacción** (el "verbo" + journeys)
-→ (3) producir **conceptos de UX** (mockups/flujos) para reaccionar → (4) **recién ahí** elegir
+→ (3) producir **conceptos de UX** (mockups/flujos) para reaccionar → (4) **solo entonces** elegir
 stack y partir el build (con ADR + enmiendas de posicionamiento). No se construye nada hasta
 cerrar (1)–(3).
 

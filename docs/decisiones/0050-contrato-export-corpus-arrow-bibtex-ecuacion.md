@@ -369,7 +369,7 @@ programático lee.
 
 ## Resolución del PO (2026-07-25)
 
-El PO resolvió las seis bifurcaciones que este ADR había dejado abiertas. Se registran acá; el cuerpo
+El PO resolvió las seis bifurcaciones que este ADR había dejado abiertas. Se registran aquí; el cuerpo
 del ADR ya las folded.
 
 1. **Formato de `--format arrow` = `.arrow` / Feather (IPC), NO parquet.** La metadata de schema viaja

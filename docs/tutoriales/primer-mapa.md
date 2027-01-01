@@ -33,7 +33,7 @@ En una conversación nueva, pégale este mensaje:
     ```
 
 Este mensaje hace dos cosas a la vez: instala la herramienta **dentro del entorno
-del asistente** (no en tu compu) y te dice, en el momento, si ese asistente sirve para
+del asistente** (no en tu computador) y te dice, en el momento, si ese asistente sirve para
 este camino — sin que tengas que leer una tabla de compatibilidad que se desactualiza.
 
 **Si el asistente confirma las dos cosas:** sigue al Paso 2, en la misma conversación.
@@ -77,15 +77,21 @@ Cuando la ecuación te cierre, pide al asistente:
 
     1. b2g init mi-sota
     2. cd mi-sota
-    3. b2g seed --equation "[TU ECUACION]" --min-year 2015
-    4. b2g build
-    5. b2g export --format graphml
+    3. b2g seed --equation "[TU ECUACION]" --min-year 2015 --preview
+       (calibra: cuántos papers hay y cuáles son los más citados; no siembra)
+    4. b2g seed --equation "[TU ECUACION]" --min-year 2015
+    5. b2g status
+    6. b2g build
+    7. b2g read top --by-community
+    8. b2g export --format graphml
 
     Muestra la red visualizada y un resumen de las comunidades.
     ```
 
-El asistente ejecuta esos comandos por ti — trae papers, identifica qué papers citan
-las mismas referencias, agrupa esos papers en comunidades.
+El asistente ejecuta esos comandos por ti — primero revisa cuántos papers trae tu
+ecuación (si son demasiados o muy pocos, ajústala antes de sembrar), luego trae los papers,
+identifica cuáles citan las mismas referencias y los agrupa en comunidades. `b2g status`
+muestra la salud del corpus (qué tanto tiene referencias, abstract y DOI).
 
 **Resultado:** Una imagen de la red (puntos = papers, líneas = referencias compartidas,
 colores = comunidades).
@@ -113,20 +119,23 @@ son los referentes, dónde están las divergencias.
 
 ## Paso 5 — Descarga tu trabajo antes de cerrar
 
-El corpus vive en el **entorno del asistente**, no en tu compu — y ese entorno se puede
+El corpus vive en el **entorno del asistente**, no en tu computador — y ese entorno se puede
 apagar si cierras la conversación o la dejas inactiva mucho tiempo. Antes de irte,
 pídele al asistente:
 
 !!! example
     ```text
-    Dame para descargar el archivo .duckdb del workspace y los .graphml de exports/.
+    Ejecuta `b2g snapshot create` y dame para descargar la carpeta del snapshot,
+    el archivo library.duckdb del workspace y los .graphml de exports/.
     ```
 
-Guarda esos archivos en tu compu. Para continuar después:
+Guarda esos archivos en tu computador. Para continuar después:
 
-- Empieza una conversación nueva, repite el Paso 1, y súbele el `.duckdb` que
-  descargaste para que el asistente siga desde donde quedaste (`b2g read list`,
-  `b2g read top` sobre ese mismo workspace).
+- Empieza una conversación nueva, repite el Paso 1, y súbele el `library.duckdb` que
+  descargaste: el asistente lo pone en una carpeta, ejecuta `b2g init .` ahí (adopta la
+  biblioteca como workspace) y sigue desde donde quedaste (`b2g read list`, `b2g read top`).
+  Con la carpeta del snapshot, en cambio, usa `b2g snapshot restore --from-corpus
+  <carpeta>/corpus.parquet` en un workspace nuevo.
 - O carga directamente los `.graphml` en una conversación nueva y explora la red
   desde ahí, sin reabrir bib2graph.
 

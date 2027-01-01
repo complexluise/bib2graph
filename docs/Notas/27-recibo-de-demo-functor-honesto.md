@@ -136,7 +136,7 @@ que no trazan a ninguna seed ni a la pregunta de investigación. En una investig
 real eso es deuda silenciosa; en un demo es **la cicatriz visible de la velocidad**, y
 es chequeable determinísticamente sobre el grafo que `build` ya produce.
 
-Acá el uso honesto de la idea categorial **no es** probar corrección punta-a-punta
+Aquí el uso honesto de la idea categorial **no es** probar corrección punta-a-punta
 (eso es el teatro del artículo, que depende de un `if` —que el sistema *sea*
 formalizable como tipo— que nunca se cobra). El uso honesto es la **propagación de
 cambios y la detección de huérfanos**: cuando algo cambia río arriba (una seed se

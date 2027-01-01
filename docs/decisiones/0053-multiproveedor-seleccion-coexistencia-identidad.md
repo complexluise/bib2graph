@@ -371,7 +371,7 @@ Ninguno cambia las decisiones del PO; son cuidados de implementación o temas a 
   `source_id` vacío. **Recomendación (#252):** que `DoajSource` llene `source_id` con el id de
   artículo DOAJ (identidad estable dentro de su carril, que bajo D2 es lo que importa). Si el PO quiere
   que la curación de papers sin DOI viaje entre proveedores, eso es **re-anclar** la precedencia
-  (p. ej. `tt` antes que `src` para ciertos proveedores): decisión nueva, no cubierta acá.
+  (p. ej. `tt` antes que `src` para ciertos proveedores): decisión nueva, no cubierta aquí.
 - **R4 — Contrato del consumidor externo del Arrow.** API.md §1.7 dice que `source_id`/`references_id`
   "deben seguir siendo ids OpenAlex del mismo namespace (`W…`)": el consumidor cruza `references_id`
   con `source_id`. Un export del carril `s2`/`doaj` es **coherente por dentro** (D2 garantiza un solo

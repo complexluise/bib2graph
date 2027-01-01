@@ -148,7 +148,7 @@ por ningún provider, una skill que no sea la de la versión instalada del CLI.
   `install_path`). *(El cambio de `docs/API.md` va en el hito de #193, con su DoD/tests; este ADR
   fija el contrato, no la sintaxis.)*
 - **Riesgo de drift: medio.** OpenCode **evoluciona rápido** (ya deprecó `tools`→`permission`), así
-  que atar bib2graph a su superficie podría envejecer. **Pero** el subconjunto que importa acá —el
+  que atar bib2graph a su superficie podría envejecer. **Pero** el subconjunto que importa aquí —el
   **formato `SKILL.md`** y la **lectura de `.claude/skills/`**— está anclado a la **compatibilidad
   con Anthropic**, el punto **menos probable** de romperse (OpenCode lo sostiene como su puente de
   interop). El drift vive en **commands/agents** de OpenCode, que bib2graph **no necesita**. Si esa

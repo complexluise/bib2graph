@@ -80,9 +80,7 @@ def main():
         ("id", "comunidad", "estrato_muestreo", "centralidad_compuesta"),
     )
     if muestra.empty:
-        raise SystemExit(
-            f"ERROR: {ana / 'muestra.csv'} está vacía: rehacé el muestreo."
-        )
+        raise SystemExit(f"ERROR: {ana / 'muestra.csv'} está vacía: rehaz el muestreo.")
 
     corpus = leer_corpus(ws).set_index("id") if (ws / CORPUS_ARROW).is_file() else None
     if corpus is None:

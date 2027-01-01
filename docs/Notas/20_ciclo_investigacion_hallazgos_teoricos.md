@@ -47,9 +47,9 @@ puntuales** del ciclo humano de investigación:
 
 La Nota 04 llega a una frase de posicionamiento tentativa:
 
-> *"La biblioteca de investigación abierta y curada por vos, donde la
+> *"La biblioteca de investigación abierta y curada por ti, donde la
 > estructura de citación es el contexto y la IA entra en los puntos que
-> elegís — para encontrar no solo los papers, sino las tensiones alrededor
+> eliges — para encontrar no solo los papers, sino las tensiones alrededor
 > de tus ideas."*
 
 ### 1.2 El ciclo se nombra (jun-14, Nota 05)
@@ -162,7 +162,7 @@ thinking deja de ser un ideal regulativo y pasa a ser un constructo
 sobre el que se puede acumular evidencia.*
 
 **Por qué importa para bib2graph:** la sección 5 de la Nota 05 dice que
-"sin constructos medibles no podés comparar entre estudios, no podés
+"sin constructos medibles no puedes comparar entre estudios, no puedes
 acumular". El COMPLEX-21 hace exactamente eso para *complex thinking*.
 bib2graph hace lo análogo para la **estructura bibliométrica** (métricas
 de centralidad, comunidades, assortatividad) — **no es el contenido
@@ -702,13 +702,13 @@ aparece al cruzar con el cluster.
 
 4. **Reescribir la frase de posicionamiento del Nota 04 con
    vocabulario del cluster.** La Nota 04 decía: *"La biblioteca de
-   investigación abierta y curada por vos, donde la estructura de
-   citación es el contexto y la IA entra en los puntos que elegís
+   investigación abierta y curada por ti, donde la estructura de
+   citación es el contexto y la IA entra en los puntos que eliges
    — para encontrar no solo los papers, sino las tensiones
    alrededor de tus ideas."* Con Azzopardi (2026), se puede decir
    mejor: *"El plot de tu investigación: donde plantas, cultivas y
    cosechas papers con la estructura de citación como contexto —
-   la IA entra optativamente en los puntos que elegís (consulting,
+   la IA entra optativamente en los puntos que eliges (consulting,
    no participatory), y la cosecha es siempre auditable, nunca
    una caja negra."* Esa frase aterriza la promesa grande del
    Nota 04 sin la inflación de la "máquina de tensiones", y se

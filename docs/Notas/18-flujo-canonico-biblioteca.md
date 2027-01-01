@@ -116,7 +116,7 @@ lo que existe en `cli/commands/` y debe subir a `service/`.
                               corpus vivo (DuckDB)  ── + paper_tags (lateral) [nuevo]
                                                ▼
         buscar/navegar/etiquetar/curar  ──►  forrajear/enriquecer  ──►  proyectar a redes
-              (Biblioteca: superficie 1)         (BUG-1 acá)              (grafo: destino)
+              (Biblioteca: superficie 1)         (BUG-1 aquí)              (grafo: destino)
 ```
 
 ## Tensiones honestas (sub-forks para el PO)
@@ -137,11 +137,11 @@ lo que existe en `cli/commands/` y debe subir a `service/`.
 4. **Tabla lateral de tags vs. schema extensible (BUG-2):** son dos problemas distintos que comparten
    síntoma. Tags → tabla lateral (ADR 0034, decidido). La rigidez general del schema (columnas extra
    del usuario, BUG-2) **queda como decisión separada** del PO: ¿el backend debe tolerar columnas
-   extra o el schema es deliberadamente cerrado? **No se resuelve acá.** ← PO decide (ver ADR 0034
+   extra o el schema es deliberadamente cerrado? **No se resuelve aquí.** ← PO decide (ver ADR 0034
    §Alcance).
 5. **Grafo: límite de nodos + framework.** El cap de nodos es requisito (489/20.535 cuelga). El
    spike Sigma.js vs Cytoscape es medición, no decisión de arquitectura. Fuera del alcance de estos
-   ADR (son work-items de la GUI). ← solo se nombra; no se decide acá.
+   ADR (son work-items de la GUI). ← solo se nombra; no se decide aquí.
 
 ## BUG-1 — detalle load-bearing (para el work-item)
 

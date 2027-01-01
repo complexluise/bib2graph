@@ -194,7 +194,7 @@ B-G2-1 abajo: G2 define `Round`/`compare_rounds` **sobre snapshots**, no sobre e
   - Lanza `DataError` si el id no existe (como `run_inspect`). Migrar la lectura de `run_inspect --id`.
   - Mock-no-sostenido: `authors[]` como objetos `{id,name,orcid}` (el núcleo guarda `authors_raw[]`
     paralelo a `authors_id[]`; no hay ORCID ni objeto autor — exponer ambas listas, no objetos);
-    `community`/`degree_centrality` (son **de red**, no del paper — viven en `get_network`, no acá);
+    `community`/`degree_centrality` (son **de red**, no del paper — viven en `get_network`, no aquí);
     `round_added` (no se persiste por paper; lo más cercano es `provenance[].chaining_hop`).
 
 - `get_scent(paper_id: str) -> dict` — origen: `foraging/scent.py` + índices de `projectors.py`.
@@ -242,12 +242,12 @@ B-G2-1 abajo: G2 define `Round`/`compare_rounds` **sobre snapshots**, no sobre e
   se ancla a **snapshots sellados** (`b2g snapshot`), que son las únicas fotos reproducibles del corpus.
   El `loop_round` entero se expone como metadato del workspace, no como entidad navegable. Implica que el
   journey de validación debe **tomar snapshots** entre rondas para que el diff tenga dos lados. ¿Lo
-  aceptás, o querés materializar rondas de primera clase (corpus por ronda + linaje) — lo que es un
+  aceptas, o quieres materializar rondas de primera clase (corpus por ronda + linaje) — lo que es un
   cambio de modelo de datos y un ADR nuevo?
 - **B-G2-2 — Forma de `get_scent`.** El scent del núcleo es un **score de acoplamiento** para candidatos,
   no los 4 paneles del mock (coupling/citations/coauthors/keywords con pesos cosméticos). Recomiendo
   exponer el scent honesto (score + vecinos compartidos) y dejar co-autoría/keywords como vistas
-  separadas si la UX las pide. ¿Confirmás, o querés que G2 calcule los 4 paneles (más superficie, pesos
+  separadas si la UX las pide. ¿Confirmas, o quieres que G2 calcule los 4 paneles (más superficie, pesos
   a definir)?
 - **B-G2-3 — `get_network(round=...)`.** En v1 solo hay `networks/` para el corpus vivo (una cache por
   workspace). Servir redes **por snapshot** exige construirlas por snapshot (no existe hoy). Recomiendo:
@@ -630,7 +630,7 @@ pensamiento**, no de dashboard; (d) **color con significado** (comunidad/curaci�
 
 - **B-G4-1 — Stack.** Recomiendo **mantener** React+Vite+TS+Cytoscape(fcose)+Zustand+Tailwind
   (probado para UX de grafos) y **sumar TanStack Query** (la API real, a diferencia del mock, justifica
-  cache/refetch declarativos). ¿Confirmás el stack, o querés cambiar alguna pieza?
+  cache/refetch declarativos). ¿Confirmas el stack, o quieres cambiar alguna pieza?
 - **B-G4-2 — Dirección visual.** Tres direcciones arriba (D-1 cuaderno / D-2 observatorio / D-3
   editorial). Es **tu** decisión y te importa mucho. ¿Cuál guía el diseño? (Se puede prototipar una y
   pivotar; no es irreversible, pero conviene elegir una para no diluir el esfuerzo.)
@@ -641,7 +641,7 @@ pensamiento**, no de dashboard; (d) **color con significado** (comunidad/curaci�
   ¿Inyección en el HTML (recomendado) o pegado manual? (Implica un cambio chico en `cli/commands/gui.py`
   que ejecuta el `coder`, no el arquitecto.)
 - **B-G4-4 — Destino del prototipo `app/`.** `app/` está en `.gitignore` (no commiteado) y es
-  desechable. ¿Lo borrás del working tree, lo dejás como referencia local archivada, o lo movés a una
+  desechable. ¿Lo borras del working tree, lo dejas como referencia local archivada, o lo mueves a una
   rama/tag de archivo? (No bloquea G4; es higiene.)
 
 ---
@@ -704,7 +704,7 @@ el canal pip/uv de ADR 0027).
 ### Encuadre de G5 (arquitecto, 2026-06-18) — inclusión en el wheel, orden de build, CI JS
 
 > Encuadre **antes de construir** (mismo formato que G2/G3/G4). El arquitecto **no escribe** el código de
-> build/CI (es del coder); acá define el mecanismo de menor complejidad sobre el build-system **real** del
+> build/CI (es del coder); aquí define el mecanismo de menor complejidad sobre el build-system **real** del
 > repo y las bifurcaciones para el PO.
 
 **Hallazgo verificado (la trampa de G5).** `gui/static/` **existe** localmente (lo dejó `pnpm build` de
@@ -797,10 +797,10 @@ gitignored) — pero eso lo escribe el coder con el código.
 
 ### Bifurcaciones para el PO (G5)
 
-- **B-G5-1 — ¿Se toca `publish-testpypi.yml` (el canal de release que manejás con cuidado)?** El wheel
+- **B-G5-1 — ¿Se toca `publish-testpypi.yml` (el canal de release que manejas con cuidado)?** El wheel
   distribuible **hoy** sale de ese workflow, y hoy saldría **sin frontend** porque hace `uv build` directo
   sin pnpm. Recomiendo insertarle `setup-node` + `pnpm build` antes del `uv build`. **Es el único punto
-  donde G5 toca tu flujo de release** — y es un agujero real, no cosmético. ¿Lo autorizás? (`release-please.yml`
+  donde G5 toca tu flujo de release** — y es un agujero real, no cosmético. ¿Lo autorizas? (`release-please.yml`
   no se toca.)
 - **B-G5-2 — Inclusión en el wheel: `force-include` (recomendado) vs build hook Python↔pnpm.** Recomiendo
   `force-include` (2 líneas en `pyproject.toml`, no acopla Python a Node, el orden de build lo garantiza
@@ -809,7 +809,7 @@ gitignored) — pero eso lo escribe el coder con el código.
   instalado y rompe `uv build` donde no lo haya. ¿`force-include` (simple) o build hook (auto pero
   acoplado)?
 - **B-G5-3 — Job CI JS: ¿siempre o solo si cambió `frontend/`?** Recomiendo **siempre** (valida también la
-  costura que alimenta el wheel; el filtro agrega complejidad con branch protection). ¿OK, o preferís
+  costura que alimenta el wheel; el filtro agrega complejidad con branch protection). ¿OK, o prefieres
   path-filter para ahorrar ~2 min cuando el PR es solo-Python?
 
 ---

@@ -186,7 +186,7 @@ ecuación. (Re-probar SciELO por su Search API / OAI si se lo prioriza luego.)
 ES/PT). SciELO queda como alternativa fuerte si se prioriza grafo de citas iberoamericano
 (tiene `CitedBy`) sobre facilidad de búsqueda.
 
-## Tensiones honestas (para el PO, no se deciden acá)
+## Tensiones honestas (para el PO, no se deciden aquí)
 
 1. **¿Cuántos proveedores y en qué orden?** Cada adaptador es código a mantener (C3, D4).
    Recomendación tentativa: **S2 primero** (cubre los tres roles, es el pedido más fuerte

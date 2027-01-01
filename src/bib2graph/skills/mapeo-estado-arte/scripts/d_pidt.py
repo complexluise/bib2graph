@@ -136,7 +136,7 @@ def main():
     )
     print(f"OK -> {ana / 'pidt_narrativa.md'}")
     print(
-        "CHECKPOINT: revisá la síntesis con el usuario (corrientes, tensiones) antes del reporte."
+        "CHECKPOINT: revisa la síntesis con el usuario (corrientes, tensiones) antes del reporte."
     )
 
 

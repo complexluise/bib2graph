@@ -8,14 +8,14 @@ description: >-
   clustering es malo) → centralidad intra-comunidad → muestreo estratificado (+ estrato
   dirigido) → extracción "bibliotecaria" de abstracts → síntesis PID+T
   (Redundancia/Unicidad/Sinergia/Tensiones) → reporte local md/html con figuras.
-  Usala cuando alguien quiera un estado del arte defendible, mapear un campo por
+  Úsala cuando alguien quiera un estado del arte defendible, mapear un campo por
   comunidades y tensiones, o repetir el mismo protocolo sobre varios nodos/temas.
   Requiere bib2graph >= 0.18.0 (b2g) y uv.
 ---
 
 # mapeo-estado-arte — estado del arte riguroso por comunidades y tensiones
 
-## Principio rector (leé esto primero)
+## Principio rector (lee esto primero)
 
 **bib2graph forrajea; el LLM interpreta; el usuario decide.** bib2graph trae el corpus,
 construye la red y exporta archivos. Esta skill agrega la capa analítica (scripts A–E) y
@@ -37,23 +37,23 @@ Tres compromisos (= qué hace a esto "riguroso"):
 
 - **Todo dentro de la investigación** (el workspace de b2g): `config/`, `scripts/`,
   `analisis/`, `reporte/`, `snapshots/`, bitácora. Nada en `/tmp`, en el home ni en otra
-  carpeta. Se trabaja **parado en la investigación** (`cd <investigación>`): bib2graph resuelve el
+  carpeta. Se trabaja **desde la carpeta de la investigación** (`cd <investigación>`): bib2graph resuelve el
   workspace solo y los scripts reciben `.` como argumento.
 - **Nunca abrir `library.duckdb`.** Todo dato sale de la CLI: `b2g export --format csv
   --fields …` (red con comunidad y metadatos por nodo), `b2g export --format arrow` (corpus
   completo con abstract, autores, referencias, curación, idioma), `b2g status --json`
   (ecuaciones, conteos, salud del corpus), `b2g read …`. Los scripts de la skill no tocan la
-  base. Si alguna vez falta un dato que solo está en la base, anotalo como limitación en la
-  bitácora y pedilo como mejora de b2g.
+  base. Si alguna vez falta un dato que solo está en la base, anótalo como limitación en la
+  bitácora y pídelo como mejora de b2g.
 - **Entregas locales** en Markdown y HTML autónomo dentro de `reporte/`. **Nunca** publicar
   como Artifact, Claude Docs ni servicio externo.
 - **No inventar**: ni autoría (el reporte solo lleva `proyecto.autoria` si el usuario la
   declaró), ni evidencia en fichas sin abstract, ni papers que no estén en `fichas.jsonl`.
-- **Verificá cada comando con `--help` antes de proponerlo.** No inventes flags (tabla de
-  comandos al final; un test del repo de bib2graph exige que cada `b2g … --flag` citado acá
+- **Verifica cada comando con `--help` antes de proponerlo.** No inventes flags (tabla de
+  comandos al final; un test del repo de bib2graph exige que cada `b2g … --flag` citado aquí
   exista en la CLI). El viejo verbo `enrich` **no existe**: es `b2g chain --direction forward`.
 - **uv** para todo (`uv tool install`, `uv run`). No uses el instalador de pip.
-- **OpenAlex**: configurá `OPENALEX_API_KEY` (sin key la cuota se agota y los seeds se
+- **OpenAlex**: configura `OPENALEX_API_KEY` (sin key la cuota se agota y los seeds se
   truncan); no lances seeds/chains en paralelo (429 de cuenta con `Retry-After` de horas).
   Solo `seed` (**también `--preview`**, salvo con `--offline`), `chain`, `hydrate` (salvo
   `--preview`), `read refs` (sin `--no-network`) y la pasada cited_by de `build` (si hay
@@ -66,7 +66,7 @@ Tres compromisos (= qué hace a esto "riguroso"):
 - Solo la skill **bib2graph** → forrajeo rápido, one-shot, explorar.
 - **Esta skill** → estado del arte defendible por comunidades/tensiones, o el mismo
   protocolo sobre varios nodos/temas. La ecuación y el forrajeo siguen la guía de la skill
-  `bib2graph` (instalá ambas con `b2g skill add --skill all`).
+  `bib2graph` (instala ambas con `b2g skill add --skill all`).
 
 ## Setup
 
@@ -85,23 +85,23 @@ Tres compromisos (= qué hace a esto "riguroso"):
 
 Varios nodos: un workspace por nodo en `nodos/<n>/` y un `config/metodo.yaml` común en la
 raíz (los scripts lo buscan en `<ws>/config/`, `<ws>/`, `<ws>/../config/` y
-`<ws>/../../config/`; o `--metodo <ruta>`). Mantené `config/nodos.yaml` con el estado de
+`<ws>/../../config/`; o `--metodo <ruta>`). Mantén `config/nodos.yaml` con el estado de
 cada nodo (`pendiente | sembrado | particion-valida | muestreado | reportado`).
 
 **Paso 0 (siempre):**
 1. `b2g --version` contra la última de PyPI; si hay versión nueva, `uv tool upgrade
-   bib2graph` y refrescá la skill con `b2g skill add --skill mapeo-estado-arte --force`
-   (la skill viaja en el wheel: skill y CLI van siempre en la misma versión). Registrá la
+   bib2graph` y refresca la skill con `b2g skill add --skill mapeo-estado-arte --force`
+   (la skill viaja en el wheel: skill y CLI van siempre en la misma versión). Registra la
    versión en `metodo.yaml → bib2graph_version`. Si `b2g --version` reporta una versión
-   **menor** que la que pide esta skill (>= 0.18.0), la CLI es vieja: actualizala. Única
+   **menor** que la que pide esta skill (>= 0.18.0), la CLI es vieja: actualízala. Única
    excepción: una instalación desde el repositorio (rama de desarrollo, antes del release)
    reporta la última versión publicada aunque ya traiga lo nuevo; ahí skill y CLI salen del
-   mismo checkout y no hay desajuste (registrá además el commit).
+   mismo checkout y no hay desajuste (registra además el commit).
    Una investigación de una versión anterior se migra sola al abrir el store (schema v5, sin
-   tocar la curación); completá las columnas nuevas que usan C y E con
-   `b2g hydrate --missing type,cited_by_count` y corré `b2g validate`.
-2. Verificá que `OPENALEX_API_KEY` esté definida (no la imprimas).
-3. Copiá `assets/metodo.yaml` y `assets/esquema-extraccion.yaml` a `config/` y **`scripts/*.py`
+   tocar la curación); completa las columnas nuevas que usan C y E con
+   `b2g hydrate --missing type,cited_by_count` y ejecuta `b2g validate`.
+2. Verifica que `OPENALEX_API_KEY` esté definida (no la imprimas).
+3. Copia `assets/metodo.yaml` y `assets/esquema-extraccion.yaml` a `config/` y **`scripts/*.py`
    a `<investigación>/scripts/`** (los scripts se corren desde ahí; el reporte registra su hash
    y avisa si se corrieron desde fuera). `b2g skill add --skill mapeo-estado-arte --json`
    devuelve en `install_path` dónde está la skill instalada.
@@ -109,25 +109,25 @@ cada nodo (`pendiente | sembrado | particion-valida | muestreado | reportado`).
    las resuelve en un entorno efímero (igraph, leidenalg, pandas, numpy, matplotlib,
    markdown, pyyaml, pyarrow). No hace falta instalarlas a mano ni tocar el entorno de b2g.
    Alternativa con un entorno único: el extra `bib2graph[mapeo]`.
-5. Windows: los scripts fuerzan UTF-8 en stdout; para la CLI usá `PYTHONIOENCODING=utf-8`.
-   En Git Bash, nada de `> nul` (crea un archivo `nul`); usá `> /dev/null`.
+5. Windows: los scripts fuerzan UTF-8 en stdout; para la CLI usa `PYTHONIOENCODING=utf-8`.
+   En Git Bash, nada de `> nul` (crea un archivo `nul`); usa `> /dev/null`.
 
 ## La entrevista (antes de arrancar)
 
-1. ¿Un tema o varios nodos? 2. Idiomas (en contexto latinoamericano sugerí ecuación ES/PT
+1. ¿Un tema o varios nodos? 2. Idiomas (en contexto latinoamericano sugiere ecuación ES/PT
 además de EN; el corpus de OpenAlex sale mayormente en inglés). 3. Rango temporal.
 4. ¿Chaining? (default no; si sí, `b2g chain --direction forward|backward`). 5. ¿Hay curación
 previa, capas (`núcleo`, `contraste`…) o lista de obras clave (→ estrato dirigido)? 6. ¿Cómo
 rotular la relevancia de las tensiones (`proyecto.etiqueta_relevancia`)? 7. ¿Autoría a
 declarar en el reporte? (si no, ninguna).
 
-Guardá las respuestas en `config/metodo.yaml` **antes** de ver resultados (pre-registro).
+Guarda las respuestas en `config/metodo.yaml` **antes** de ver resultados (pre-registro).
 
 ## Ecuación de búsqueda — la iteración es la norma
 
-Seguí la guía de la skill `bib2graph`. Frases entre comillas, evitá términos polisémicos,
+Sigue la guía de la skill `bib2graph`. Frases entre comillas, evita términos polisémicos,
 ≤ 2–3 bloques AND. Conceptos genéricos AND-eados inundan con el dominio que más produce la
-palabra: usá **frases ancladas** o **anclas distintivas** del subcampo. Calibrá **sin
+palabra: usa **frases ancladas** o **anclas distintivas** del subcampo. Calibra **sin
 sembrar**:
 
 - `b2g seed --preview --equation "…" --min-year 2010 --type article,review --language en,es`
@@ -135,16 +135,16 @@ sembrar**:
   ~20 créditos de OpenAlex; `--offline` solo traduce, sin red ni créditos).
 - Variantes lado a lado: `b2g seed --preview --batch config/variantes.tsv --json` (TSV con
   `label`, `query`, `types`, `languages`, `min_year`…; listas con `|`). Cuesta lo mismo que
-  un preview por fila: razoná la query con `--offline` antes de gastar cuota.
+  un preview por fila: razona la query con `--offline` antes de gastar cuota.
 - Juzgar → refinar (2–4 iteraciones, todas en la bitácora con su universo). Si el universo
-  supera `--max-results`, la siembra va a ser una muestra: subí el tope o acotá, y registralo.
+  supera `--max-results`, la siembra va a ser una muestra: sube el tope o acota, y regístralo.
 
-**Checkpoint 1**: la ecuación final (y su universo) la aprueba el usuario. Guardala en
-`config/` y registrá tipos, idiomas y años en `metodo.yaml`.
+**Checkpoint 1**: la ecuación final (y su universo) la aprueba el usuario. Guárdala en
+`config/` y registra tipos, idiomas y años en `metodo.yaml`.
 
 ## El pipeline (por nodo)
 
-Todo se corre **parado en la investigación** (`cd <investigación>`).
+Todo se ejecuta **desde la carpeta de la investigación** (`cd <investigación>`).
 
 ```bash
 # 1-4  corpus y red (bib2graph nativo)
@@ -241,7 +241,7 @@ el ARI entre ambas. Q siempre **ponderada** (la `.modularity` de leidenalg subes
 `clustering.umbrales`: Q ponderada < 0.3, p vs nulo ≥ 0.05, ARI < 0.9, cluster mayor > 50 % de
 los nodos, o < 2 comunidades. Entonces sale con código 3, imprime un **diagnóstico
 cuantitativo de remedios** (con el comando exacto de cada uno) y `b_muestreo.py` se niega a
-muestrear. No muestrees "igual":
+muestrear. No muestrees "de todos modos":
 
 1. **Subir `--min-weight`** (2 o 3) en `b2g build` y registrar `corpus.min_weight`.
 2. **Normalizar el acople** (`red.normalizacion: salton | asociacion`): neutraliza libros y
@@ -252,7 +252,7 @@ muestrear. No muestrees "igual":
    (`b2g build --tag nucleo`, `corpus.etiqueta: nucleo`).
 4. **Cambiar de red** (co-citación: `b2g chain --direction forward` + build, `red.tipo:
    cocitation`) o **revisar la ecuación**.
-5. Si nada alcanza: el corpus **no tiene** estructura de comunidades. Reportá descriptivos sin
+5. Si nada alcanza: el corpus **no tiene** estructura de comunidades. Reporta descriptivos sin
    muestreo estratificado; es un resultado.
 
 Cada intento va a la bitácora (qué remedio, qué métricas). Pasar "al límite" queda marcado en
@@ -270,15 +270,15 @@ el reporte. Solo si el usuario lo decide explícitamente: `uv run scripts/b_mues
 - **Estrato dirigido** (`muestreo.dirigido`): lecturas deliberadas fuera del azar —clásicos,
   metaanálisis, revisiones, obras fuera de la red— por `etiqueta` (`b2g curate tag`, el camino
   preferido: queda en el store y viaja en el snapshot), `ids_csv` y/o `patron_titulo`. Quedan
-  como estrato propio con su motivo. Si el usuario quiere leer algo más, va **acá**, no
+  como estrato propio con su motivo. Si el usuario quiere leer algo más, va **aquí**, no
   agregado a mano a las extracciones (c_extraccion avisa extracciones fuera de la muestra).
 
 ## Los pasos autorados (dónde se juega la calidad)
 
 - **`extracciones.json`** — `{paper_id: {problema, claim, metodo, evidencia, constructos,
-  limitaciones, postura_valores, se_relaciona_con, confianza_extraccion}}`. Leé de verdad cada
+  limitaciones, postura_valores, se_relaciona_con, confianza_extraccion}}`. Lee de verdad cada
   abstract; confianza honesta; ruido de dominio se extrae igual y se anota en `limitaciones`.
-- **`pidt.json`** — forma exacta (copiá y editá `assets/pidt.ejemplo.json`; tabla de claves
+- **`pidt.json`** — forma exacta (copia y edita `assets/pidt.ejemplo.json`; tabla de claves
   en `reference/pipeline.md` §Esquema de pidt.json):
   - `corrientes {"k": nombre}` (**obligatoria**; `k` = nº de comunidad como texto), opcional
     `corrientes_cortas {"k": rótulo corto}` (leyendas);
@@ -290,20 +290,20 @@ el reporte. Solo si el usuario lo decide explícitamente: `uv run scripts/b_mues
     `etiqueta_relevancia`.
 
   `papers` = `paper_id` de `fichas.jsonl`. `d_pidt.py` valida la forma y lista todos los
-  errores juntos. **Las tensiones son el entregable**: exhibilas, no las cierres.
+  errores juntos. **Las tensiones son el entregable**: exhíbelas, no las cierres.
 
 ## Aprendizajes / gotchas
 
-- Cobertura de abstract típica 66–85 %; trabajá con lo que hay (`status --json → health`).
+- Cobertura de abstract típica 66–85 %; trabaja con lo que hay (`status --json → health`).
 - Q ponderada alta **no alcanza**: en un corpus real (Q_w 0.585) el 85 % de los nodos caía en
   un solo cluster y el nulo daba p = 1 (el 1 % de las aristas cargaba el 67 % del peso: libros
   con cientos de referencias). Por eso el gate mira también el tamaño del cluster mayor.
 - Con `b2g build --min-weight 2` una red de acople rala puede pasar de inestable (ARI 0.85) a
-  estable (ARI 0.97) perdiendo ~20 % de nodos periféricos: anotá la pérdida.
+  estable (ARI 0.97) perdiendo ~20 % de nodos periféricos: anota la pérdida.
 - Español subrepresentado aun con es+en; para producción regional, sembrar además desde `.bib`
   en español (`b2g seed --from-bib x.bib --resolve`) o con `--source doaj`.
-- Forward chaining y corpus grandes tardan: corrélos en segundo plano con `--budget`.
-- Delegación en subagentes: oleadas chicas, en foreground, que paren y reporten ante un límite.
+- Forward chaining y corpus grandes tardan: ejecútalos en segundo plano con `--budget`.
+- Delegación en subagentes: oleadas pequeñas, en foreground, que paren y reporten ante un límite.
 
 ## Comandos usados (verificados con `--help`)
 

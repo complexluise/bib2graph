@@ -5,10 +5,10 @@ title: Inicio
 # bib2graph
 
 > De una búsqueda bibliográfica a **redes de citación reproducibles** — una
-> biblioteca de literatura que curas tú, sin servidores ni planillas.
+> biblioteca de literatura que curas tú, sin servidores ni hojas de cálculo.
 
-**bib2graph** toma una ecuación de búsqueda (o un archivo `.bib`), trae papers
-desde [OpenAlex](https://openalex.org), te deja **curarlo** y lo proyecta a
+**bib2graph** toma una ecuación de búsqueda (o un archivo `.bib`, una lista de DOI, un grupo
+de autores o una institución), arma un corpus de papers desde [OpenAlex](https://openalex.org), te deja **curarlo** y lo proyecta a
 **redes bibliométricas** listas para analizar en Gephi, Cytoscape, networkx o donde quieras:
 acoplamiento bibliográfico, co-citación, co-autoría, colaboración institucional y co-ocurrencia de keywords.
 
@@ -66,17 +66,24 @@ propio código:
 
 ## Qué hace
 
-- **Siembra** desde una ecuación de búsqueda (OpenAlex) o un archivo BibTeX.
+- **Calibra antes de sembrar:** `seed --preview` muestra el universo de resultados, conteos por
+  ventana de años y el top 10 por citas sin tocar el corpus; `--batch` compara varias ecuaciones.
+- **Siembra** desde una ecuación (OpenAlex por defecto; también Semantic Scholar y DOAJ), un
+  archivo BibTeX, una lista de DOI/arXiv/citas, un grupo de autores o una institución.
+- **Completa lo que falta** (`hydrate`): abstract, referencias, autores, tipo de obra, citas.
 - **Expande** el corpus siguiendo citaciones, rankeando candidatos por
-  estructura — sin IA.
-- **Curas tú:** acepta/rechaza papers, filtros PRISMA, todo versionable en CSV.
+  estructura — sin IA. Con `--budget` corta limpio y la siguiente corrida retoma.
+- **Panel de salud** en `status`: cobertura, duplicados probables y qué aporta a cada red.
+- **Curas tú:** acepta/rechaza papers, filtros PRISMA, versiones duplicadas (`curate dedup`),
+  etiquetas o capas propias (`curate tag`), todo versionable en CSV.
 - **5 redes bibliométricas:** acoplamiento, co-citación, co-autoría,
-  instituciones, co-keywords.
-- **Sub-redes temáticas** filtrando por keyword.
-- **Biblioteca persistente** (DuckDB) que crece entre sesiones.
+  instituciones, co-keywords; lectura por comunidad.
+- **Biblioteca persistente** (DuckDB) que crece entre sesiones, con respaldo automático antes
+  de migrar de formato.
 - **Reproducible:** mismo corpus → mismas redes y comunidades (hash de contenido).
 - **Dos interfaces:** CLI scriptable (`b2g`, salida `--json`) y librería de Python.
-- **Exporta** a GraphML/CSV para Gephi, Cytoscape, networkx, etc.
+- **Exporta** a GraphML/CSV (con comunidad, metadatos y etiquetas por nodo) para Gephi,
+  Cytoscape, networkx, etc., y el corpus a Arrow o BibTeX.
 
 ## Cómo se construye (y la IA)
 
