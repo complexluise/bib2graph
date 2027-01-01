@@ -127,15 +127,18 @@ def _is_corporate_author(name: str) -> bool:
     """``True`` si ``name`` parece un autor corporativo, no una persona.
 
     Heurística: paréntesis, ``&``, dígitos, una palabra institucional
-    (``Panel``, ``Organization``, ``Instituto``…) o seis palabras o más.  Un
-    nombre con coma (``Apellido, Nombre``) se trata como persona.
+    (``Panel``, ``Organization``, ``Instituto``…).  Un nombre con coma
+    (``Apellido, Nombre``) se trata como persona.  El largo **no** es señal:
+    los nombres personales ibéricos con varias partículas (``de los``,
+    ``dos``, ``da``…) suelen pasar de seis palabras y deben seguir citándose
+    con iniciales.
     """
     if "," in name:
         return False
     if any(ch in name for ch in "()&") or any(ch.isdigit() for ch in name):
         return True
     words = [w.strip(".-").lower() for w in name.split()]
-    return len(words) >= 6 or any(w in _CORPORATE_WORDS for w in words)
+    return any(w in _CORPORATE_WORDS for w in words)
 
 
 def _format_author(name: str) -> str:

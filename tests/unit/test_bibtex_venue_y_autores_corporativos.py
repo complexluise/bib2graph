@@ -83,6 +83,37 @@ def test_persona_no_se_envuelve(name: str) -> None:
     assert _format_author(name) == name
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        # Nombres ibéricos ficticios con partículas: 6+ palabras y siguen siendo
+        # personas (verificación pre-release 0.18, V-1).
+        "Ana María de los Ángeles Ejemplo de la Prueba",
+        "Joana Maria dos Santos da Silva Exemplo",
+        "José Luis del Ejemplo y Prueba Ficticio",
+        "Maria Teresa e Exemplo de Souza Teste",
+    ],
+)
+def test_nombre_iberico_largo_es_persona(name: str) -> None:
+    assert len(name.split()) >= 6
+    assert not _is_corporate_author(name)
+    assert _format_author(name) == name
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Asociación de Ejemplo para la Investigación de Prueba",
+        "Centro de Estudios de Ejemplo",
+        "Ejemplo & Prueba",
+        "Grupo 3 de Trabajo",
+        "Red Ficticia (REF)",
+    ],
+)
+def test_corporativo_sigue_entre_llaves_sin_criterio_de_largo(name: str) -> None:
+    assert _is_corporate_author(name)
+
+
 def test_autor_ya_protegido_no_se_duplica() -> None:
     assert _format_author("{Grupo de Ejemplo}") == "{Grupo de Ejemplo}"
 
