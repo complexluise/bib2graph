@@ -1,6 +1,6 @@
 # 0077 — Curación coherente: selector sin acentos, duplicados con una sola definición, CSV de Excel, etiquetas que viajan
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2027-01-01
 - **Decidido por:** IA (coder), a partir de las simulaciones pre-release de 0.18; pendiente de
   validación del PO.

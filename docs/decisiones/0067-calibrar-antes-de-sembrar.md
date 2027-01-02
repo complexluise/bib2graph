@@ -1,6 +1,6 @@
 # 0067 — Calibrar antes de sembrar: preview con universo, lote de ecuaciones, tipo/idioma y etiquetas
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2026-12-31
 - **Decidido por:** IA (coder), a partir del DoD de #438 y del punto de #437 sobre el tope de
   `--max-results`; pendiente de validación del PO.

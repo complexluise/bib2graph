@@ -1,6 +1,6 @@
 # 0078 — Respaldo del store antes de la migración automática
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2027-01-01
 - **Decidido por:** PO (migración automática con respaldo y aviso); forma = síntesis IA. Pendiente de
   validación del PO.

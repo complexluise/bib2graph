@@ -1,6 +1,6 @@
 # 0075 — Compatibilidad con stores reales: red stale en el export, `.bib` válido, re-sellado tras migrar y mensajes de `validate` y del store
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2027-01-01
 - **Decidido por:** IA (coder), a partir del DoD de #456; pendiente de validación del PO.
 - **Milestone:** 0.18.0.

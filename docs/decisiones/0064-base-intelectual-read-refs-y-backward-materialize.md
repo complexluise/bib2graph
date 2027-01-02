@@ -1,6 +1,6 @@
 # 0064 — Leer e incorporar la base intelectual: `read refs` y `chain --materialize`
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2026-12-31
 - **Decidido por:** IA (coder), a partir del DoD de #435; pendiente de validación del PO.
 - **Milestone:** 0.18.0.

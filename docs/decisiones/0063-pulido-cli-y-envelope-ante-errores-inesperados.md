@@ -1,6 +1,6 @@
 # 0063 — Pulido del CLI: envelope ante errores inesperados, exports por carril y UTF-8 en la ingesta
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2026-12-31
 - **Decidido por:** IA (síntesis sobre #433 y la lista T2 del inventario de investigaciones); valida el PO.
 - **Milestone:** 0.18.0.

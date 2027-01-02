@@ -1,6 +1,6 @@
 # 0068 — Sembrar desde listas, autores o institución, e hidratar lo faltante
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2026-12-31
 - **Decidido por:** IA (coder), a partir del DoD de #439; pendiente de validación del PO.
 - **Milestone:** 0.18.0.

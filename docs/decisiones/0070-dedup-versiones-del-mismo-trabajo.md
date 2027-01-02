@@ -1,6 +1,6 @@
 # 0070 — Deduplicar versiones del mismo trabajo con `curate dedup`
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2026-12-31
 - **Decidido por:** IA (coder), a partir del DoD de #441; pendiente de validación del PO.
 - **Milestone:** 0.18.0.
