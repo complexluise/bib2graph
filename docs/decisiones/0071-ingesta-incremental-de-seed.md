@@ -1,6 +1,6 @@
 # 0071 — Ingesta incremental de `seed`: sembrar sin reescribir el carril
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2027-01-01
 - **Decidido por:** IA (coder), a partir del DoD de #451; pendiente de validación del PO.
 - **Milestone:** 0.18.0.

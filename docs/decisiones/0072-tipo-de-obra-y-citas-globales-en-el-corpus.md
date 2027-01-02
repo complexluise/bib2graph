@@ -1,6 +1,6 @@
 # 0072 — Tipo de obra y citas globales en el corpus canónico (schema v5)
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2027-01-01
 - **Decidido por:** el **PO** abrió [#453](https://github.com/complexluise/bib2graph/issues/453) con el
   DoD (columnas `work_type` y `cited_by_count`, migración v4→v5, `hydrate`, `read stats --group-by

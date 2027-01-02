@@ -1,6 +1,6 @@
 # 0073 — Vender la skill `mapeo-estado-arte` en el wheel y distribuirla con `b2g skill add --skill`
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2027-01-01
 - **Decidido por:** el **PO** abrió [#454](https://github.com/complexluise/bib2graph/issues/454) con el
   DoD (skill versionada en el repo, `skill add` la instala con un flag, dependencias fuera del núcleo,

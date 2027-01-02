@@ -1,6 +1,6 @@
 # 0069 — Curación rica: etiquetas, filtro por tópico, apply en lote y snapshot sin pisar
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2026-12-31
 - **Decidido por:** el **PO** abrió [#440](https://github.com/complexluise/bib2graph/issues/440) con
   el DoD (etiquetas/capas, filtro por tópico, dump con abstract y `cited_by_count`, apply en lote con

@@ -1,6 +1,6 @@
 # 0074 — Métricas de red en redes densas: clustering aproximado declarado y lecturas sin métricas
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2027-01-01
 - **Decidido por:** IA (coder), a partir del DoD de #455; pendiente de validación del PO.
 - **Milestone:** 0.18.0.

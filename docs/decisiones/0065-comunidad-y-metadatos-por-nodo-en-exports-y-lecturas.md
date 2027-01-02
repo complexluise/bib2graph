@@ -1,6 +1,6 @@
 # 0065 — Comunidad y metadatos por nodo en los exports, `read top --by-community` y más `read stats --group-by`
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2026-12-31
 - **Decidido por:** hallazgos G2-5, G4-10, G3-11, G3-16, G3-17 y G4-14 del inventario de
   investigaciones reales ([#436](https://github.com/complexluise/bib2graph/issues/436); evidencia en

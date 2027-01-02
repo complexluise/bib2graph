@@ -1,6 +1,6 @@
 # 0076 — `chain` y `hydrate` que avanzan con `--budget`, ORCID partido, institución verificada y avisos de siembra
 
-- **Estado:** Propuesta
+- **Estado:** Aceptada (2027-01-01, PO; publicada en 0.18.0)
 - **Fecha:** 2027-01-01
 - **Decidido por:** IA (coder), a partir de las simulaciones pre-release de 0.18; pendiente de
   validación del PO.
