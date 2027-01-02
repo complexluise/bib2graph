@@ -20,7 +20,7 @@ educativa), y su reproducción offline sin acceso a internet.
 
 ## Armado desde cero (requiere red)
 
-La secuencia es 100% CLI. Usá un workspace temporal fuera del repo:
+La secuencia es 100% CLI. Usa un workspace temporal fuera del repo:
 
 ```bash
 # 1. Crear workspace temporal
@@ -44,7 +44,7 @@ cp snapshots/corpus.parquet <ruta-al-repo>/examples/valoraciones/corpus.parquet
 **Nota:** el fetch de OpenAlex no es determinista bit-a-bit (el estado de la API
 evoluciona). El `corpus.parquet` y `curacion.csv` commiteados son el ancla para
 reproducir offline. Si regenerás con red, el parquet puede diferir levemente del
-commiteado; para el gate de reproducibilidad usá el path offline de abajo.
+commiteado; para el gate de reproducibilidad usa el path offline de abajo.
 
 ## Reproducción offline (sin red)
 
@@ -91,7 +91,7 @@ y nunca se commitean.
 
 - **Co-citación dispersa:** la red de co-citación existe pero es pequeña
   (los citants de los 10 accepted, capeados a 25 por paper). Para una
-  co-citación más densa, aumentá `--max-citing` o aceptá más papers antes
+  co-citación más densa, aumenta `--max-citing` o acepta más papers antes
   de enriquecer.
 - **Corpus chico:** ~80 filas es una muestra intencional (Ciclo B, `max_results:
   80`). Para una cobertura bibliométrica más completa, subí `max_results` en

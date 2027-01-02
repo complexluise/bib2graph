@@ -1,6 +1,6 @@
 # pre-commit hooks para bib2graph.
-# Instalá con: uv run pre-commit install
-# Corrérselo a todo el repo: uv run pre-commit run --all-files
+# Instálalo con: uv run pre-commit install
+# Para ejecutarlo en todo el repo: uv run pre-commit run --all-files
 # (ruff y mypy usan el venv de uv; el resto corre en entornos aislados de pre-commit)
 
 default_stages: [pre-commit]
