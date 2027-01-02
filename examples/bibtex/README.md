@@ -5,8 +5,8 @@ desde un archivo BibTeX local, sin necesidad de red ni credenciales de OpenAlex.
 
 ## Cuándo usarlo
 
-Cuando tenés acceso institucional a bases de datos detrás de paywall (Scopus,
-Web of Science, IEEE, etc.) y podés exportar las referencias como `.bib`.
+Cuando tienes acceso institucional a bases de datos detrás de paywall (Scopus,
+Web of Science, IEEE, etc.) y puedes exportar las referencias como `.bib`.
 `BibtexSource` extrae el mínimo universal: título, año, autores, keywords,
 abstract, DOI, venue, editorial.
 
