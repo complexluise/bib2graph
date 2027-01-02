@@ -10,7 +10,7 @@
   usuario confirme. Un nombre nunca se convierte en id solo.
 - ``anchored_query``: filtro nativo de ``--authors``/``--institution``.
 
-El comando Click vive en ``seed.py``; acá solo hay lógica testeable.
+El comando Click vive en ``seed.py``; aquí solo hay lógica testeable.
 """
 
 from __future__ import annotations
@@ -305,7 +305,7 @@ def compile_author_roster(
         reason = (
             f"ORCID {e.orcid} sin perfil en OpenAlex"
             if e.orcid and source is not None
-            else "sin id de OpenAlex: confirmá uno de los candidatos y escribilo en el roster"
+            else "sin id de OpenAlex: confirma uno de los candidatos y escríbelo en el roster"
         )
         candidates: list[dict[str, Any]] = []
         if source is not None and e.name:
@@ -377,7 +377,7 @@ def anchored_query(
 def _check_institutions_exist(source: Any | None, kind: str, values: list[str]) -> None:
     """Falla si alguna institución no existe en OpenAlex (ADR 0076).
 
-    Sin esto, un ROR mal tipeado daba un universo de 0 sin explicación.
+    Sin esto, un ROR mal escrito daba un universo de 0 sin explicación.
     ``source=None`` (``--offline``) no verifica.
 
     Raises:
@@ -391,8 +391,8 @@ def _check_institutions_exist(source: Any | None, kind: str, values: list[str]) 
     if missing:
         shown = ", ".join(m.removeprefix("https://ror.org/") for m in missing)
         raise DataError(
-            f"--institution: OpenAlex no conoce {shown}. Verificá el ROR en "
-            "https://ror.org (o usá el id I… de OpenAlex); sin esto la siembra "
+            f"--institution: OpenAlex no conoce {shown}. Verifica el ROR en "
+            "https://ror.org (o usa el id I… de OpenAlex); sin esto la siembra "
             "daría 0 papers."
         )
 
@@ -406,7 +406,7 @@ def authors_warnings(block: dict[str, Any] | None) -> list[str]:
         out.append(
             f"ORCID {sp['orcid']} (L{sp['line']}) tiene {len(sp['ids'])} perfiles en "
             f"OpenAlex ({', '.join(sp['ids'])}): se siembran todos. Si alguno no es "
-            "de esa persona, escribí en el roster solo el id correcto."
+            "de esa persona, escribe en el roster solo el id correcto."
         )
     if not block["pending"]:
         return out
@@ -414,9 +414,9 @@ def authors_warnings(block: dict[str, Any] | None) -> list[str]:
     more = len(block["pending"]) - 5
     out.append(
         f"{len(block['pending'])} autor(es) del roster sin id de OpenAlex no se "
-        f"sembraron ({names}{f' y {more} más' if more > 0 else ''}). Revisá "
-        "`data.authors.pending[].candidates` (ORCID, afiliación, obras), escribí el "
-        "id correcto en la columna openalex_id del roster y volvé a sembrar."
+        f"sembraron ({names}{f' y {more} más' if more > 0 else ''}). Revisa "
+        "`data.authors.pending[].candidates` (ORCID, afiliación, obras), escribe el "
+        "id correcto en la columna openalex_id del roster y vuelve a sembrar."
     )
     return out
 
@@ -431,7 +431,7 @@ def list_warnings(data: dict[str, Any]) -> list[str]:
             f"{len(unresolved)} referencia(s) de la lista no se resolvieron "
             f"(líneas {lines}{'…' if len(unresolved) > 10 else ''}); no se sembraron. "
             "Cada una trae su motivo y, si lo hay, el mejor candidato en "
-            "`data.unresolved`. Agregales DOI o id de OpenAlex, o bajá "
+            "`data.unresolved`. Agrégales DOI o id de OpenAlex, o baja "
             "--min-confidence si el candidato es el correcto."
         )
     dups = [r for r in data.get("resolved") or [] if r.get("duplicate_of_line")]
@@ -446,7 +446,7 @@ def list_warnings(data: dict[str, Any]) -> list[str]:
         out.append(
             f"{len(ambiguous)} cita(s) tenían más de un candidato sobre el umbral "
             "(p. ej. preprint y versión publicada); se eligió el de mayor confianza "
-            "y citas. Revisá `alternatives` en `data.resolved`."
+            "y citas. Revisa `alternatives` en `data.resolved`."
         )
     return out
 

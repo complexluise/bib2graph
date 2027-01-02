@@ -32,7 +32,7 @@ from bib2graph.schemas import CORPUS_SCHEMA
 pytestmark = pytest.mark.unit
 
 # Comandos de arreglo (fix_command) esperados, en un solo lugar: si cambia el copy
-# user-facing se edita acá y no en ~10 asserts dispersos (epic #184, sub-tarea 8).
+# user-facing se edita aquí y no en ~10 asserts dispersos (epic #184, sub-tarea 8).
 # Espejan los literales de networks/facade.py (_predict/_empty_network_entry).
 # ADR 0076: el arreglo de un campo faltante es ``b2g hydrate --missing <campo>``.
 FIX_REFS = "b2g hydrate --missing references"

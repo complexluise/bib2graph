@@ -76,7 +76,7 @@ if TYPE_CHECKING:
 _MSG_CITED_BY_NO_API_KEY = (
     "La pasada cited_by usa la red (OpenAlex) y OPENALEX_API_KEY no está"
     " configurada: la cuota gratis puede agotarse y OpenAlex responderá 401/429."
-    " Configurá OPENALEX_API_KEY para evitarlo."
+    " Configura OPENALEX_API_KEY para evitarlo."
 )
 
 
@@ -114,7 +114,7 @@ def _build_from_spec_file(
     except ImportError as exc:
         raise DependencyError(
             f"Dependencia faltante para detectar comunidades: {exc}. "
-            "Instalá python-louvain: uv add python-louvain."
+            "Instala python-louvain: uv add python-louvain."
         ) from exc
 
 
@@ -269,7 +269,7 @@ def _apply_thesaurus_and_persist(
     except (FileNotFoundError, KeyError, ValueError, TypeError) as exc:
         raise DataError(
             f"No se pudo cargar el thesaurus '{resolved}': {exc}. "
-            "Verificá el formato JSON ADR 0011."
+            "Verifica el formato JSON ADR 0011."
         ) from exc
 
     applied_at = datetime.now(UTC)
@@ -317,8 +317,8 @@ def _enrich_failure_warning(exc: BaseException) -> str:
         f"La pasada cited_by falló {cause} y se omitió; las redes se "
         "construyeron con los datos ya almacenados (la co-citación puede "
         f"quedar incompleta o vacía). Causa: {reason} "
-        "Reintentá `b2g build` más tarde (la pasada es idempotente) o "
-        "poblá cited_by con `b2g chain --direction forward`."
+        "Reintenta `b2g build` más tarde (la pasada es idempotente) o "
+        "puebla cited_by con `b2g chain --direction forward`."
     )
 
 
@@ -363,21 +363,21 @@ def _empty_scope_message(
         fix = "b2g seed --equation '<ecuación>'"
         return (
             f"El carril '{provider.value}' no tiene papers: no hay nada que "
-            f"construir. Sembrá primero con `{fix}` (o `b2g seed --from-bib "
+            f"construir. Siembra primero con `{fix}` (o `b2g seed --from-bib "
             "<archivo.bib>`).",
             fix,
         )
     if scope in ("accepted", "seeds", "seeds_only"):
         fix = "b2g build --scope active"
         hint = (
-            "aceptá papers con `b2g curate accept` o construí sobre el corpus "
+            "acepta papers con `b2g curate accept` o construye sobre el corpus "
             f"activo con `{fix}` (o todo el carril con `--scope all`)."
         )
     else:
         fix = "b2g build --scope all"
         hint = (
-            "todos los papers del carril están rechazados: revisá la curación "
-            f"(`b2g curate`) o incluí los rechazados con `{fix}`."
+            "todos los papers del carril están rechazados: revisa la curación "
+            f"(`b2g curate`) o incluye los rechazados con `{fix}`."
         )
     return (f"scope='{scope}' dejó 0 papers (de {lane_total} del carril); {hint}", fix)
 
@@ -596,7 +596,7 @@ def run_build(
                 empty_fix = "b2g curate tag --tag <etiqueta> --ids <id>"
                 msg = (
                     f"scope='{_scope_shown}' con --tag {', '.join(norm_tags)} dejó "
-                    f"0 papers; etiquetá con `{empty_fix}` o revisá las etiquetas."
+                    f"0 papers; etiqueta con `{empty_fix}` o revisa las etiquetas."
                 )
             # C-7: el aviso viaja solo por ``warnings`` (envelope / stderr humano);
             # sin ``UserWarning`` crudo duplicado.
@@ -660,7 +660,7 @@ def run_build(
             except ImportError as exc:
                 raise DependencyError(
                     f"Dependencia faltante para detectar comunidades: {exc}. "
-                    "Instalá python-louvain: uv add python-louvain."
+                    "Instala python-louvain: uv add python-louvain."
                 ) from exc
             # #392: con cited_by_id parcial, ``Networks.quick`` construye la
             # co-citación aunque salga vacía.  Se trata igual que sin ningún
@@ -703,13 +703,13 @@ def run_build(
                     else None
                 )
             elif spec_path is None and min_weight > 1:
-                reason = f"0 aristas con peso ≥ {min_weight}; bajá --min-weight"
+                reason = f"0 aristas con peso ≥ {min_weight}; baja --min-weight"
                 fix_cmd = f"b2g build --min-weight {min_weight - 1}"
             elif spec_path is not None and art.spec.min_weight > 1:
                 # El --min-weight de la CLI NO se usa en modo spec → no sugerir bajarlo.
                 reason = (
                     f"0 aristas con peso ≥ {art.spec.min_weight} "
-                    f"(min_weight del spec '{kind_str}'); ajustá el spec"
+                    f"(min_weight del spec '{kind_str}'); ajusta el spec"
                 )
                 fix_cmd = None
             else:

@@ -91,7 +91,7 @@ def run_validate(
         validate_table(table)
     except SchemaError as exc:
         raise DataError(
-            f"Schema del corpus inválido: {exc}. Verificá la integridad del store."
+            f"Schema del corpus inválido: {exc}. Verifica la integridad del store."
         ) from exc
 
     issues: list[str] = []
@@ -128,13 +128,13 @@ def run_validate(
             if by_id:
                 ids = [str(r.get(Col.ID)) for _, r in live][:_FIX_MAX_IDS]
                 issue += (
-                    "; si no sirven, rechazalos (quedan como advertencia): "
+                    "; si no sirven, recházalos (quedan como advertencia): "
                     f"b2g curate reject --source {lane} "
                     + " ".join(f"--ids {i}" for i in ids)
                 )
                 if len(live) > _FIX_MAX_IDS:
                     issue += (
-                        f" (primeros {_FIX_MAX_IDS}; repetí validate para el resto)"
+                        f" (primeros {_FIX_MAX_IDS}; repite validate para el resto)"
                     )
             issues.append(issue)
         if rej:

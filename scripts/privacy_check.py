@@ -159,7 +159,7 @@ def main(argv: list[str]) -> int:
         if len(findings) > 50:
             print(f"  … y {len(findings) - 50} más", file=sys.stderr)
         print(
-            "Reemplazá por datos ficticios (p. ej. investigador@example.org).",
+            "Reemplaza por datos ficticios (p. ej. investigador@example.org).",
             file=sys.stderr,
         )
         return 1

@@ -619,7 +619,7 @@ class Corpus:
         - ``'active'``: ``curation_status != 'rejected'`` (ADR 0056): semillas,
           candidatos y aceptados; todo menos los rechazados.
         - ``'seeds_only'``: ``is_seed == True``. NOTA(#307): este scope NO
-          excluye rejected; una semilla rechazada sigue apareciendo acá. Ver
+          excluye rejected; una semilla rechazada sigue apareciendo aquí. Ver
           ADR pendiente del architect para evaluar si conviene alinearlo.
 
         Args:
@@ -649,7 +649,7 @@ class Corpus:
             )
         elif scope == "seeds_only":
             # NOTA(#307): seeds_only no excluye rejected; una semilla
-            # rechazada sigue apareciendo acá. Ver ADR pendiente del
+            # rechazada sigue apareciendo aquí. Ver ADR pendiente del
             # architect para evaluar si conviene alinear este scope con
             # la exclusión que ya aplica 'accepted'.
             mask = table.column(Col.IS_SEED)

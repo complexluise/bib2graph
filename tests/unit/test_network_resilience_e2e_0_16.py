@@ -6,7 +6,7 @@ key, con ``cursor``.  El 401 incluye el ``message`` del body.
 
 H7: ``ReadTimeout`` se reintenta con backoff, el timeout por defecto no es el
 de 5 s de httpx, ``build`` degrada si la pasada cited_by falla por red y los
-mensajes de timeout no dicen "Verificá tu conexión".
+mensajes de timeout no dicen "Verifica tu conexión".
 """
 
 from __future__ import annotations
@@ -216,7 +216,7 @@ def test_remote_protocol_error_agotado_es_upstream_timeout_honesto() -> None:
         source.seed("x")
     assert exc_info.value.subcode == "UPSTREAM_TIMEOUT"
     assert "cortó la conexión" in exc_info.value.message
-    assert "Verificá tu conexión" not in exc_info.value.message
+    assert "Verifica tu conexión" not in exc_info.value.message
 
 
 def test_429_nombra_api_key_y_headers_de_reset() -> None:
@@ -308,7 +308,7 @@ def test_handle_errors_timeout_crudo_dice_servidor_tardo() -> None:
     env = json.loads(mock_print.call_args_list[0].args[0])
     assert env["error"]["subcode"] == "UPSTREAM_TIMEOUT"
     assert "tardó" in env["error"]["message"]
-    assert "Verificá tu conexión" not in env["error"]["message"]
+    assert "Verifica tu conexión" not in env["error"]["message"]
 
 
 def test_resolve_dois_timeout_no_dice_verifica_tu_conexion(
@@ -336,7 +336,7 @@ def test_resolve_dois_timeout_no_dice_verifica_tu_conexion(
         _resolve_dois_on_store(_Store())
     assert exc_info.value.subcode == "UPSTREAM_TIMEOUT"
     assert "tardó" in exc_info.value.message
-    assert "Verificá la conexión" not in exc_info.value.message
+    assert "Verifica la conexión" not in exc_info.value.message
 
 
 @pytest.mark.parametrize("which", ["doaj", "s2"])

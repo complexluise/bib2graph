@@ -36,18 +36,18 @@ def test_corte_del_servidor_es_upstream_timeout_sin_culpar_la_conexion(
     assert isinstance(err, dict)
     assert err["subcode"] == "UPSTREAM_TIMEOUT"
     assert "cortó la conexión" in err["message"]
-    assert "Verificá tu conexión" not in err["message"]
+    assert "Verifica tu conexión" not in err["message"]
 
 
 def test_connect_error_si_apunta_a_la_conexion() -> None:
     env = _run(httpx.ConnectError("dns", request=_REQ))
     err = env["error"]
     assert isinstance(err, dict)
-    assert "Verificá tu conexión" in err["message"]
+    assert "Verifica tu conexión" in err["message"]
 
 
 def test_otro_error_de_transporte_no_culpa_la_conexion() -> None:
     env = _run(httpx.WriteError("x", request=_REQ))
     err = env["error"]
     assert isinstance(err, dict)
-    assert "Verificá tu conexión" not in err["message"]
+    assert "Verifica tu conexión" not in err["message"]

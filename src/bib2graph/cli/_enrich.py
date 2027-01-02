@@ -94,7 +94,7 @@ def enrich_corpus(
     if pass_name not in ("refs_doi", "cited_by", "both"):
         raise ValueError(
             f"pass_name desconocido: {pass_name!r}. "
-            "Usá 'refs_doi', 'cited_by' o 'both'."
+            "Usa 'refs_doi', 'cited_by' o 'both'."
         )
 
     enricher = OpenAlexEnricher(

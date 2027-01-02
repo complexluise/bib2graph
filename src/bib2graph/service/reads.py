@@ -90,7 +90,7 @@ def _open_readonly(
     if not path.exists():
         raise StoreError(
             f"El store '{path}' no existe. "
-            "Verificá la ruta o iniciá la investigación con 'b2g seed'."
+            "Verifica la ruta o inicia la investigación con 'b2g seed'."
         )
     try:
         return DuckDBStore(path, provider, legacy_provider or provider)
@@ -99,7 +99,7 @@ def _open_readonly(
     except OSError as exc:
         raise StoreError(
             f"No se puede abrir el store '{path}': {exc}. "
-            "Verificá que el archivo no esté bloqueado por otro proceso."
+            "Verifica que el archivo no esté bloqueado por otro proceso."
         ) from exc
 
 
@@ -144,7 +144,7 @@ def networks_cache_staleness(
         sealed_lane = ws.read_networks_provider()
     except ValueError as exc:
         raise DataError(
-            f"networks/.provider ilegible: {exc}. Regenerá la cache con 'b2g build'."
+            f"networks/.provider ilegible: {exc}. Regenera la cache con 'b2g build'."
         ) from exc
     queried = provider or ws.provider
     if str(sealed_lane) != str(queried):
@@ -319,7 +319,7 @@ def get_paper(
     if row is None:
         raise DataError(
             f"Paper '{ident}' no encontrado en el corpus. "
-            "Verificá el id con 'b2g read list' o 'b2g status'."
+            "Verifica el id con 'b2g read list' o 'b2g status'."
         )
 
     provenance_raw = row.get(Col.PROVENANCE)
@@ -332,7 +332,7 @@ def get_paper(
         # (`backends/memory._parse_provenance`) y la UDF de DuckDB.  Si el
         # JSON está corrupto devuelve un fallback string para no romper
         # `b2g read show` — la decisión de fallar duro se delega al
-        # parseo canónico (no acá).
+        # parseo canónico (no aquí).
         try:
             provenance = parse_provenance_migrated(str(provenance_raw))
         except (ValueError, TypeError):
@@ -398,7 +398,7 @@ def get_scent(
     if not matching:
         raise DataError(
             f"Paper '{paper_id}' no encontrado en el corpus. "
-            "Verificá el id con 'b2g read list' o 'b2g status'."
+            "Verifica el id con 'b2g read list' o 'b2g status'."
         )
 
     paper_row = matching[0]
@@ -520,7 +520,7 @@ def get_network(
     except Exception as exc:
         raise DataError(
             f"No se pudo construir la red '{kind}': {exc}. "
-            "Verificá que el corpus tenga datos suficientes para esta proyección."
+            "Verifica que el corpus tenga datos suficientes para esta proyección."
         ) from exc
 
     graph = artifact.graph
@@ -618,7 +618,7 @@ def compare_rounds(
         if not snap_dir.exists():
             raise DataError(
                 f"Snapshot '{snapshot_id}' no encontrado en '{ws.snapshots_dir}'. "
-                "Verificá los snapshots disponibles con 'list_rounds'."
+                "Verifica los snapshots disponibles con 'list_rounds'."
             )
         if not parquet_path.exists():
             raise DataError(
@@ -1109,7 +1109,7 @@ def _live_artifact(
         except Exception as exc:
             raise DataError(
                 f"No se pudo construir la red '{kind}': {exc}. "
-                "Verificá que el corpus tenga datos suficientes para esta proyección."
+                "Verifica que el corpus tenga datos suficientes para esta proyección."
             ) from exc
     finally:
         store.close()
@@ -1797,12 +1797,12 @@ def get_refs(
     if budget_stopped:
         warnings.append(
             f"--budget agotado: {len(pending_ids)} referencias quedaron sin "
-            "título. Subí --budget o bajá --top."
+            "título. Sube --budget o baja --top."
         )
     if not network and refs:
         warnings.append(
             "Sin red: títulos y años sin resolver (se muestran ids y DOIs "
-            "conocidos). Corré sin --no-network para resolverlos por lotes."
+            "conocidos). Ejecuta sin --no-network para resolverlos por lotes."
         )
 
     cli_scope = "seeds" if scope == "seeds_only" else scope

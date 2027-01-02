@@ -230,5 +230,5 @@ def schema_cmd(json_output: bool) -> None:
             emit_human(f"  {entry['code']}  {entry['name']:<18} {entry['meaning']}")
         emit_human(f"\n{data['surface_summary']}")
         emit_human(
-            "\nPara el JSON-schema completo del envelope, usá 'b2g schema --json'."
+            "\nPara el JSON-schema completo del envelope, usa 'b2g schema --json'."
         )

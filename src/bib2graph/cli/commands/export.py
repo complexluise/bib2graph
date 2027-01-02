@@ -142,7 +142,7 @@ def _export_networks(
     )
 
     if format not in _NETWORK_FORMATS:
-        raise DataError(f"Formato '{format}' no reconocido. Usá 'graphml' o 'csv'.")
+        raise DataError(f"Formato '{format}' no reconocido. Usa 'graphml' o 'csv'.")
 
     store_path_obj = Path(store_path)
     if networks_dir is None:
@@ -152,13 +152,13 @@ def _export_networks(
 
     if not nets_dir.exists():
         raise DataError(
-            f"No hay artefactos de build en '{nets_dir}'. Ejecutá primero 'b2g build'."
+            f"No hay artefactos de build en '{nets_dir}'. Ejecuta primero 'b2g build'."
         )
 
     kind_dirs = [d for d in nets_dir.iterdir() if d.is_dir()]
     if not kind_dirs:
         raise DataError(
-            f"No se encontraron redes en '{nets_dir}'. Ejecutá primero 'b2g build'."
+            f"No se encontraron redes en '{nets_dir}'. Ejecuta primero 'b2g build'."
         )
 
     out_path = Path(out_dir)
@@ -405,8 +405,8 @@ def _export_corpus(
                         # usuario.
                         corpus_warnings.append(
                             "no hay red calculada: el corpus se exporta sin "
-                            "columnas de red. Corré 'b2g build' para adjuntar "
-                            "una red tipada al export (o pasá --no-network para "
+                            "columnas de red. Ejecuta 'b2g build' para adjuntar "
+                            "una red tipada al export (o pasa --no-network para "
                             "exportar sin red y sin este aviso)."
                         )
                     else:
@@ -484,8 +484,8 @@ def _export_corpus(
             corpus_warnings.append(
                 f"la red embebida ({network_type}) está desactualizada: el corpus "
                 "cambió desde el último build (papers nuevos quedan sin red y los "
-                f"valores pueden ser viejos). Corré 'b2g build --source {lane}' y "
-                "volvé a exportar (o pasá --no-network para exportar sin red)."
+                f"valores pueden ser viejos). Ejecuta 'b2g build --source {lane}' y "
+                "vuelve a exportar (o pasa --no-network para exportar sin red)."
             )
 
     out_path = Path(out_dir)
@@ -503,7 +503,7 @@ def _export_corpus(
                 f"carril '{lane.value}': source_id/references_id no son ids "
                 "OpenAlex (W...); un consumidor que asuma OpenAlex ingestaría "
                 "este Arrow sin error y armaría un grafo vacío o incorrecto. "
-                "Coordiná con el consumidor antes de usarlo."
+                "Coordina con el consumidor antes de usarlo."
             )
         from bib2graph.tags import with_tags_column
 
@@ -514,7 +514,7 @@ def _export_corpus(
         dest = out_path / corpus_export_filename(Provider(provider), "bib")
         BibtexExporter().export(table, dest)
     else:
-        raise DataError(f"Formato '{format}' no reconocido. Usá 'arrow' o 'bibtex'.")
+        raise DataError(f"Formato '{format}' no reconocido. Usa 'arrow' o 'bibtex'.")
 
     data: dict[str, Any] = {
         "format": format,
@@ -546,7 +546,7 @@ def _check_network_lane(
         sealed = read_sealed_provider(Path(networks_dir))
     except ValueError as exc:
         raise DataError(
-            f"networks/.provider ilegible: {exc}. Regenerá la cache con 'b2g build'."
+            f"networks/.provider ilegible: {exc}. Regenera la cache con 'b2g build'."
         ) from exc
     if sealed is None and ws is not None:
         sealed = ws.provider
@@ -554,7 +554,7 @@ def _check_network_lane(
         raise DataError(
             f"La red de networks/ es del carril '{sealed.value}' y se pidió exportar "
             f"el carril '{lane.value}': adherirla rompería el cierre papers.id ↔ "
-            f"neighbor_id. Corré 'b2g build --source {lane.value}' (o exportá con "
+            f"neighbor_id. Ejecuta 'b2g build --source {lane.value}' (o exporta con "
             f"--source {sealed.value}, o con --no-network)."
         )
 
@@ -589,8 +589,8 @@ def _network_export_stale_warning(
     return (
         f"las redes de networks/ (carril '{sealed.value}') están desactualizadas: "
         "el corpus cambió desde el último build, así que el export sale con "
-        "nodos y métricas viejos. Corré "
-        f"'b2g build --source {sealed.value}' y volvé a exportar."
+        "nodos y métricas viejos. Ejecuta "
+        f"'b2g build --source {sealed.value}' y vuelve a exportar."
     )
 
 
@@ -664,7 +664,7 @@ def run_export(
             ``--format arrow``.
         tags: Etiquetas de curación (ADR 0069): recorta el corpus de
             ``arrow``/``bibtex`` a los papers con alguna de ellas.  Con
-            ``graphml``/``csv`` se ignora con warning (usá ``build --tag``).
+            ``graphml``/``csv`` se ignora con warning (usa ``build --tag``).
         fields: Campos por nodo de ``--fields`` (ADR 0065). Solo aplica a
             ``graphml``/``csv``; ``None`` = todos los presentes menos
             ``abstract``.
@@ -751,7 +751,7 @@ def run_export(
         if fields is not None:
             raise DataError(
                 f"--fields no aplica a --format {format}: el corpus ya sale con "
-                "todas sus columnas. Usalo con --format csv|graphml (ADR 0065)."
+                "todas sus columnas. Úsalo con --format csv|graphml (ADR 0065)."
             )
         if networks_dir is None:
             effective_networks_dir: Path = Path(store_path).parent / "networks"
@@ -770,7 +770,7 @@ def run_export(
         )
     else:
         raise DataError(
-            f"Formato '{format}' no reconocido. Usá 'graphml', 'csv', 'arrow' o 'bibtex'."
+            f"Formato '{format}' no reconocido. Usa 'graphml', 'csv', 'arrow' o 'bibtex'."
         )
 
     # Fusionar (no pisar): _export_corpus ya puede traer sus propios warnings

@@ -83,9 +83,9 @@ class DuckDBStore:
         ``referenced_but_not_fetched``).
 
         Úsalo en la ruta de ingesta (seed, restore, chain, thesaurus) donde
-        ya tenés el corpus completo y deduplcado en memoria.  Para el caso
+        ya tienes el corpus completo y deduplcado en memoria.  Para el caso
         «acumular papers de una nueva fuente sin dedup cross-biblioteca»,
-        seguí usando ``persist`` (upsert-concat D3).
+        sigue usando ``persist`` (upsert-concat D3).
 
         Args:
             corpus: El ``Corpus`` completo y final a persistir.
@@ -242,7 +242,7 @@ class DuckDBStore:
         if engine is not None and Provider(engine) != lane:
             raise ProviderMismatchError(
                 f"register_external_ids: engine={Provider(engine).value!r} no es el "
-                f"carril del store ({lane.value!r}); abrí el store en ese carril "
+                f"carril del store ({lane.value!r}); abre el store en ese carril "
                 "(ADR 0053 D2)."
             )
 

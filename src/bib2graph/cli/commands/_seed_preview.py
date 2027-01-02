@@ -10,7 +10,7 @@ Dos niveles (ADR 0049 #287 → ADR 0067 D1):
   al proveedor. No abre el store ni transiciona la FSM.
 
 ``render_preview_human`` / ``render_batch_human`` pintan la salida humana.
-El comando Click vive en ``seed.py``; acá solo hay lógica testeable.
+El comando Click vive en ``seed.py``; aquí solo hay lógica testeable.
 """
 
 from __future__ import annotations
@@ -222,7 +222,7 @@ def measure_seed_query(
     if not has(provider, Capability.PREVIEW_COUNT):
         data["warnings"].append(
             f"El proveedor '{provider.value}' no declara 'preview_count': el preview "
-            "solo traduce la ecuación (sin universo ni top). Medí el universo con "
+            "solo traduce la ecuación (sin universo ni top). Mide el universo con "
             "--source openalex."
         )
         return data
@@ -249,7 +249,7 @@ def measure_seed_query(
     if universe is not None and universe > max_results:
         data["warnings"].append(
             f"El universo ({universe}) supera --max-results ({max_results}): sembrar "
-            f"traería una muestra de {max_results}. Subí --max-results o acotá la "
+            f"traería una muestra de {max_results}. Sube --max-results o acota la "
             "ecuación (--min-year, --type, --language, --exclude)."
         )
     return data

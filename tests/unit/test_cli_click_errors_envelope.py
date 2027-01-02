@@ -395,7 +395,7 @@ def test_comando_existente_con_json_sigue_funcionando() -> None:
         data = _assert_envelope_ok_false(stdout)
         # Envelope de DOMINIO: command='status', code='USAGE_ERROR' (de B2G,
         # no de Click), exit_code=1 — la diferencia con los tests de arriba
-        # es que acá el comando que se intentó SE EJECUTÓ (no es NoSuchCommand).
+        # es que aquí el comando que se intentó SE EJECUTÓ (no es NoSuchCommand).
         assert data["command"] == "status"
         assert data["exit_code"] == 1
         assert data["error"]["code"] == "USAGE_ERROR"

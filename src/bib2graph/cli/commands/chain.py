@@ -97,7 +97,7 @@ def _resolve_origin_ids(
     flags_used = sum([bool(ids), top is not None, scope is not None])
     if flags_used > 1:
         raise UsageError(
-            "--ids, --top y --scope son mutuamente excluyentes: elegí UN "
+            "--ids, --top y --scope son mutuamente excluyentes: elige UN "
             "criterio para acotar la unidad escopada del forrajeo."
         )
     if flags_used == 0:
@@ -115,7 +115,7 @@ def _resolve_origin_ids(
         if missing:
             raise UsageError(
                 f"--ids referencia {len(missing)} id(s) que no están en el "
-                f"corpus: {missing}. Verificá los IDs con 'b2g read' o quitalos."
+                f"corpus: {missing}. Verifica los IDs con 'b2g read' o quítalos."
             )
         return set(ids)
 
@@ -127,7 +127,7 @@ def _resolve_origin_ids(
     assert scope is not None  # flags_used == 1 y ni ids ni top: debe ser scope
     if scope not in _VALID_SCOPES:
         raise UsageError(
-            f"--scope '{scope}' no reconocido. Usá: active, all, accepted, seeds."
+            f"--scope '{scope}' no reconocido. Usa: active, all, accepted, seeds."
         )
     internal_scope = map_scope(scope)
     scoped_corpus = corpus.scoped(internal_scope)
@@ -281,7 +281,7 @@ def run_chain(
         # no se ignora en silencio.
         raise UsageError(
             f"--budget no está soportado por el proveedor '{provider.value}' "
-            "(solo openalex). Quitá --budget o usá --source openalex."
+            "(solo openalex). Quita --budget o usa --source openalex."
         )
     if direction in ("forward", "both"):
         require(provider, Capability.FORWARD)
@@ -312,7 +312,7 @@ def run_chain(
     if since is not None and direction == "backward":
         raise UsageError(
             "--since no es compatible con --direction backward.  "
-            "Usá --direction forward (o 'both', donde la ventana aplica solo al tramo forward)."
+            "Usa --direction forward (o 'both', donde la ventana aplica solo al tramo forward)."
         )
 
     # Cuando since está activo con direction='both', la ventana aplica solo
@@ -362,12 +362,12 @@ def run_chain(
             if current_state is None:
                 raise DataError(
                     "No hay corpus ni estado previo en el store.  "
-                    "Iniciá la investigación con 'b2g seed' antes de monitorear."
+                    "Inicia la investigación con 'b2g seed' antes de monitorear."
                 )
             if len(corpus) == 0:
                 raise DataError(
                     "El corpus está vacío.  "
-                    "Usá 'b2g seed' para sembrar papers antes de monitorear."
+                    "Usa 'b2g seed' para sembrar papers antes de monitorear."
                 )
 
         new_state, new_round = apply_transition(
@@ -411,7 +411,7 @@ def run_chain(
             raise DependencyError(
                 f"El source {type(source).__name__!r} no soporta forward chaining: "
                 "no tiene el método ``fetch_citing_batch`` ni ``fetch_citing``. "
-                "Usá un source compatible (p. ej. OpenAlexSource) o cambiá "
+                "Usa un source compatible (p. ej. OpenAlexSource) o cambia "
                 "--direction a 'backward'."
             )
 
@@ -428,7 +428,7 @@ def run_chain(
             ranked = forager.chain(corpus, direction=effective_direction, since=since)
         except NotImplementedError as exc:
             raise DependencyError(
-                f"Profundidad {depth} no soportada aún: {exc}. Usá depth=1 (por defecto)."
+                f"Profundidad {depth} no soportada aún: {exc}. Usa depth=1 (por defecto)."
             ) from exc
         # httpx.HTTPError y subclases (ConnectError, TimeoutException,
         # RemoteProtocolError, TransportError, etc.) se dejan propagar: el
@@ -469,14 +469,14 @@ def run_chain(
                 "'b2g chain' sigue por ellas (no repite las ya hechas)"
                 if pending_n
                 else "El forward alcanzó a todas las semillas del alcance; "
-                "corré 'b2g chain' de nuevo para completar lo que siga"
+                "ejecuta 'b2g chain' de nuevo para completar lo que siga"
             )
             chain_warnings.append(
                 "--budget agotado durante el forrajeo (dirección "
                 f"{effective_direction}) "
                 f"({ranked.budget_used} llamadas): el resultado es PARCIAL "
                 f"({len(ranked.ranking)} candidatos encontrados hasta el corte). "
-                f"{next_txt}. Subí --budget o acotá las semillas con "
+                f"{next_txt}. Sube --budget o acota las semillas con "
                 "--ids/--top/--scope para terminar en menos corridas."
             )
         # ADR 0064 (#435): --materialize trae por ID las referencias backward
@@ -490,7 +490,7 @@ def run_chain(
                 raise DependencyError(
                     f"El source {type(source).__name__!r} no puede traer "
                     "referencias por ID (no tiene ``fetch_works_by_ids``): "
-                    "quitá --materialize o usá --source openalex."
+                    "quita --materialize o usa --source openalex."
                 )
             selected = select_backward_to_materialize(
                 ranked, min_scent=min_scent if min_scent is not None else 1.0
@@ -505,7 +505,7 @@ def run_chain(
                 # forrajeado; las referencias siguen registradas para reintentar.
                 chain_warnings.append(
                     "--materialize falló por red y no incorporó referencias; "
-                    "siguen registradas. Reintentá 'b2g chain --direction "
+                    "siguen registradas. Reintenta 'b2g chain --direction "
                     f"backward --materialize'. Causa: {str(exc) or type(exc).__name__}"
                 )
                 materialized_corpus, attempted = None, 0
@@ -533,7 +533,7 @@ def run_chain(
             if materialize_budget_stopped:
                 chain_warnings.append(
                     f"--budget agotado durante --materialize: quedaron {pending} "
-                    "referencias sin traer (siguen registradas). Corré "
+                    "referencias sin traer (siguen registradas). Ejecuta "
                     "'b2g chain --direction backward --materialize' de nuevo con "
                     "un --budget mayor para completarlas."
                 )
@@ -766,14 +766,14 @@ def _validate_materialize(
         return
     if direction == "forward":
         raise UsageError(
-            "--materialize incorpora referencias del backward: usá "
+            "--materialize incorpora referencias del backward: usa "
             "--direction backward (o both). El forward ya incorpora sus citantes."
         )
     if min_scent is None and max_candidates is None:
         raise UsageError(
             "--materialize necesita un tope: --min-scent N (referencias citadas "
             "por al menos N papers) y/o --max-candidates N (las N más citadas). "
-            "Para traer todas las registradas usá --min-scent 1."
+            "Para traer todas las registradas usa --min-scent 1."
         )
     if min_scent is not None and min_scent <= 0:
         raise UsageError(f"--min-scent debe ser positivo (recibido {min_scent}).")
@@ -803,7 +803,7 @@ def _refs_doi_failure_warning(exc: BaseException) -> str:
     return (
         f"La pasada refs→DOI falló {cause} y se omitió; los papers forrajeados "
         "SÍ quedaron guardados y el estado pasó a FORAGED. Las referencias "
-        "quedan sin DOI hasta que la pasada corra de nuevo: reintentá "
+        "quedan sin DOI hasta que la pasada corra de nuevo: reintenta "
         "`b2g chain` (es incremental e idempotente; solo pide lo que falta). "
         f"Causa: {reason}"
     )
@@ -882,7 +882,7 @@ def _run_chain_preview(
         except NotImplementedError as exc:
             raise DependencyError(
                 f"Profundidad {depth} no soportada aún: {exc}. "
-                "Usá depth=1 (por defecto)."
+                "Usa depth=1 (por defecto)."
             ) from exc
 
         growth = forager.preview(corpus, direction=direction)
@@ -1190,6 +1190,6 @@ def chain_cmd(
             emit_human(f"  Ver las más citadas:  {data['next_commands'][0]}")
             emit_human(f"  Incorporarlas:        {data['next_commands'][1]}")
         # #432: el corte por --budget (forrajeo o refs→DOI) ya viene como
-        # warning accionable en ``chain_warns``; no se repite acá.
+        # warning accionable en ``chain_warns``; no se repite aquí.
         for warning in chain_warns:
             emit_human(f"Aviso: {warning}")

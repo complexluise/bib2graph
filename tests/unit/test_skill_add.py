@@ -81,7 +81,7 @@ def test_skill_aparece_en_b2g_help(runner: CliRunner) -> None:
     assert result.exit_code == 0, f"b2g --help falló: {result.output!r}"
     assert "skill" in result.output, (
         "El grupo 'skill' no aparece en b2g --help. "
-        "Verificá que skill_grp esté registrado en cli/__init__.py."
+        "Verifica que skill_grp esté registrado en cli/__init__.py."
     )
 
 
@@ -306,7 +306,7 @@ def test_skill_add_default_scope_es_user(tmp_path: Path) -> None:
     expected = home2 / ".claude" / "skills" / "bib2graph" / "SKILL.md"
     assert expected.exists(), (
         f"El default scope no fue 'user': SKILL.md no encontrado en {expected}. "
-        "Verificá que --user tenga default=True en el comando add."
+        "Verifica que --user tenga default=True en el comando add."
     )
     # El path de data_user tampoco debe coincidir con project
     assert ".claude/skills" in data_user["install_path"].replace("\\", "/")
@@ -395,7 +395,7 @@ def test_skill_md_accesible_via_importlib_resources() -> None:
     skill_file = Path(str(skill_path))
     assert skill_file.exists(), (
         f"SKILL.md no encontrado en {skill_file}. "
-        "Verificá que src/bib2graph/skill/ esté incluido en el paquete "
+        "Verifica que src/bib2graph/skill/ esté incluido en el paquete "
         "(pyproject.toml [tool.hatch.build.targets.wheel.force-include])."
     )
     content = skill_file.read_text(encoding="utf-8")
@@ -414,7 +414,7 @@ def test_skill_reference_ciclo_accesible() -> None:
     ciclo_file = Path(str(ciclo_path))
     assert ciclo_file.exists(), (
         f"reference/ciclo.md no encontrado en {ciclo_file}. "
-        "Verificá que src/bib2graph/skill/reference/ esté incluido en el paquete."
+        "Verifica que src/bib2graph/skill/reference/ esté incluido en el paquete."
     )
 
 
@@ -491,7 +491,7 @@ def test_skill_md_anti_drift_comandos_en_cli(skill: str) -> None:
             f"Comando top-level '{cmd}' mencionado en SKILL.md no está "
             f"registrado en el grupo b2g. "
             f"Comandos registrados: {sorted(b2g_cmds.keys())}. "
-            "Actualizá SKILL.md o registrá el comando."
+            "Actualiza SKILL.md o registra el comando."
         )
         if subcmd:
             group_obj = b2g_cmds[cmd]
@@ -500,7 +500,7 @@ def test_skill_md_anti_drift_comandos_en_cli(skill: str) -> None:
             assert subcmd in sub_cmds, (
                 f"Subcomando '{cmd} {subcmd}' mencionado en SKILL.md no está "
                 f"registrado. Subcomandos de '{cmd}': {sorted(sub_cmds.keys())}. "
-                "Actualizá SKILL.md o registrá el subcomando."
+                "Actualiza SKILL.md o registra el subcomando."
             )
 
 
@@ -539,9 +539,7 @@ def test_skill_add_salida_humana_es_explicita(
     assert result.exit_code == 0
     out = result.output
     assert "SKILL.md" in out, "La salida debe nombrar el SKILL.md."
-    assert "leé" in out.lower() or "lee" in out.lower(), (
-        "La salida debe pedirle al agente que lea el artículo."
-    )
+    assert "lee" in out.lower(), "La salida debe pedirle al agente que lea el artículo."
     assert "seed→chain→build→read" in out or "ciclo" in out.lower(), (
         "La salida debe explicar a grandes rasgos cómo opera bib2graph."
     )
@@ -825,7 +823,7 @@ def test_skill_anti_drift_flags_en_cli(skill: str) -> None:
 @pytest.mark.unit
 def test_skill_anti_drift_flags_detecta_flag_inventado() -> None:
     """El parser de flags detecta un flag inexistente (control negativo)."""
-    citados = _flags_citados("Corré `b2g seed --from-zotero ids.txt --preview`.")
+    citados = _flags_citados("Ejecuta `b2g seed --from-zotero ids.txt --preview`.")
     assert [(c, f) for c, _, f, _ in citados] == [
         ("seed", "--from-zotero"),
         ("seed", "--preview"),

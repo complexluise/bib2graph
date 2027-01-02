@@ -2,10 +2,10 @@
 
 Contexto (QA, sesión capstone): ``b2g chain --direction forward`` sobre
 un corpus grande topó el rate-limit de OpenAlex.  El mensaje reportado fue
-"Error de red (HTTPStatusError)... Verificá tu conexión a internet y
-reintentá." — un misdiagnóstico peligroso: (1) un 429 NO es un problema de
+"Error de red (HTTPStatusError)... Verifica tu conexión a internet y
+reintenta." — un misdiagnóstico peligroso: (1) un 429 NO es un problema de
 conexión, es rate-limit/cuota account-wide (recuperación de horas); (2) el
-consejo "reintentá" induce a un agente a reintentar en loop y quemar más
+consejo "reintenta" induce a un agente a reintentar en loop y quemar más
 cuota.
 
 Cubre, extremo a extremo:
@@ -17,7 +17,7 @@ Cubre, extremo a extremo:
    ``NetworkError`` con el subcode intacto.
 3. El decorador ``@handle_errors`` la captura y el envelope ``--json`` de
    error expone ``error.subcode == "RATE_LIMITED"``; el mensaje humano NO
-   dice "conexión" ni aconseja "reintentá" a secas.
+   dice "conexión" ni aconseja "reintenta" a secas.
 
 Subcode elegido: ``RATE_LIMITED`` (no ``openalex_rate_limit``) — reutiliza
 el subcode ya establecido por el ADR 0045 (#258, ``NetworkError.subcode`` /
@@ -173,7 +173,7 @@ class TestRunChainForwardPropagaRateLimit:
         self, tmp_path: Path
     ) -> None:
         """El mensaje de la NetworkError propagada por run_chain nombra
-        rate-limit/cuota; NO dice 'conexión' ni aconseja 'reintentá' a secas."""
+        rate-limit/cuota; NO dice 'conexión' ni aconseja 'reintenta' a secas."""
         from bib2graph.cli.commands.chain import run_chain
 
         store_path = tmp_path / "lib.duckdb"
@@ -236,7 +236,7 @@ class TestHandleErrorsEnvelopeRateLimit306:
         assert envelope["exit_code"] == 4
         assert envelope["error"]["code"] == "NETWORK_ERROR"
         assert envelope["error"]["subcode"] == "RATE_LIMITED"
-        # El mensaje del envelope tampoco debe decir "conexión" ni "reintentá".
+        # El mensaje del envelope tampoco debe decir "conexión" ni "reintenta".
         msg_lower = envelope["error"]["message"].lower()
         assert "conexión" not in msg_lower
         assert "conexion" not in msg_lower
@@ -245,7 +245,7 @@ class TestHandleErrorsEnvelopeRateLimit306:
         self, tmp_path: Path
     ) -> None:
         """En modo humano (sin --json), el mensaje impreso tampoco dice
-        'conexión' ni aconseja 'reintentá' a secas ante un 429."""
+        'conexión' ni aconseja 'reintenta' a secas ante un 429."""
         from bib2graph.cli._errors import handle_errors
         from bib2graph.cli.commands.chain import run_chain
 
@@ -278,7 +278,7 @@ class TestHandleErrorsEnvelopeRateLimit306:
         self, tmp_path: Path
     ) -> None:
         """El mensaje sugiere esperar el reset de cuota o reducir el alcance
-        del forrajeo (--top/--ids, #309) — no un 'reintentá' desnudo."""
+        del forrajeo (--top/--ids, #309) — no un 'reintenta' desnudo."""
         from bib2graph.cli._errors import handle_errors
         from bib2graph.cli.commands.chain import run_chain
 

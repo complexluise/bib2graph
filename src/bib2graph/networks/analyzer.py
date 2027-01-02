@@ -184,7 +184,7 @@ def detect_communities(
         except (ImportError, TypeError):
             raise ImportError(
                 "detect_communities(method='louvain') requiere el paquete "
-                "'python-louvain'. Instalalo con: uv add python-louvain"
+                "'python-louvain'. Instálalo con: uv add python-louvain"
             ) from None
         partition: dict[Any, int] = community_louvain.best_partition(
             g, random_state=random_state, resolution=resolution

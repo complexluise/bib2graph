@@ -91,7 +91,7 @@ class TestColCoversSchema:
         assert kind_annotation is NetworkKind, (
             f"NetworkSpec.kind debería ser tipo NetworkKind (fuente única), "
             f"pero es {kind_annotation!r}. "
-            "Si volviste a un Literal, asegurate de que sea derivado de NetworkKind."
+            "Si volviste a un Literal, asegúrate de que sea derivado de NetworkKind."
         )
 
     def test_list_columns_subset_of_col(self) -> None:

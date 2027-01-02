@@ -1,4 +1,4 @@
-"""Tests TDD — issue #356: un 401/403 de OpenAlex no es "verificá tu conexión".
+"""Tests TDD — issue #356: un 401/403 de OpenAlex no es "verifica tu conexión".
 
 Sin ``OPENALEX_API_KEY`` la cuota gratis se agota y OpenAlex responde 401
 (no solo 429).  Un 401 → ``NetworkError(subcode="AUTH_OR_QUOTA")`` sugiriendo

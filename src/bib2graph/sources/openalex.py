@@ -115,14 +115,14 @@ _RETRY_BACKOFF_BASE: float = 1.0  # segundos; duplica por cada intento
 # #306: un 429 es rate-limit/cuota (account-wide, recuperación de horas) —
 # el mensaje NO debe mencionar "conexión" (evita el misdiagnóstico del
 # issue: un agente no debe leer esto como problema de red local) ni decir
-# "reintentá" a secas — eso induce a un agente a reintentar en loop y
+# "reintenta" a secas — eso induce a un agente a reintentar en loop y
 # quemar más cuota.  Se arma con ``_build_rate_limit_message`` para poder
 # incluir el ``Retry-After`` de la respuesta cuando está disponible.
 _MSG_RATE_LIMIT_429 = (
     "OpenAlex respondió 429 (Too Many Requests): rate-limit / cuota agotada."
-    " Remedio principal: configurá OPENALEX_API_KEY (variable de entorno) con"
+    " Remedio principal: configura OPENALEX_API_KEY (variable de entorno) con"
     " una key válida, que da un cupo mucho mayor. El cupo diario gratuito se"
-    " renueva solo (esperá al reset; evitá reintentos en loop) o reducí el"
+    " renueva solo (espera al reset; evita reintentos en loop) o reduce el"
     " alcance de la consulta (menos papers por pedido)."
 )
 
@@ -148,7 +148,7 @@ def _build_rate_limit_message(retry_after: str | None, reset: str | None = None)
     if retry_after:
         msg += (
             f" OpenAlex indicó Retry-After: {retry_after}"
-            " (esperá ese tiempo antes de volver a consultar)."
+            " (espera ese tiempo antes de volver a consultar)."
         )
     if reset:
         msg += f" X-RateLimit-Reset: {reset}."
@@ -181,7 +181,7 @@ _PAGE_SIZE = 100
 _MSG_BASIC_PAGING_LIMIT = (
     "OpenAlex limita la paginación sin API key a {limit} resultados (page *"
     " per_page <= 10000); se cortó con {got} resultados. Para traer más"
-    " configurá OPENALEX_API_KEY (paginación por cursor) o acotá la consulta"
+    " configura OPENALEX_API_KEY (paginación por cursor) o acota la consulta"
     " (--max-results más chico, filtros de año)."
 )
 
@@ -216,8 +216,8 @@ _MSG_UPSTREAM_TIMEOUT_504 = (
     "OpenAlex respondió 504 (Gateway Timeout) tras agotar los reintentos:"
     " la petición tardó demasiado en resolverse upstream. A diferencia de un"
     " 429, reintentar la misma consulta probablemente vuelva a fallar."
-    " Simplificá la query (menos términos, --max-results más chico) y"
-    " reintentá."
+    " Simplifica la query (menos términos, --max-results más chico) y"
+    " reintenta."
 )
 
 
@@ -285,8 +285,8 @@ def _translate(
         if any(t and t.strip() for t in exclude or []):
             raise ValueError(
                 "--exclude no se combina con --native: las exclusiones van dentro "
-                "del title_and_abstract.search, que en modo nativo escribís vos. "
-                'Agregá AND NOT "<término>" dentro de tu .search:(…).'
+                "del title_and_abstract.search, que en modo nativo escribes tú. "
+                'Agrega AND NOT "<término>" dentro de tu .search:(…).'
             )
         executed, report = _append_years(
             query, ["query nativa OpenAlex, sin traducción"], min_year, max_year
@@ -1087,7 +1087,7 @@ class OpenAlexSource:
         for work in works:
             # La provenance se construye con chaining_hop=1 y source_kind
             # "chaining_forward" (ADR 0050 D2 #320).  Antes se sobreescribía
-            # acá con un ProvenanceEvent separado, pero `_work_to_row` ya
+            # aquí con un ProvenanceEvent separado, pero `_work_to_row` ya
             # emite el evento correcto — la sobreescritura quedó obsoleta y
             # se eliminó.
             # ADR 0050 D2 (#320): chaining_forward → equation_id=None; el
@@ -1591,7 +1591,7 @@ class OpenAlexSource:
                     except (httpx.HTTPStatusError, httpx.TransportError):
                         # #309: si el budget se agotó a mitad de un fallo
                         # retryable (429/5xx), _fetch_page_with_retry deja de
-                        # reintentar y propaga — acá se traduce en "parar
+                        # reintentar y propaga — aquí se traduce en "parar
                         # limpio, reportar parcial" en vez de tumbar el
                         # comando entero (el 429 "normal", con budget
                         # disponible, sigue reintentando como siempre).
@@ -1862,7 +1862,7 @@ class OpenAlexSource:
                     # re-raisea el httpx.HTTPStatusError crudo a propósito:
                     # ``_fetch_citing_pages`` lo captura para convertirlo en una
                     # parada limpia con resultado parcial (budget_stopped=True),
-                    # sin llegar al CLI (por eso NO se traduce a NetworkError acá).
+                    # sin llegar al CLI (por eso NO se traduce a NetworkError aquí).
                     if call_budget is not None and call_budget.exhausted:
                         raise
                     wait = _RETRY_BACKOFF_BASE * (2**attempt)
@@ -1876,7 +1876,7 @@ class OpenAlexSource:
         # fix, este método (usado por el batch citing de forward chaining)
         # dejaba escapar el httpx.HTTPStatusError crudo; el CLI lo capturaba
         # con el except genérico de red y lo reportaba como "error de
-        # conexión... reintentá", un misdiagnóstico peligroso para un agente
+        # conexión... reintenta", un misdiagnóstico peligroso para un agente
         # ante un rate-limit account-wide (induce a reintentar en loop).
         _raise_exhausted(last_exc)
         raise last_exc  # pragma: no cover  (_raise_exhausted nunca retorna)

@@ -228,7 +228,7 @@ def _read_graphml_fast(path: Path) -> _Graph:
 
     ``nx.read_graphml`` arma un ``MultiGraph``, busca cada ``<data>`` con
     ``findall`` y al final copia todo a un ``Graph``: con millones de aristas
-    eso domina ``export --format arrow`` (C-8).  Acá se recorre el árbol una
+    eso domina ``export --format arrow`` (C-8).  Aquí se recorre el árbol una
     vez y se carga directo el ``Graph``/``DiGraph``.  El resultado es el mismo
     grafo que ``nx.read_graphml`` (nodos, aristas, atributos, tipos, orden de
     adyacencia y ``graph``).

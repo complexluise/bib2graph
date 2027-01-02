@@ -6,7 +6,7 @@ identificadores (DOI, arXiv, id de OpenAlex) y, si es una cita libre, su título
 año y primer autor. También puntúa candidatos de OpenAlex contra una cita libre
 de forma **determinista** (misma entrada + mismos candidatos → misma confianza).
 
-La red la pone quien orquesta (``cli/commands/_seed_lists.py``); acá solo hay
+La red la pone quien orquesta (``cli/commands/_seed_lists.py``); aquí solo hay
 parseo y puntaje, testeables sin mocks.
 """
 
@@ -287,7 +287,7 @@ def load_reference_list(path: str | Path) -> list[RefEntry]:
     """
     p = Path(path)
     if not p.exists():
-        raise FileNotFoundError(f"La lista '{p}' no existe. Verificá la ruta.")
+        raise FileNotFoundError(f"La lista '{p}' no existe. Verifica la ruta.")
     text = p.read_text(encoding="utf-8-sig")
     suffix = p.suffix.lower()
     if suffix == ".tsv":

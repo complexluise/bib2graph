@@ -175,7 +175,7 @@ def _parse_provenance(provenance_json: str | None) -> list[dict[str, object]]:
 
     Devuelve dicts (no modelos) para mantener compatibilidad con el resto
     de la lógica interna que los manipula como dicts. Cualquier llamada a
-    lectura debe pasar por acá — el parser on-read vive en un solo punto
+    lectura debe pasar por aquí — el parser on-read vive en un solo punto
     (``schemas.parse_provenance_migrated``).  Los demás módulos pueden
     importarlo directo si quieren el mismo comportamiento en lectura pura.
 
@@ -615,8 +615,8 @@ class InMemoryBackend:
         if len(lanes) > 1:
             raise ProviderMismatchError(
                 f"No se pueden fusionar corpora de proveedores distintos {lanes}: "
-                "cada proveedor es un carril aparte (ADR 0053 D2). Ingestá cada "
-                "proveedor en su propio carril y compará con dos builds."
+                "cada proveedor es un carril aparte (ADR 0053 D2). Ingiere cada "
+                "proveedor en su propio carril y compara con dos builds."
             )
 
         rows_self_list = self._table.to_pylist()

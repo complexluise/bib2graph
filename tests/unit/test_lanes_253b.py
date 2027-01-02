@@ -119,7 +119,7 @@ def test_source_ajeno_en_store_v1_no_migra_a_otro_carril(
     ws.library_path.unlink()
     _make_v1_store(ws.library_path)
 
-    _run(ws, *cmd, "--source", "s2", "--json")  # el exit code no importa acá
+    _run(ws, *cmd, "--source", "s2", "--json")  # el exit code no importa aquí
 
     assert {p for _, p, _ in _statuses(ws.library_path)} == {"openalex"}
     # Las filas hermanas del v1 siguen siendo openalex (un `curate filter` en s2

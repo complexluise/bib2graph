@@ -1175,7 +1175,7 @@ def test_init_con_store_de_version_futura_sale_exit_5_accionable(
     con.close()
     result = CliRunner().invoke(b2g, ["init", str(root), "--json"])
     assert result.exit_code == 5, result.output
-    assert "99" in result.output and "Actualizá bib2graph" in result.output
+    assert "99" in result.output and "Actualiza bib2graph" in result.output
     assert "Traceback" not in result.output
 
 

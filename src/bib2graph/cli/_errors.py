@@ -120,7 +120,7 @@ def emit_internal_error(command: str, exc: BaseException, json_mode: bool) -> No
 
     message = (
         f"Error inesperado ({type(exc).__name__}): {exc}. Es un bug de bib2graph: "
-        "reportalo en https://github.com/complexluise/bib2graph/issues con el "
+        "repórtalo en https://github.com/complexluise/bib2graph/issues con el "
         "comando y el traceback (stderr)."
     )
     traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
@@ -159,14 +159,14 @@ def handle_errors(command: str) -> Callable[[F], F]:
     En cualquier otro caso, ``subcode`` queda ``None`` (aditivo, no rompe).
 
     #306: cuando el subcode derivado es ``RATE_LIMITED`` (429), el mensaje
-    humano NO usa el genérico "Error de red... Verificá tu conexión...
-    reintentá" — un 429 no es un problema de conexión, y "reintentá" es
+    humano NO usa el genérico "Error de red... Verifica tu conexión...
+    reintenta" — un 429 no es un problema de conexión, y "reintenta" es
     peligroso ante un rate-limit account-wide (un agente que lo sigue al
     pie de la letra reintenta en loop y quema más cuota). En su lugar usa
     ``_rate_limit_fallback_message`` (nombra rate-limit/cuota, menciona
     ``Retry-After`` si vino, sugiere esperar el reset o reducir el alcance
     del forrajeo). Los métodos con retry de ``OpenAlexSource`` ya traducen
-    el 429 a ``NetworkError`` con este tratamiento antes de llegar acá; este
+    el 429 a ``NetworkError`` con este tratamiento antes de llegar aquí; este
     camino es defensa en profundidad para un ``httpx.HTTPStatusError`` 429
     crudo (p. ej. de un source de terceros sin retry propio).
 
@@ -215,16 +215,16 @@ def handle_errors(command: str) -> Callable[[F], F]:
             except ImportError as exc:
                 msg = (
                     f"Dependencia faltante: {exc}. "
-                    "Instalá el extra requerido (ver pyproject.toml [project.optional-dependencies])."
+                    "Instala el extra requerido (ver pyproject.toml [project.optional-dependencies])."
                 )
                 _emit_error_envelope(command, 3, "DEPENDENCY_ERROR", msg, json_mode)
                 sys.exit(3)
             except httpx.HTTPError as exc:
                 subcode = _subcode_for_http_error(exc)
-                # #306: un 429 crudo que llega hasta acá (no traducido por el
+                # #306: un 429 crudo que llega hasta aquí (no traducido por el
                 # source a NetworkError) NO es un problema de conexión —
-                # es rate-limit/cuota. El mensaje genérico de "Verificá tu
-                # conexión... reintentá" es un misdiagnóstico peligroso: un
+                # es rate-limit/cuota. El mensaje genérico de "Verifica tu
+                # conexión... reintenta" es un misdiagnóstico peligroso: un
                 # agente que sigue ese consejo al pie de la letra reintenta
                 # en loop y quema más cuota ante un 429 account-wide.
                 if subcode == "RATE_LIMITED":
@@ -253,12 +253,12 @@ def handle_errors(command: str) -> Callable[[F], F]:
                     # apuntar a la conectividad local (N3).
                     msg = (
                         f"No se pudo conectar ({type(exc).__name__}): {exc}. "
-                        "Verificá tu conexión a internet y reintentá."
+                        "Verifica tu conexión a internet y reintenta."
                     )
                 else:
                     msg = (
                         f"Error de red ({type(exc).__name__}): {exc}. "
-                        "Puede ser transitorio del servidor; reintentá en unos "
+                        "Puede ser transitorio del servidor; reintenta en unos "
                         "minutos."
                     )
                 _emit_error_envelope(
@@ -330,7 +330,7 @@ def _rate_limit_fallback_message(exc: httpx.HTTPError) -> str:
     retry ya traducen un 429 agotado a ``NetworkError`` con un mensaje
     detallado (ver ``bib2graph.sources.openalex._build_rate_limit_message``).
     Este mensaje cubre el caso residual de un ``httpx.HTTPStatusError`` 429
-    que llegue crudo hasta acá (p. ej. un source de terceros sin retry
+    que llegue crudo hasta aquí (p. ej. un source de terceros sin retry
     propio) — nombra el error como rate-limit/cuota (no "conexión"), NO
     aconseja reintentar sin más, menciona ``Retry-After`` si vino, y sugiere
     reducir el alcance del forrajeo.
@@ -340,7 +340,7 @@ def _rate_limit_fallback_message(exc: httpx.HTTPError) -> str:
             con ``response.status_code == 429``).
 
     Returns:
-        Mensaje humano accionable, sin "conexión" ni "reintentá" a secas.
+        Mensaje humano accionable, sin "conexión" ni "reintenta" a secas.
     """
     response = getattr(exc, "response", None)
     retry_after = None
@@ -349,13 +349,13 @@ def _rate_limit_fallback_message(exc: httpx.HTTPError) -> str:
 
     msg = (
         "OpenAlex respondió 429 (Too Many Requests): rate-limit / cuota"
-        " agotada. Evitá reintentar en loop — la cuota es account-wide y"
+        " agotada. Evita reintentar en loop — la cuota es account-wide y"
         " se recupera en horas."
     )
     if retry_after:
         msg += f" OpenAlex indicó Retry-After: {retry_after}."
     msg += (
-        " Esperá el reset de cuota, o reducí el alcance de la consulta"
+        " Espera el reset de cuota, o reduce el alcance de la consulta"
         " (menos papers por pedido)."
     )
     return msg

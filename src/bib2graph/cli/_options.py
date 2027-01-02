@@ -59,7 +59,7 @@ def json_mode(local_flag: bool) -> bool:
       2. ``B2G_JSON`` truthy en el entorno → modo JSON.
       3. Ninguno → modo humano.
 
-    Usalo en cada subcomando en lugar de ``if json_output:`` →
+    Úsalo en cada subcomando en lugar de ``if json_output:`` →
     ``if json_mode(json_output):``.
 
     Args:
@@ -156,7 +156,7 @@ def reject_email_for(provider: Provider, email: str | None) -> None:
         )
         raise UsageError(
             f"--email es del polite pool de OpenAlex y no aplica al proveedor "
-            f"'{provider.value}'. Quitá --email ({creds})."
+            f"'{provider.value}'. Quita --email ({creds})."
         )
 
 
@@ -211,5 +211,5 @@ def parse_since(value: str, *, now: date | None = None) -> date:
 
     raise UsageError(
         f"Formato de --since no reconocido: {value!r}.  "
-        "Usá una fecha ISO (YYYY-MM-DD) o un atajo relativo (90d, 6m, 1y)."
+        "Usa una fecha ISO (YYYY-MM-DD) o un atajo relativo (90d, 6m, 1y)."
     )

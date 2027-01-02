@@ -137,7 +137,7 @@ def _topic_selector_warnings(
     return [
         f"en 'b2g curate', --topic/--type filtra por tópico o área, no por tipo de "
         f"obra: {shown} es un tipo de obra (work_type) y no va a coincidir con "
-        "ningún tópico. Para ver los papers por tipo de obra usá 'b2g read list "
+        "ningún tópico. Para ver los papers por tipo de obra usa 'b2g read list "
         "--type <tipo>' o 'b2g read stats --group-by type'."
     ]
 
@@ -206,8 +206,8 @@ def dump_cmd(
     """Exporta papers a CSV para revisión offline.
 
     Por defecto exporta solo los candidatos forrajeados (is_seed=False,
-    status=candidate).  Editá las columnas 'decision', 'tags' y 'note'
-    en Excel/Calc y luego reimportá con 'b2g curate apply'.  Incluye
+    status=candidate).  Edita las columnas 'decision', 'tags' y 'note'
+    en Excel/Calc y luego reimporta con 'b2g curate apply'.  Incluye
     'abstract', 'topics', 'work_type', 'cited_by_count' (citas
     globales del proveedor) y 'cited_by_in_corpus'.  Re-dumpear sobre el mismo
     archivo conserva por id la 'note' y las columnas que agregaste.
@@ -335,7 +335,7 @@ def apply_cmd(
             emit_human(
                 f"Advertencia: {data['not_found_count']} IDs del CSV no se "
                 "encontraron en el corpus (posibles typos). "
-                "Verificá con 'b2g read list' o 'b2g status'."
+                "Verifica con 'b2g read list' o 'b2g status'."
             )
 
 
@@ -960,7 +960,7 @@ def curate_dedup_cmd(
     else:
         emit_human(
             f"{data['groups_count']} grupos, {data['duplicates_count']} duplicados. "
-            "Preview: nada cambió. Usá --apply para rechazarlos."
+            "Preview: nada cambió. Usa --apply para rechazarlos."
         )
 
 

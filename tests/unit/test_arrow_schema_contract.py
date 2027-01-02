@@ -11,7 +11,7 @@ otro lado (peor caso: el grafo de citas pierde aristas porque
 Este test es el guardarraíl: congela la superficie load-bearing (golden
 schema) para que ese tipo de cambio rompa el CI de **bib2graph**, ruidoso y
 temprano, en vez de romper al consumidor programático sin que nadie se entere.
-Un fallo acá significa: coordiná el cambio con el consumidor programático antes
+Un fallo aquí significa: coordina el cambio con el consumidor programático antes
 de mergear (ver #296 y ADR 0050).
 
 Diseño deliberado: el test NO congela el conjunto completo de columnas de
